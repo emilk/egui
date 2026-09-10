@@ -172,6 +172,8 @@ pub use embedded_view::EmbeddedViews;
 
 pub(crate) mod stopwatch;
 
+mod web_events;
+
 // ----------------------------------------------------------------------------
 // When compiling for web
 
