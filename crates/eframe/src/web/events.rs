@@ -67,7 +67,11 @@ pub(crate) fn install_event_handlers(runner_ref: &WebRunner) -> Result<(), JsVal
         let runner = runner_ref.try_lock().unwrap();
         (
             runner.canvas().clone(),
-            runner.web_embedded_views.input_element().cloned(),
+            runner
+                .web_embedded_views
+                .as_ref()
+                .and_then(|v| v.input_element())
+                .cloned(),
         )
     };
 
@@ -175,7 +179,7 @@ fn install_keydown(runner_ref: &WebRunner, target: &EventTarget) -> Result<(), J
             if !modifiers.ctrl
                 && !modifiers.command
                 // When text agent is focused, it is responsible for handling input events
-                && !runner.text_agent.has_focus()
+                && !runner.text_agent.as_ref().is_some_and(|t| t.has_focus())
                 && let Some(text) = text_from_keyboard_event(&event)
             {
                 let egui_event = egui::Event::Text(text);
@@ -276,7 +280,7 @@ fn should_prevent_default_for_key(
         }
     }
 
-    if egui_key == egui::Key::Space && !runner.text_agent.has_focus() {
+    if egui_key == egui::Key::Space && !runner.text_agent.as_ref().is_some_and(|t| t.has_focus()) {
         // Space scrolls the web page, but we don't want that while canvas has focus
         // However, don't prevent it if text agent has focus, or we can't type space!
         return true;
@@ -670,7 +674,11 @@ fn install_pointerup(runner_ref: &WebRunner, target: &EventTarget) -> Result<(),
                 // the keys have to reach egui again. As long as egui's focus
                 // stays on the view's widget, the view keeps the browser's
                 // too, so that a drag to scroll doesn't close its keyboard.
-                if runner.web_embedded_views.has_focus() && !runner.egui_focus_is_on_embedded_view()
+                if runner
+                    .web_embedded_views
+                    .as_ref()
+                    .is_some_and(|v| v.has_focus())
+                    && !runner.egui_focus_is_on_embedded_view()
                 {
                     super::focus_without_scroll(runner.canvas()).ok();
                 }
@@ -705,7 +713,10 @@ fn is_interested_in_pointer_event(runner: &AppRunner, pos: egui::Pos2) -> bool {
         None
     };
 
-    let input_element = runner.web_embedded_views.input_element();
+    let input_element = runner
+        .web_embedded_views
+        .as_ref()
+        .and_then(|v| v.input_element());
     let is_hovering_canvas = element_at_point.is_some_and(|element| {
         element.eq(runner.canvas())
             // The input element takes the input through its children.
@@ -871,9 +882,11 @@ fn install_touchend(runner_ref: &WebRunner, target: &EventTarget) -> Result<(), 
 
             // Fix virtual keyboard IOS
             // Need call focus at the same time of event
-            if runner.text_agent.has_focus() {
-                runner.text_agent.set_focus(false);
-                runner.text_agent.set_focus(true);
+            if let Some(text_agent) = &runner.text_agent
+                && text_agent.has_focus()
+            {
+                text_agent.set_focus(false);
+                text_agent.set_focus(true);
             }
         }
     })
