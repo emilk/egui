@@ -1,5 +1,6 @@
 use egui::{
-    IdSalt, Margin, Pos2, Rect, Response, Sense, Ui, UiBuilder, Vec2, emath::GuiRounding as _,
+    IdSalt, Margin, Pos2, Rangef, Rect, Response, Sense, Stroke, Ui, UiBuilder, Vec2,
+    emath::GuiRounding as _,
 };
 
 #[derive(Clone, Copy)]
@@ -61,6 +62,14 @@ pub(crate) struct TableCellPosition {
     pub(crate) row: TableRowPosition,
     pub(crate) first_col: bool,
     pub(crate) last_col: bool,
+
+    /// The width of the gap between this cell and the previous cell of the row.
+    pub(crate) gap_left: f32,
+
+    /// Is [`egui::style::TableStyle::column_stroke`] painted in the gap?
+    ///
+    /// If not, the gap is for a resize line, which the table paints over the whole column.
+    pub(crate) column_line_left: bool,
 }
 
 /// Flags used by [`StripLayout::add`].
@@ -96,7 +105,8 @@ pub struct StripLayout<'l> {
     /// Space between cells.
     ///
     /// [`egui::Spacing::item_spacing`] in a [`crate::Strip`].
-    /// Zero in a [`crate::Table`], where the outer rects of the cells touch.
+    /// Zero in a [`crate::Table`], where the gaps between the cells are as wide as the lines
+    /// in them: see [`TableCellPosition::gap_left`] and [`Self::add_row_line`].
     spacing: Vec2,
 
     /// Space between the inner and the outer rect of each cell. Only used in tables.
@@ -205,12 +215,16 @@ impl<'l> StripLayout<'l> {
         child_ui_id_salt: IdSalt,
         add_cell_contents: impl FnOnce(&mut Ui),
     ) -> (Rect, Response) {
+        let gap_left = flags.table_cell.map_or(0.0, |cell| cell.gap_left);
+        self.cursor.x += gap_left;
         let outer_rect = self.outer_rect(&width, &height);
         let table_style = self.ui.visuals().table;
 
         // Make sure we don't have a gap in the stripe/frame/selection background:
         let mut fill_rect = outer_rect.expand2(0.5 * self.spacing).round_ui();
+        fill_rect.min.x -= gap_left;
 
+        let mut corner_radius = egui::CornerRadius::ZERO;
         if let Some(cell) = flags.table_cell {
             // With `edge_margin` off, the outer margins of the edge cells stick out of the table.
             // Don't paint those. (With `edge_margin` on, `outside` is zero.)
@@ -227,12 +241,20 @@ impl<'l> StripLayout<'l> {
                 fill_rect.max.y -= f32::from(self.outside.bottom);
             }
 
+            // Round the corners of the table, inside the outline:
+            let radius = table_style.corner_radius;
+            let corner = |is_corner: bool, r: u8| if is_corner { r } else { 0 };
+            corner_radius = egui::CornerRadius {
+                nw: corner(cell.row.top && cell.first_col, radius.nw),
+                ne: corner(cell.row.top && cell.last_col, radius.ne),
+                sw: corner(cell.row.bottom && cell.first_col, radius.sw),
+                se: corner(cell.row.bottom && cell.last_col, radius.se),
+            };
+
             if cell.row.header {
-                self.ui.painter().rect_filled(
-                    fill_rect,
-                    egui::CornerRadius::ZERO,
-                    table_style.header_fill,
-                );
+                self.ui
+                    .painter()
+                    .rect_filled(fill_rect, corner_radius, table_style.header_fill);
             }
         }
 
@@ -245,18 +267,22 @@ impl<'l> StripLayout<'l> {
             None
         };
         if flags.striped {
-            self.ui.painter().rect_filled(
-                fill_rect,
-                egui::CornerRadius::ZERO,
-                visuals.table_stripe_fill(),
-            );
+            self.ui
+                .painter()
+                .rect_filled(fill_rect, corner_radius, visuals.table_stripe_fill());
         }
         if let Some(fill) = fill {
             self.ui
                 .painter()
-                .rect_filled(fill_rect, egui::CornerRadius::ZERO, fill);
+                .rect_filled(fill_rect, corner_radius, fill);
         }
 
+        if flags.table_cell.is_some_and(|cell| cell.column_line_left) {
+            let x = fill_rect.left() + 0.5 * gap_left;
+            self.ui
+                .painter()
+                .vline(x, fill_rect.y_range(), table_style.column_stroke);
+        }
         if flags.overline {
             self.ui.painter().hline(
                 fill_rect.x_range(),
@@ -301,6 +327,21 @@ impl<'l> StripLayout<'l> {
         let response = child_ui.response();
 
         (used_inner_rect, response)
+    }
+
+    /// Add a gap as high as the given line below the last row of a [`crate::Table`],
+    /// and paint the line in it, as wide as the rows above it.
+    ///
+    /// Call this between two rows.
+    pub(crate) fn add_row_line(&mut self, stroke: Stroke) {
+        let x_range = Rangef::new(
+            self.rect.left() + f32::from(self.outside.left),
+            self.max.x - f32::from(self.outside.right),
+        );
+        let y = self.cursor.y + 0.5 * stroke.width;
+        self.ui.painter().hline(x_range, y, stroke);
+        self.cursor.y += stroke.width;
+        self.max.y = self.max.y.max(self.cursor.y);
     }
 
     /// only needed for layouts with multiple lines, like [`Table`](crate::Table).

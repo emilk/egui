@@ -246,6 +246,13 @@ impl Visuals {
             .unwrap_or(self.selection.bg_fill)
     }
 
+    /// [`TableStyle::resize_stroke`], or its default.
+    pub fn table_resize_stroke(&self) -> Stroke {
+        self.table
+            .resize_stroke
+            .unwrap_or(self.widgets.noninteractive.bg_stroke)
+    }
+
     /// Window background color.
     #[inline(always)]
     pub fn window_fill(&self) -> Color32 {
