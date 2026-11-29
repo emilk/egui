@@ -80,6 +80,7 @@ wayland = [
   "egui_glow?/wayland",
   "glutin?/wayland",
   "glutin-winit?/wayland",
+  "dep:wayland-sys",
 ]
 
 ## Load system fonts on demand for characters that the installed fonts lack (native only).
@@ -183,6 +184,12 @@ glutin-winit = { workspace = true, optional = true, default-features = false, fe
   "egl",
   "wgl",
 ] }
+
+# Wayland: glow checks that the compositor has not closed the connection
+# before glutin makes a surface on it (glutin panics when EGL fails without
+# an error code). winit already loads libwayland-client this way.
+[target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"))'.dependencies]
+wayland-sys = { workspace = true, optional = true, features = ["client", "dlopen"] }
 
 # mac:
 [target.'cfg(any(target_os = "macos"))'.dependencies]

@@ -1445,6 +1445,29 @@ impl GlutinWindowContext {
                     )
             };
 
+            // A compositor can close the connection while no window is shown
+            // (mutter does when a client binds an output it removed more than
+            // ten seconds earlier). EGL then fails to make the surface without
+            // an error code, and glutin panics on the missing code.
+            #[cfg(all(
+                feature = "wayland",
+                any(
+                    target_os = "linux",
+                    target_os = "dragonfly",
+                    target_os = "freebsd",
+                    target_os = "netbsd",
+                    target_os = "openbsd"
+                )
+            ))]
+            if let Some(errno) = lost_wayland_connection(window) {
+                log::error!(
+                    "The Wayland compositor closed the connection (error {errno}), so no window can be made on it"
+                );
+                return Err(
+                    glutin::error::Error::from(glutin::error::ErrorKind::BadNativeWindow).into(),
+                );
+            }
+
             log::trace!("creating surface with attributes: {surface_attributes:?}");
             let gl_surface = unsafe {
                 self.gl_config
@@ -1951,6 +1974,179 @@ fn save_screenshot_and_exit(
 
     #[expect(clippy::exit)]
     std::process::exit(0);
+}
+
+/// The error that closed `window`'s Wayland connection, if it is a Wayland
+/// window and the connection is gone.
+#[cfg(all(
+    feature = "wayland",
+    any(
+        target_os = "linux",
+        target_os = "dragonfly",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd"
+    )
+))]
+#[expect(unsafe_code)]
+fn lost_wayland_connection(window: &Window) -> Option<i32> {
+    use raw_window_handle::{HasDisplayHandle as _, RawDisplayHandle};
+
+    let RawDisplayHandle::Wayland(handle) = window.display_handle().ok()?.as_raw() else {
+        return None;
+    };
+    // SAFETY: `display` is winit's live connection, which outlives `window`.
+    unsafe { wayland_connection_error(handle.display.as_ptr().cast()) }
+}
+
+/// The error that closed the Wayland connection `display`, if any.
+///
+/// A round trip on a queue of its own reads what the compositor has sent
+/// without dispatching any other queue's events, so a fatal error that is
+/// still in the socket is seen before a surface is made.
+///
+/// # Safety
+///
+/// `display` must be a live `wl_display`.
+#[cfg(all(
+    feature = "wayland",
+    any(
+        target_os = "linux",
+        target_os = "dragonfly",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd"
+    )
+))]
+#[expect(unsafe_code)]
+unsafe fn wayland_connection_error(display: *mut wayland_sys::client::wl_display) -> Option<i32> {
+    use wayland_sys::{client::wayland_client_option, ffi_dispatch};
+
+    let client = wayland_client_option()?;
+    // SAFETY: the caller hands a live display. The queue is created, used and
+    // destroyed here, on one thread.
+    let errno = unsafe {
+        let queue = ffi_dispatch!(client, wl_display_create_queue, display);
+        if !queue.is_null() {
+            ffi_dispatch!(client, wl_display_roundtrip_queue, display, queue);
+            ffi_dispatch!(client, wl_event_queue_destroy, queue);
+        }
+        ffi_dispatch!(client, wl_display_get_error, display)
+    };
+    (errno != 0).then_some(errno)
+}
+
+/// [`wayland_connection_error`] against a stand-in compositor on a socket pair.
+#[cfg(all(
+    test,
+    feature = "wayland",
+    any(
+        target_os = "linux",
+        target_os = "dragonfly",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd"
+    )
+))]
+mod wayland_connection_tests {
+    #![expect(unsafe_code)]
+
+    use std::io::{Read as _, Write as _};
+    use std::os::{fd::IntoRawFd as _, unix::net::UnixStream};
+
+    use wayland_sys::{client::wayland_client_option, ffi_dispatch};
+
+    use super::wayland_connection_error;
+
+    enum Answer {
+        /// `wl_callback.done` and `wl_display.delete_id`, as a live compositor does.
+        Done,
+
+        /// `wl_display.error`, as a compositor that ends the connection does.
+        ProtocolError,
+
+        /// Nothing: the compositor has closed its end.
+        Hangup,
+    }
+
+    fn message(object: u32, opcode: u16, args: &[u32]) -> Vec<u8> {
+        let size = 8 + 4 * args.len() as u32;
+        core::iter::chain(&[object, (size << 16) | u32::from(opcode)], args)
+            .flat_map(|word| word.to_ne_bytes())
+            .collect()
+    }
+
+    /// The connection's error after one round trip, or `Err(())` on a
+    /// machine without libwayland-client, where there is nothing to test.
+    fn error_after_round_trip(answer: Answer) -> Result<Option<i32>, ()> {
+        let client = wayland_client_option().ok_or(())?;
+        let (ours, mut compositor) = UnixStream::pair().expect("socket pair");
+        let server = std::thread::Builder::new()
+            .name("stand-in compositor".to_owned())
+            .spawn(move || {
+                if matches!(answer, Answer::Hangup) {
+                    return;
+                }
+                // wl_display.sync(callback): object 1, opcode 0, one new id.
+                let mut sync = [0_u8; 12];
+                compositor.read_exact(&mut sync).expect("sync request");
+                let callback = u32::from_ne_bytes(sync[8..12].try_into().expect("four bytes"));
+                let reply = match answer {
+                    Answer::Done => {
+                        [message(callback, 0, &[0]), message(1, 1, &[callback])].concat()
+                    }
+                    Answer::ProtocolError => {
+                        // An error on an object other than the display, as
+                        // mutter's on the registry: code 0, and "gone" with
+                        // its terminating NUL, padded to a word.
+                        let text = u32::from_ne_bytes(*b"gone");
+                        message(1, 0, &[callback, 0, 5, text, 0])
+                    }
+                    Answer::Hangup => unreachable!(),
+                };
+                compositor.write_all(&reply).expect("reply");
+                // Keep the socket open until the client has read the reply.
+                let _ = compositor.read(&mut [0_u8; 1]);
+            })
+            .expect("spawn the stand-in compositor");
+        // SAFETY: the display owns the fd from here on, and is disconnected
+        // below, after its last use.
+        let result = unsafe {
+            let display = ffi_dispatch!(client, wl_display_connect_to_fd, ours.into_raw_fd());
+            assert!(!display.is_null(), "a display on the socket");
+            let error = wayland_connection_error(display);
+            ffi_dispatch!(client, wl_display_disconnect, display);
+            error
+        };
+        server.join().expect("the stand-in compositor");
+        Ok(result)
+    }
+
+    #[test]
+    fn a_live_connection_has_no_error() {
+        if let Ok(error) = error_after_round_trip(Answer::Done) {
+            assert_eq!(error, None);
+        }
+    }
+
+    #[test]
+    fn a_protocol_error_from_the_compositor_is_reported() {
+        if let Ok(error) = error_after_round_trip(Answer::ProtocolError) {
+            // libwayland reports a protocol error as EPROTO.
+            if cfg!(target_os = "linux") {
+                assert_eq!(error, Some(71));
+            } else {
+                assert!(error.is_some(), "a protocol error is an error");
+            }
+        }
+    }
+
+    #[test]
+    fn a_closed_connection_is_reported() {
+        if let Ok(error) = error_after_round_trip(Answer::Hangup) {
+            assert!(error.is_some(), "a hung-up compositor is an error");
+        }
+    }
 }
 
 #[cfg(test)]
