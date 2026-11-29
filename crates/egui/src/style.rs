@@ -1495,6 +1495,14 @@ impl Visuals {
         self.text_edit_bg_color.unwrap_or(self.extreme_bg_color)
     }
 
+    /// Should grids and tables be striped by default?
+    ///
+    /// True if [`TableStyle::striped`] or the deprecated [`Self::striped`] is set.
+    #[expect(deprecated)]
+    pub fn striped(&self) -> bool {
+        self.table.striped || self.striped
+    }
+
     /// [`TableStyle::stripe_fill`], or its default.
     pub fn table_stripe_fill(&self) -> Color32 {
         self.table.stripe_fill.unwrap_or(self.faint_bg_color)
@@ -2016,16 +2024,6 @@ impl Visuals {
 
             ..Self::dark()
         }
-    }
-}
-
-impl Visuals {
-    /// Should grids and tables be striped by default?
-    ///
-    /// True if [`TableStyle::striped`] or the deprecated [`Self::striped`] is set.
-    #[expect(deprecated)]
-    pub fn striped(&self) -> bool {
-        self.table.striped || self.striped
     }
 }
 
