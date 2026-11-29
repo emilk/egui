@@ -165,6 +165,8 @@ impl<'l> StripLayout<'l> {
     /// around the given content size (see [`crate::Table`]).
     ///
     /// Cells never overlap: each line between two cells is inside exactly one of them.
+    ///
+    /// Rounded to the ui grid.
     fn cell_rect(&self, width: &CellSize, height: &CellSize, lines: MarginF32) -> Rect {
         let margin = self.cell_margin.sum() + lines.sum();
         Rect {
@@ -180,6 +182,8 @@ impl<'l> StripLayout<'l> {
                 },
             },
         }
+        // Column widths can be anything, but the cells should be aligned to the ui grid:
+        .round_ui()
     }
 
     fn set_pos(&mut self, rect: Rect) {
