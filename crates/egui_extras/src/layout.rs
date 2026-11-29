@@ -297,10 +297,7 @@ impl<'l> StripLayout<'l> {
         let used_cell_rect = used_content_rect + cell_margin + lines;
 
         // Make sure we catch clicks etc on the _whole_ cell, including its margin:
-        child_ui.set_min_size(child_ui.max_rect().size());
-        if content_rect != cell_rect {
-            child_ui.expand_to_include_rect(cell_rect);
-        }
+        child_ui.expand_to_include_rect(cell_rect);
 
         let allocation_rect = if self.ui.is_sizing_pass() {
             if flags.clip {
