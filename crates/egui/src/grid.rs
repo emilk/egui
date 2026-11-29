@@ -441,7 +441,7 @@ impl Grid {
     /// Set the spacing between the contents of neighboring cells.
     ///
     /// This sets [`Self::cell_margin`] to half of `spacing` on each side.
-    #[deprecated = "Use `Grid::cell_margin` instead"]
+    #[deprecated = "Use `Grid::cell_margin` instead with half the value of spacing"]
     #[inline]
     pub fn spacing(self, spacing: impl Into<Vec2>) -> Self {
         // Split odd spacings so that the total stays the same:
