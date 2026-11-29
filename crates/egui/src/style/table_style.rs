@@ -2,9 +2,11 @@
 
 use crate::{Grid, Ui, ecolor::Color32};
 
-/// How tables look, e.g. [`crate::Grid`] and `egui_extras::Table`.
+/// How tables look, e.g. [`crate::Grid`],
+/// [`egui_extras::Table`](https://docs.rs/egui_extras/latest/egui_extras/struct.Table.html),
+/// and [`egui_table::Table`](https://docs.rs/egui_table/latest/egui_table/struct.Table.html).
 ///
-/// `egui_extras::Table` uses all fields.
+/// The tables use all fields.
 /// [`crate::Grid`] only uses [`Self::striped`] and [`Self::stripe_fill`].
 ///
 /// Use the accessors on [`crate::style::Visuals`], like [`crate::style::Visuals::table_stripe_fill`],
