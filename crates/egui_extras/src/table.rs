@@ -274,6 +274,7 @@ pub struct TableBuilder<'a> {
     cell_layout: egui::Layout,
     scroll_options: TableScrollOptions,
     sense: egui::Sense,
+    cell_margin: Option<Margin>,
     edge_margin: Vec2b,
 }
 
@@ -289,6 +290,7 @@ impl<'a> TableBuilder<'a> {
             cell_layout,
             scroll_options: Default::default(),
             sense: egui::Sense::hover(),
+            cell_margin: None,
             edge_margin: Vec2b::TRUE,
         }
     }
@@ -315,6 +317,15 @@ impl<'a> TableBuilder<'a> {
     #[inline]
     pub fn sense(mut self, sense: egui::Sense) -> Self {
         self.sense = sense;
+        self
+    }
+
+    /// The space inside each cell, around its contents.
+    ///
+    /// Default: [`egui::style::TableStyle::cell_margin`].
+    #[inline]
+    pub fn cell_margin(mut self, cell_margin: impl Into<Margin>) -> Self {
+        self.cell_margin = Some(cell_margin.into());
         self
     }
 
@@ -492,10 +503,11 @@ impl<'a> TableBuilder<'a> {
             cell_layout,
             scroll_options,
             sense,
+            cell_margin,
             edge_margin,
         } = self;
 
-        let (mut table_ui, inset, outside) = new_table_ui(parent, edge_margin);
+        let (mut table_ui, inset, outside) = new_table_ui(parent, cell_margin, edge_margin);
         let ui = &mut table_ui;
         let available_width = available_width(ui, &scroll_options);
 
@@ -574,10 +586,11 @@ impl<'a> TableBuilder<'a> {
             cell_layout,
             scroll_options,
             sense,
+            cell_margin,
             edge_margin,
         } = self;
 
-        let (mut table_ui, inset, outside) = new_table_ui(parent, edge_margin);
+        let (mut table_ui, inset, outside) = new_table_ui(parent, cell_margin, edge_margin);
         let ui = &mut table_ui;
         let available_width = available_width(ui, &scroll_options);
 
@@ -621,17 +634,23 @@ impl<'a> TableBuilder<'a> {
 ///
 /// It has the same [`Ui::scope_id`] as `parent`, because the table state id is derived from it:
 /// [`TableBuilder::reset`] computes that id from `parent`, so it must be the same.
-fn new_table_ui(parent: &mut Ui, edge_margin: Vec2b) -> (Ui, Vec2, Margin) {
+fn new_table_ui(
+    parent: &mut Ui,
+    cell_margin: Option<Margin>,
+    edge_margin: Vec2b,
+) -> (Ui, Vec2, Margin) {
     let table_style = parent.visuals().table;
     let inset = Vec2::splat(table_style.outer_stroke.width);
-    let cell_margin = table_style.cell_margin;
+    let cell_margin = cell_margin.unwrap_or(table_style.cell_margin);
     let outside = egui::style::TableStyle::outside_margin(cell_margin, edge_margin);
-    let table_ui = parent.new_child(
+    let mut table_ui = parent.new_child(
         egui::UiBuilder::new()
             .scope_id(parent.scope_id())
             .max_rect(parent.available_rect_before_wrap().shrink2(inset) + outside)
             .layout(*parent.layout()),
     );
+    // Everything in the table reads the margin from the style of its `Ui`:
+    table_ui.visuals_mut().table.cell_margin = cell_margin;
     (table_ui, inset, outside)
 }
 

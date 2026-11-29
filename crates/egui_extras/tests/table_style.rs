@@ -121,3 +121,27 @@ fn line_width_takes_up_space() {
     // One column line, one header line, and two row lines:
     assert_eq!(size(3.0) - size(0.0), vec2(3.0, 9.0));
 }
+
+/// [`TableBuilder::cell_margin`] overrides [`egui::style::TableStyle::cell_margin`].
+#[test]
+fn table_cell_margin() {
+    let ctx = egui::Context::default();
+    let mut size = egui::Vec2::ZERO;
+    let output = ctx.run_ui(Default::default(), |ui| {
+        let top_left = ui.cursor().min;
+        TableBuilder::new(ui)
+            .cell_margin(Margin::symmetric(5, 0))
+            .column(Column::exact(100.0))
+            .vscroll(false)
+            .body(|mut body| {
+                body.row(20.0, |mut row| {
+                    row.col(|ui| {
+                        ui.label("x");
+                    });
+                });
+            });
+        size = ui.min_rect().max - top_left;
+    });
+    output.drop_without_applying_deltas();
+    assert_eq!(size, vec2(110.0, 20.0));
+}
