@@ -178,7 +178,7 @@ impl Placer {
         let frame_rect = if let Some(grid) = &mut self.grid {
             grid.advance(&mut self.region.cursor, frame_rect, widget_rect);
             // Include the margin of the cell:
-            grid.cell_rect_with_margin(frame_rect)
+            grid.cell_rect_around(frame_rect)
         } else {
             self.layout.advance_after_rects(
                 &mut self.region.cursor,

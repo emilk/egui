@@ -213,9 +213,9 @@ impl GridLayout {
         Rect::from_min_size(cursor.min + self.cell_margin.left_top(), size).round_ui()
     }
 
-    /// The whole cell around `frame_rect`, including its margin.
-    pub(crate) fn cell_rect_with_margin(&self, frame_rect: Rect) -> Rect {
-        frame_rect + self.cell_margin
+    /// The whole cell around `content_rect`, including its margin.
+    pub(crate) fn cell_rect_around(&self, content_rect: Rect) -> Rect {
+        content_rect + self.cell_margin
     }
 
     #[expect(clippy::unused_self)]
