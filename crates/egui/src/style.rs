@@ -1261,7 +1261,11 @@ pub struct TableStyle {
 
     /// Line that shows where a resizable column can be dragged, when not hovered or dragged.
     ///
-    /// Unlike the other lines, its width takes up no space.
+    /// It replaces [`Self::column_stroke`] to the right of a resizable column,
+    /// and its width takes up space like that of the other lines.
+    /// The highlighted width when hovered or dragged takes up no extra space.
+    /// After the last column, the line is on the edge of the table, and takes up no space.
+    ///
     /// Pass it to [`crate::Ui::resize_line_stroke`] to highlight it like a panel splitter.
     ///
     /// Defaults to the non-interactive [`WidgetVisuals::bg_stroke`].

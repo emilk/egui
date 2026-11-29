@@ -101,6 +101,10 @@ impl Column {
 
     /// Can this column be resized by dragging the column separator?
     ///
+    /// The resize line ([`egui::style::TableStyle::resize_stroke`]) replaces the column line
+    /// to the right of the column.
+    /// After the last column, it is on the right edge of the table, and takes up no space.
+    ///
     /// If you don't call this, the fallback value of
     /// [`TableBuilder::resizable`] is used (which by default is `false`).
     #[inline]
@@ -761,7 +765,8 @@ impl TableState {
         if state.max_used_widths.len() == columns.len() {
             // Make sure any non-resizable `remainder` columns are updated
             // to take up the remainder of the current available width.
-            // Also handles changing item spacing and the narrower available width of a sizing pass.
+            // Also handles changing cell margins and line widths,
+            // and the narrower available width of a sizing pass.
             let mut sizing = crate::sizing::Sizing::default();
             for (prev_width, max_used, column) in
                 itertools::izip!(&state.column_widths, &state.max_used_widths, columns)
@@ -1147,6 +1152,9 @@ impl<'a> TableBody<'a> {
     }
 
     /// Return a vector containing all column widths for this table body.
+    ///
+    /// These are content widths, without the cell margins and the column lines
+    /// (see [`TableBuilder`]).
     ///
     /// This is primarily meant for use with [`TableBody::heterogeneous_rows`] in cases where row
     /// heights are expected to according to the width of one or more cells -- for example, if text
