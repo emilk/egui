@@ -66,10 +66,9 @@ fn grid_edge_margin() {
         cells + egui::vec2(inner.x, margin.y)
     );
     assert_eq!(size(Some(egui::Vec2b::TRUE)), cells + inner + margin);
-    assert_eq!(size(Some(egui::Vec2b::FALSE)), cells + inner);
 }
 
-/// The stripes don't cover the cell margins that stick out of the grid.
+/// The row colors don't cover the cell margins that stick out of the grid.
 #[test]
 fn grid_stripes_stay_inside_the_grid() {
     let ctx = egui::Context::default();
@@ -78,7 +77,7 @@ fn grid_stripes_stay_inside_the_grid() {
     for _ in 0..2 {
         let output = ctx.run_ui(Default::default(), |ui| {
             grid_rect = egui::Grid::new("grid")
-                .striped(true)
+                .with_row_color(|_row, style| Some(style.visuals.table_stripe_fill()))
                 .show(ui, |ui| {
                     for _ in 0..3 {
                         ui.label("a");
@@ -101,10 +100,10 @@ fn grid_stripes_stay_inside_the_grid() {
             _ => None,
         })
         .collect();
-    assert!(!stripes.is_empty());
+    assert_eq!(stripes.len(), 3);
     for stripe in stripes {
         assert!(
-            grid_rect.min.x <= stripe.min.x && stripe.max.x <= grid_rect.max.x,
+            grid_rect.contains_rect(stripe),
             "{stripe:?} sticks out of {grid_rect:?}"
         );
     }

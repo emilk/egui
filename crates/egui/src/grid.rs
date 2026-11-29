@@ -292,6 +292,9 @@ impl GridLayout {
         if self.row == self.start_row {
             rect.min.y += f32::from(self.outside.top);
         }
+        if self.row + 1 == self.prev_state.row_heights.len() {
+            rect.max.y -= f32::from(self.outside.bottom);
+        }
 
         painter.rect_filled(rect, 0.0, row_color);
     }
