@@ -229,7 +229,8 @@ impl<'l> StripLayout<'l> {
 
         let mut corner_radius = egui::CornerRadius::ZERO;
         if let Some(cell) = flags.table_cell {
-            // Don't paint the margins that stick out of the table:
+            // With `edge_margin` off, the outer margins of the edge cells stick out of the table.
+            // Don't paint those. (With `edge_margin` on, `outside` is zero.)
             if cell.first_col {
                 fill_rect.min.x += f32::from(self.outside.left);
             }

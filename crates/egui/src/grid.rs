@@ -286,7 +286,8 @@ impl GridLayout {
         let size = Vec2::new(self.prev_state.full_width(margin.x), height + margin.y);
         let mut rect = Rect::from_min_size(cursor.min, size);
 
-        // Don't paint the margins that stick out of the grid:
+        // With `edge_margin` off, the outer margins of the edge cells stick out of the grid.
+        // Don't paint those. (With `edge_margin` on, `outside` is zero.)
         rect.min.x += f32::from(self.outside.left);
         rect.max.x -= f32::from(self.outside.right);
         if self.row == self.start_row {
