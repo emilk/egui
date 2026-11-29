@@ -145,3 +145,29 @@ fn table_cell_margin() {
     output.drop_without_applying_deltas();
     assert_eq!(size, vec2(110.0, 20.0));
 }
+
+/// Tables ignore `item_spacing`, also between the header and the body.
+#[test]
+fn no_item_spacing_below_header() {
+    let ctx = egui::Context::default();
+    let mut height = 0.0;
+    let output = ctx.run_ui(Default::default(), |ui| {
+        ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
+        let top = ui.cursor().top();
+        TableBuilder::new(ui)
+            .cell_margin(Margin::ZERO)
+            .column(Column::exact(100.0))
+            .vscroll(false)
+            .header(20.0, |mut header| {
+                header.col(|_| {});
+            })
+            .body(|mut body| {
+                body.row(20.0, |mut row| {
+                    row.col(|_| {});
+                });
+            });
+        height = ui.min_rect().bottom() - top;
+    });
+    output.drop_without_applying_deltas();
+    assert_eq!(height, 40.0);
+}

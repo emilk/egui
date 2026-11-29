@@ -541,7 +541,10 @@ impl<'a> TableBuilder<'a> {
         if is_sizing_pass {
             ui_builder = ui_builder.sizing_pass();
         }
+        // Tables ignore `item_spacing`, so there is no gap between the header and the body:
+        let item_spacing = core::mem::take(&mut ui.spacing_mut().item_spacing);
         ui.scope_builder(ui_builder, |ui| {
+            ui.spacing_mut().item_spacing = item_spacing; // for the cell contents
             let mut layout = StripLayout::new_table_row(ui, cell_layout, sense, outside);
             let mut response: Option<Response> = None;
             add_header_row(TableRow {
@@ -565,6 +568,7 @@ impl<'a> TableBuilder<'a> {
             });
             layout.allocate_rect();
         });
+        ui.spacing_mut().item_spacing = item_spacing;
 
         Table {
             parent,
