@@ -1192,9 +1192,11 @@ impl Default for TextCursorStyle {
 /// to read the fields that fall back to other colors.
 ///
 /// ## For table widgets
-/// The lines are inside the cells, outside [`Self::cell_margin`], so their widths take up space.
-/// There is no column line next to a resizable column, which has [`Self::resize_stroke`] instead.
-/// The outline is outside all cells.
+/// Each cell has an inner rect for its contents, and an outer rect: the inner rect plus
+/// [`Self::cell_margin`].
+/// The lines are between the outer rects, so their widths take up space.
+/// They are not part of any cell, row, or column.
+/// There are no lines on the outer edges of the table: the outline is there instead.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "serde", serde(default))]
@@ -1231,7 +1233,7 @@ pub struct TableStyle {
 
     /// Corner radius of [`Self::outer_stroke`].
     ///
-    /// The fills in the corner cells are rounded to match.
+    /// The row fills are rounded to match in the corners of the table.
     ///
     /// `egui_extras::Table` only rounds the fills of the top row,
     /// and of the last row of `TableBody::rows` and `TableBody::heterogeneous_rows`.
@@ -1243,17 +1245,19 @@ pub struct TableStyle {
     /// Line between the header and the body.
     ///
     /// Like all the lines of a table, its width takes up space:
-    /// it is inside the cells, and the cell contents don't overlap it.
+    /// it is between the outer rects of the cells on its two sides.
+    /// The row fills do not cover it.
     pub header_stroke: Stroke,
 
     /// Lines between the rows of the body.
     ///
-    /// The width takes up space, like [`Self::header_stroke`].
+    /// The width takes up space, like [`Self::header_stroke`], and the row fills do not cover it.
     pub row_stroke: Stroke,
 
     /// Lines between the columns.
     ///
     /// The width takes up space, like [`Self::header_stroke`].
+    /// The lines are painted on top of the row fills, which span the whole row.
     ///
     /// If the column to the left of the line is resizable,
     /// this is ignored and [`Self::resize_stroke`] is used instead.
@@ -1261,7 +1265,7 @@ pub struct TableStyle {
 
     /// Line that shows where a resizable column can be dragged, when not hovered or dragged.
     ///
-    /// It replaces [`Self::column_stroke`] to the right of a resizable column,
+    /// It takes the place of [`Self::column_stroke`] between a resizable column and the next,
     /// and its width takes up space like that of the other lines.
     /// The highlighted width when hovered or dragged takes up no extra space.
     /// After the last column, the line is on the edge of the table, and takes up no space.
@@ -1271,9 +1275,9 @@ pub struct TableStyle {
     /// Defaults to the non-interactive [`WidgetVisuals::bg_stroke`].
     pub resize_stroke: Option<Stroke>,
 
-    /// Space between the edge of a cell and its contents.
+    /// Space around the contents of each cell: between its inner and its outer rect.
     ///
-    /// Tables and grids put no other space between their cells,
+    /// Tables and grids put no other space between their cells, except for the lines,
     /// so this is also the space between the contents of neighboring cells.
     pub cell_margin: Margin,
 }

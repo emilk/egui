@@ -87,7 +87,7 @@ fn table_edge_margin() {
     );
 }
 
-/// The width of the lines between cells takes up space.
+/// The lines between the cells take up space.
 #[test]
 fn line_width_takes_up_space() {
     let size = |line_width: f32| {
@@ -172,7 +172,7 @@ fn no_item_spacing_below_header() {
     assert_eq!(height, 40.0);
 }
 
-/// A last [`Column::remainder`] fills the rest of the width, including its own line and margin.
+/// A last [`Column::remainder`] fills the rest of the width, and no more.
 #[test]
 fn remainder_column_fits_in_resizable_table() {
     let ctx = egui::Context::default();
@@ -203,7 +203,7 @@ fn remainder_column_fits_in_resizable_table() {
     }
 }
 
-/// Only the very first row has no line on top, also when mixing `row` and `rows`.
+/// There is a row line between every two adjacent rows, also when mixing `row` and `rows`.
 #[test]
 fn row_lines_when_mixing_row_and_rows() {
     let ctx = egui::Context::default();

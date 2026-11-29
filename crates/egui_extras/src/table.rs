@@ -31,8 +31,8 @@ enum InitialColumnSize {
 
 /// Specifies the properties of a column, like its width range.
 ///
-/// All widths are content widths. They exclude [`egui::style::TableStyle::cell_margin`]
-/// and the column lines, which the table adds around them (see [`TableBuilder`]).
+/// All widths are inner widths: they exclude [`egui::style::TableStyle::cell_margin`]
+/// and the lines between the columns (see [`TableBuilder`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Column {
     initial_width: InitialColumnSize,
@@ -240,35 +240,32 @@ impl Default for TableScrollOptions {
 /// You must pre-allocate all columns with [`Self::column`]/[`Self::columns`].
 ///
 /// ## Sizes and coordinates
-/// Each cell has three nested parts, from the outside in:
+/// Each cell has two rects:
 ///
-/// * **cell**: the whole cell, starting at the line on its left or top, if any
-///   ([`egui::style::TableStyle::column_stroke`], [`egui::style::TableStyle::row_stroke`]).
-/// * **margin**: the part inside the lines, starting at [`egui::style::TableStyle::cell_margin`].
-/// * **content**: the part inside the margin. This is the [`Ui`] given to your cell closures.
+/// * **`inner_rect`**: where the cell contents go. This is the [`Ui`] given to your cell closures.
+/// * **`outer_rect`**: the `inner_rect` plus [`egui::style::TableStyle::cell_margin`].
 ///
-/// The API uses content sizes: the column widths, the header height, and the row heights
-/// all exclude the margins and the lines, which the table adds around them.
-/// The rects returned by [`TableRow::col`] are content rects too.
-///
-/// Internally, positions are cell coordinates, i.e. at the outer edge of a cell.
+/// The API uses inner sizes: the column widths, the header height, and the row heights
+/// all exclude the margins and the lines.
+/// The rects returned by [`TableRow::col`] are inner rects too.
 ///
 /// ## Lines
-/// Each line is inside exactly one cell, so cells never overlap:
+/// The lines are between the outer rects. They are not part of any cell, row, or column.
+/// The width of each line takes up space: it pushes the outer rects on its two sides apart.
 ///
-/// * A column line ([`egui::style::TableStyle::column_stroke`]) between two columns
-///   is inside the cells of the column to its **right**, on their left edge.
-/// * After a resizable column, the resize line ([`egui::style::TableStyle::resize_stroke`])
-///   takes the place of the column line, also inside the cells to its right.
-/// * A row line ([`egui::style::TableStyle::row_stroke`]) between two rows of the body
-///   is inside the cells of the row **below** it, on their top edge.
-/// * The header line ([`egui::style::TableStyle::header_stroke`]) between the header and the body
-///   is inside the cells of the **header**, on their bottom edge.
-/// * No cell has a line on an outer edge of the table: not left of the first column,
-///   right of the last column, above the top row, or below the bottom row.
-///   The outline ([`egui::style::TableStyle::outer_stroke`]) is there instead, outside all cells.
-///   The one exception is the resize line of a resizable last column:
-///   it is painted on the right edge of the table, and takes up no space.
+/// * Between two columns: [`egui::style::TableStyle::column_stroke`].
+///   After a resizable column, the resize line ([`egui::style::TableStyle::resize_stroke`])
+///   takes its place.
+/// * Between two rows of the body: [`egui::style::TableStyle::row_stroke`].
+/// * Between the header and the body: [`egui::style::TableStyle::header_stroke`].
+///
+/// There are no lines on the outer edges of the table.
+/// The outline ([`egui::style::TableStyle::outer_stroke`]) is there instead.
+/// The one exception is the resize line of a resizable last column:
+/// it is painted on the right edge of the table, and takes up no space.
+///
+/// The fill of a row (stripe, hover, selection, header) covers the outer rects of its cells
+/// and the gaps between them, below the column lines. It does not cover the row lines.
 ///
 /// If you have multiple [`Table`]:s in the same [`Ui`]
 /// you will need to give them unique id:s by with [`Self::id_salt`].
@@ -355,7 +352,7 @@ impl<'a> TableBuilder<'a> {
         self
     }
 
-    /// The space inside each cell, around its contents.
+    /// The space between the inner and the outer rect of each cell (see [`TableBuilder`]).
     ///
     /// Default: [`egui::style::TableStyle::cell_margin`].
     #[inline]
@@ -526,8 +523,11 @@ impl<'a> TableBuilder<'a> {
 
     /// Create a header row which always stays visible and at the top.
     ///
-    /// `height` is a content height, like the row heights of the body (see [`TableBuilder`]).
-    /// It excludes [`egui::style::TableStyle::cell_margin`] and the header line.
+    /// `height` is an inner height, like the row heights of the body (see [`TableBuilder`]):
+    /// it excludes [`egui::style::TableStyle::cell_margin`].
+    ///
+    /// The header line ([`egui::style::TableStyle::header_stroke`]) is between the header
+    /// and the body.
     pub fn header(self, height: f32, add_header_row: impl FnOnce(TableRow<'_, '_>)) -> Table<'a> {
         let Self {
             ui: parent,
@@ -706,7 +706,7 @@ fn new_table_ui(
 fn paint_table_outline(ui: &Ui, table_rect: Rect) {
     let table_style = &ui.visuals().table;
 
-    // Outside the cells, so that the lines between them stop at the outline:
+    // Outside the table, so that the lines between the cells stop at the outline:
     ui.painter().rect_stroke(
         table_rect.round_ui(),
         table_style.corner_radius,
@@ -715,7 +715,7 @@ fn paint_table_outline(ui: &Ui, table_rect: Rect) {
     );
 }
 
-/// The widths of the columns, not including their cell margins.
+/// The inner widths of the columns.
 fn column_widths(
     ui: &Ui,
     sizing: &crate::sizing::Sizing,
@@ -723,17 +723,18 @@ fn column_widths(
     available_width: f32,
 ) -> Vec<f32> {
     let margin_x = ui.visuals().table.cell_margin.sum().x;
-    let lines: f32 = column_line_widths(ui, columns).iter().sum();
+    let line_widths: f32 = column_line_widths(ui, columns).iter().sum();
     sizing.to_lengths(
-        available_width - margin_x * columns.len() as f32 - lines,
+        available_width - margin_x * columns.len() as f32 - line_widths,
         0.0,
     )
 }
 
-/// The width of the line on the left of each column.
+/// The width of the line between each column and the column on its left.
 ///
-/// There is no line before the first column.
-/// After a resizable column, the resize line takes up the space of the column line.
+/// This is the gap between the outer rects of their cells.
+/// It is zero for the first column, which has no column on its left.
+/// After a resizable column, the resize line takes the place of the column line.
 fn column_line_widths(ui: &Ui, columns: &[Column]) -> Vec<f32> {
     let column_line_width = ui.visuals().table.column_stroke.width;
     let resize_line_width = ui.visuals().table_resize_stroke().width;
@@ -877,7 +878,7 @@ pub struct Table<'a> {
     state_id: egui::Id,
     columns: Vec<Column>,
 
-    /// The width of the line on the left of each column, from [`column_line_widths`].
+    /// From [`column_line_widths`].
     line_widths: Vec<f32>,
 
     available_width: f32,
@@ -1015,7 +1016,7 @@ impl Table<'_> {
 
         let bottom = ui.min_rect().bottom();
 
-        // The column widths don't include the cell margins and column lines:
+        // The column widths are inner widths: add the cell margins and the lines.
         let margin_x = ui.visuals().table.cell_margin.sum().x;
 
         let table_width = state.column_widths.iter().sum::<f32>()
@@ -1073,7 +1074,7 @@ impl Table<'_> {
             } else if column_is_resizable {
                 let resize_id = column_resize_id(state_id, i);
 
-                // In the middle of the space the resize line takes up, left of the next column:
+                // In the middle of the gap between this column and the next:
                 let line_x = x + 0.5 * line_widths.get(i + 1).copied().unwrap_or_default();
                 let mut p0 = egui::pos2(line_x, table_top);
                 let mut p1 = egui::pos2(line_x, bottom);
@@ -1153,7 +1154,7 @@ pub struct TableBody<'a> {
 
     columns: &'a [Column],
 
-    /// The width of the line on the left of each column.
+    /// From [`column_line_widths`].
     line_widths: &'a [f32],
 
     /// Current column widths.
@@ -1200,7 +1201,7 @@ impl<'a> TableBody<'a> {
 
     /// Return a vector containing all column widths for this table body.
     ///
-    /// These are content widths, without the cell margins and the column lines
+    /// These are inner widths, without the cell margins and the column lines
     /// (see [`TableBuilder`]).
     ///
     /// This is primarily meant for use with [`TableBody::heterogeneous_rows`] in cases where row
@@ -1212,9 +1213,11 @@ impl<'a> TableBody<'a> {
 
     /// Add a single row with the given height.
     ///
-    /// All row heights are content heights. They exclude
-    /// [`egui::style::TableStyle::cell_margin`] and the row lines, which the table adds around them
+    /// `height` is an inner height: it excludes [`egui::style::TableStyle::cell_margin`]
     /// (see [`TableBuilder`]).
+    ///
+    /// There is a row line ([`egui::style::TableStyle::row_stroke`]) between
+    /// every two adjacent rows of the body, however they were added.
     ///
     /// ⚠️ It is much more performant to use [`Self::rows`] or [`Self::heterogeneous_rows`],
     /// as those functions will only render the visible rows.
@@ -1253,6 +1256,8 @@ impl<'a> TableBody<'a> {
     /// Add many rows with same height.
     ///
     /// Is a lot more performant than adding each individual row as non visible rows must not be rendered.
+    ///
+    /// `row_inner_height` is an inner height, like in [`Self::row`].
     ///
     /// If you need many rows with different heights, use [`Self::heterogeneous_rows`] instead.
     ///
@@ -1355,6 +1360,8 @@ impl<'a> TableBody<'a> {
     /// visible region, but it is many orders of magnitude more performant than adding individual
     /// heterogeneously-sized rows using [`TableBody::row`] at the cost of the additional complexity
     /// that comes with pre-calculating row heights and representing them as an iterator.
+    ///
+    /// `heights` are inner heights, like in [`Self::row`].
     ///
     /// ### Example
     /// ```
@@ -1559,7 +1566,7 @@ pub struct TableRow<'a, 'b> {
     layout: &'b mut StripLayout<'a>,
     columns: &'b [Column],
 
-    /// The width of the line on the left of each column.
+    /// From [`column_line_widths`].
     line_widths: &'b [f32],
 
     widths: &'b [f32],
@@ -1588,7 +1595,7 @@ pub struct TableRow<'a, 'b> {
 impl TableRow<'_, '_> {
     /// Add the contents of a column on this row (i.e. a cell).
     ///
-    /// Returns the used content rect (`min_rect`) plus the [`Response`] of the whole cell.
+    /// Returns the used inner rect (`min_rect`) plus the [`Response`] of the whole cell.
     #[cfg_attr(debug_assertions, track_caller)]
     pub fn col(&mut self, add_cell_contents: impl FnOnce(&mut Ui)) -> (Rect, Response) {
         let col_index = self.col_index;
