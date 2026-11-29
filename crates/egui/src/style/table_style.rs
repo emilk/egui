@@ -10,7 +10,7 @@ use crate::{Grid, Margin, Ui, ecolor::Color32};
 /// `egui_extras::Table` uses all fields.
 /// [`crate::Grid`] only uses [`Self::striped`], [`Self::stripe_fill`], and [`Self::cell_margin`].
 ///
-/// Use the accessors on [`Visuals`], like [`Visuals::table_stripe_fill`],
+/// Use the accessors on [`crate::style::Visuals`], like [`crate::style::Visuals::table_stripe_fill`],
 /// to read the fields that fall back to other colors.
 ///
 /// ## For table widgets
@@ -30,7 +30,7 @@ pub struct TableStyle {
 
     /// Background of every other row in a striped table.
     ///
-    /// Defaults to [`Visuals::faint_bg_color`].
+    /// Defaults to [`crate::style::Visuals::faint_bg_color`].
     pub stripe_fill: Option<Color32>,
 
     /// Background of the header row.
@@ -38,12 +38,12 @@ pub struct TableStyle {
 
     /// Background of the row under the mouse pointer, in a table that highlights it.
     ///
-    /// Defaults to the hovered [`WidgetVisuals::bg_fill`].
+    /// Defaults to the hovered [`crate::style::WidgetVisuals::bg_fill`].
     pub hovered_row_fill: Option<Color32>,
 
     /// Background of selected rows.
     ///
-    /// Defaults to [`Selection::bg_fill`].
+    /// Defaults to [`crate::style::Selection::bg_fill`].
     pub selected_row_fill: Option<Color32>,
 
     /// The width and color of the outline around the whole table.
@@ -94,7 +94,7 @@ pub struct TableStyle {
     ///
     /// Pass it to [`crate::Ui::resize_line_stroke`] to highlight it like a panel splitter.
     ///
-    /// Defaults to the non-interactive [`WidgetVisuals::bg_stroke`].
+    /// Defaults to the non-interactive [`crate::style::WidgetVisuals::bg_stroke`].
     pub resize_stroke: Option<Stroke>,
 
     /// Space around the contents of each cell: between its inner and its outer rect.
