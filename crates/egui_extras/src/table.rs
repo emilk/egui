@@ -254,6 +254,23 @@ impl Default for TableScrollOptions {
 ///
 /// Internally, positions are cell coordinates, i.e. at the outer edge of a cell.
 ///
+/// ## Lines
+/// Each line is inside exactly one cell, so cells never overlap:
+///
+/// * A column line ([`egui::style::TableStyle::column_stroke`]) between two columns
+///   is inside the cells of the column to its **right**, on their left edge.
+/// * After a resizable column, the resize line ([`egui::style::TableStyle::resize_stroke`])
+///   takes the place of the column line, also inside the cells to its right.
+/// * A row line ([`egui::style::TableStyle::row_stroke`]) between two rows of the body
+///   is inside the cells of the row **below** it, on their top edge.
+/// * The header line ([`egui::style::TableStyle::header_stroke`]) between the header and the body
+///   is inside the cells of the **header**, on their bottom edge.
+/// * No cell has a line on an outer edge of the table: not left of the first column,
+///   right of the last column, above the top row, or below the bottom row.
+///   The outline ([`egui::style::TableStyle::outer_stroke`]) is there instead, outside all cells.
+///   The one exception is the resize line of a resizable last column:
+///   it is painted on the right edge of the table, and takes up no space.
+///
 /// If you have multiple [`Table`]:s in the same [`Ui`]
 /// you will need to give them unique id:s by with [`Self::id_salt`].
 ///
@@ -1619,10 +1636,8 @@ impl TableRow<'_, '_> {
     ///
     /// The lines are inside the cell, outside its margin, so they take up space.
     ///
-    /// Each line between two cells belongs to one of them:
-    /// a column line to the cell on its right, and a row line to the row below it.
-    /// The header line belongs to the header, so that it stays with the header when the body scrolls.
-    /// There is no line after the last column, so `right` is always zero.
+    /// See the "Lines" section of [`TableBuilder`] for which cell each line is inside.
+    /// No cell has a line on its right, so `right` is always zero.
     fn cell_lines(&self, col_index: usize) -> MarginF32 {
         let table_style = &self.layout.ui.visuals().table;
         MarginF32 {

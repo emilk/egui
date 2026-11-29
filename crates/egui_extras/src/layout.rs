@@ -168,6 +168,7 @@ impl<'l> StripLayout<'l> {
     /// around the given content size (see [`crate::Table`]).
     ///
     /// Cells never overlap: each line between two cells is inside exactly one of them.
+    /// See the "Lines" section of [`crate::TableBuilder`] for which one.
     ///
     /// Rounded to the ui grid.
     fn cell_rect(&self, width: &CellSize, height: &CellSize, lines: MarginF32) -> Rect {
