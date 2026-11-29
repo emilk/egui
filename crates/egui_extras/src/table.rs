@@ -1346,16 +1346,16 @@ impl<'a> TableBody<'a> {
         let table_style = &self.layout.ui.visuals().table;
         let margin_y = table_style.cell_margin.sum().y;
         let line_width = table_style.row_stroke.width;
-        // The height a row adds to its content height: its margin, and its line on top.
+        // The full height of a row: its content height, its margin, and its line on top.
         // Every row but the first row of the body has a line on top:
         let first_row_index = self.row_index;
-        let row_extra_height = |row_index: usize| {
-            margin_y
-                + if row_index + first_row_index == 0 {
-                    0.0
-                } else {
-                    line_width
-                }
+        let row_cell_height = |row_index: usize, row_content_height: f32| {
+            let line_on_top = if row_index + first_row_index == 0 {
+                0.0
+            } else {
+                line_width
+            };
+            (row_content_height + margin_y + line_on_top) as f64
         };
         let mut enumerated_heights = heights.enumerate().peekable();
 
@@ -1369,7 +1369,7 @@ impl<'a> TableBody<'a> {
         // Skip the invisible rows, and populate the first non-virtual row.
         while let Some((row_index, row_height)) = enumerated_heights.next() {
             let old_cell_y = cell_y;
-            cell_y += (row_height + row_extra_height(row_index)) as f64;
+            cell_y += row_cell_height(row_index, row_height);
 
             if Some(row_index) == self.scroll_to_row {
                 *self.scroll_to_y_range = Some(Rangef::new(
@@ -1432,7 +1432,7 @@ impl<'a> TableBody<'a> {
                 response: &mut response,
             });
             self.capture_hover_state(response.as_ref(), row_index);
-            cell_y += (row_height + row_extra_height(row_index)) as f64;
+            cell_y += row_cell_height(row_index, row_height);
 
             if Some(row_index) == self.scroll_to_row {
                 *self.scroll_to_y_range = Some(Rangef::new(
@@ -1449,10 +1449,11 @@ impl<'a> TableBody<'a> {
         // calculate height below the visible table range:
         let mut height_below_visible: f64 = 0.0;
         for (row_index, row_height) in enumerated_heights {
-            height_below_visible += (row_height + row_extra_height(row_index)) as f64;
+            let cell_height = row_cell_height(row_index, row_height);
+            height_below_visible += cell_height;
 
             let cell_top = cell_y;
-            cell_y += (row_height + row_extra_height(row_index)) as f64;
+            cell_y += cell_height;
             if Some(row_index) == self.scroll_to_row {
                 *self.scroll_to_y_range = Some(Rangef::new(
                     (scroll_to_y_range_offset + cell_top) as f32,
