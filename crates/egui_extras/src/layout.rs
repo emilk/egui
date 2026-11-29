@@ -38,9 +38,10 @@ pub(crate) struct TableRowPosition {
     /// Is this the top row of the table?
     ///
     /// The header, or the first row of the body if there is no header.
-    /// This is not the same as `row_index == 0`: the header and the first row of the body
-    /// both have `row_index == 0`.
     pub(crate) top: bool,
+
+    /// Is this the first row of the body?
+    pub(crate) first_body_row: bool,
 
     /// The last row of the body, if known.
     pub(crate) bottom: bool,
@@ -48,10 +49,13 @@ pub(crate) struct TableRowPosition {
 
 impl TableRowPosition {
     /// A row of the body.
-    pub fn body(has_header: bool, row_index: usize, bottom: bool) -> Self {
+    ///
+    /// `body_row_index` counts all rows of the body, also those added by earlier calls.
+    pub fn body(has_header: bool, body_row_index: usize, bottom: bool) -> Self {
         Self {
             header: false,
-            top: !has_header && row_index == 0,
+            top: !has_header && body_row_index == 0,
+            first_body_row: body_row_index == 0,
             bottom,
         }
     }

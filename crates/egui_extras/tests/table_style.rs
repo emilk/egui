@@ -202,3 +202,28 @@ fn remainder_column_fits_in_resizable_table() {
         );
     }
 }
+
+/// Only the very first row has no line on top, also when mixing `row` and `rows`.
+#[test]
+fn row_lines_when_mixing_row_and_rows() {
+    let ctx = egui::Context::default();
+    let mut tops = vec![];
+    let output = ctx.run_ui(Default::default(), |ui| {
+        ui.visuals_mut().table.row_stroke = Stroke::new(3.0, Color32::RED);
+        let table_top = ui.cursor().top();
+        let mut add_row = |mut row: egui_extras::TableRow<'_, '_>| {
+            row.col(|ui| tops.push(ui.max_rect().top() - table_top));
+        };
+        TableBuilder::new(ui)
+            .cell_margin(Margin::ZERO)
+            .column(Column::exact(100.0))
+            .vscroll(false)
+            .body(|mut body| {
+                body.row(20.0, &mut add_row);
+                body.row(20.0, &mut add_row);
+                body.rows(20.0, 2, add_row);
+            });
+    });
+    output.drop_without_applying_deltas();
+    assert_eq!(tops, [0.0, 23.0, 46.0, 69.0]);
+}

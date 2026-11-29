@@ -557,6 +557,7 @@ impl<'a> TableBuilder<'a> {
                 position: TableRowPosition {
                     header: true,
                     top: true,
+                    first_body_row: false,
                     bottom: false,
                 },
                 height,
@@ -1224,13 +1225,15 @@ impl<'a> TableBody<'a> {
         let line_width = table_style.row_stroke.width;
         let row_cell_height = row_content_height + table_style.cell_margin.sum().y + line_width;
 
-        // The offset of the top of a row in cell coordinates.
-        // Every row but the first has a line on top:
+        // Every row but the first row of the body has a line on top:
+        let first_row_line_width = if self.row_index == 0 { 0.0 } else { line_width };
+
+        // The offset of the top of a row in cell coordinates:
         let row_cell_top = |row: usize| {
             if row == 0 {
                 0.0
             } else {
-                row as f32 * row_cell_height - line_width
+                row as f32 * row_cell_height - line_width + first_row_line_width
             }
         };
 
@@ -1265,7 +1268,7 @@ impl<'a> TableBody<'a> {
                 col_index: 0,
                 position: TableRowPosition::body(
                     self.has_header,
-                    row_index,
+                    row_index + self.row_index,
                     row_index + 1 == total_rows,
                 ),
                 height: row_content_height,
@@ -1319,10 +1322,17 @@ impl<'a> TableBody<'a> {
         let table_style = &self.layout.ui.visuals().table;
         let margin_y = table_style.cell_margin.sum().y;
         let line_width = table_style.row_stroke.width;
-        // Every row but the first has a line on top:
-        // The height a row adds to its content height: its margin, and its line on top:
-        let row_extra_height =
-            |row_index: usize| margin_y + if row_index == 0 { 0.0 } else { line_width };
+        // The height a row adds to its content height: its margin, and its line on top.
+        // Every row but the first row of the body has a line on top:
+        let first_row_index = self.row_index;
+        let row_extra_height = |row_index: usize| {
+            margin_y
+                + if row_index + first_row_index == 0 {
+                    0.0
+                } else {
+                    line_width
+                }
+        };
         let mut enumerated_heights = heights.enumerate().peekable();
 
         let max_height = self.y_range.span();
@@ -1357,7 +1367,7 @@ impl<'a> TableBody<'a> {
                     col_index: 0,
                     position: TableRowPosition::body(
                         self.has_header,
-                        row_index,
+                        row_index + self.row_index,
                         enumerated_heights.peek().is_none(),
                     ),
                     height: row_height,
@@ -1385,7 +1395,7 @@ impl<'a> TableBody<'a> {
                 col_index: 0,
                 position: TableRowPosition::body(
                     self.has_header,
-                    row_index,
+                    row_index + self.row_index,
                     enumerated_heights.peek().is_none(),
                 ),
                 height: row_height,
@@ -1580,10 +1590,10 @@ impl TableRow<'_, '_> {
         };
         MarginF32 {
             left,
-            top: if !self.position.header && 0 < self.row_index {
-                table_style.row_stroke.width
-            } else {
+            top: if self.position.header || self.position.first_body_row {
                 0.0
+            } else {
+                table_style.row_stroke.width
             },
             bottom: if self.position.header {
                 table_style.header_stroke.width
