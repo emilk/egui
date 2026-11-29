@@ -25,11 +25,11 @@ pub use self::interaction::{DelayedHighlight, FadeOut, Interaction};
 pub use self::number_formatter::NumberFormatter;
 pub use self::scroll::{KineticScrollStyle, ScrollAnimation, ScrollFadeStyle, ScrollStyle};
 pub use self::spacing::Spacing;
-pub use self::text_style::{FontSelection, TextStyle, default_text_styles, font_tweak_ui};
-pub use self::visuals::{
-    CodeVisuals, HandleShape, ImeComposition, NumericColorSpace, Selection, TextCursorStyle,
-    Visuals,
+pub use self::text_style::{
+    CodeVisuals, FontSelection, ImeComposition, TextCursorStyle, TextStyle, default_text_styles,
+    font_tweak_ui,
 };
+pub use self::visuals::{HandleShape, NumericColorSpace, Selection, Visuals};
 pub use self::widget_visuals::{WidgetVisuals, Widgets};
 
 use self::text_style::text_styles_ui;

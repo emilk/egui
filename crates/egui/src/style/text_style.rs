@@ -1,10 +1,14 @@
-//! Text styles and font selection.
+//! Text styles, font selection, and the look of code, the text cursor, and IME text.
 
 use alloc::collections::BTreeMap;
-use epaint::text::{FontTweak, FontVariationAxis, HintingTarget, SmoothHinting};
+use epaint::{
+    CornerRadius, Stroke,
+    text::{FontTweak, FontVariationAxis, HintingTarget, SmoothHinting},
+};
 
 use crate::{
-    FontFamily, FontId, Grid, Response, RichText, Ui,
+    FontFamily, FontId, Grid, Margin, Response, RichText, Ui,
+    ecolor::Color32,
     widgets::{DragValue, Slider, Widget},
 };
 
@@ -129,6 +133,100 @@ impl From<TextStyle> for FontSelection {
     fn from(text_style: TextStyle) -> Self {
         Self::Style(text_style)
     }
+}
+
+/// Look and feel of the text cursor.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "serde", serde(default))]
+pub struct TextCursorStyle {
+    /// The color and width of the text cursor
+    pub stroke: Stroke,
+
+    /// Show where the text cursor would be if you clicked?
+    pub preview: bool,
+
+    /// Should the cursor blink?
+    pub blink: bool,
+
+    /// When blinking, this is how long the cursor is visible.
+    pub on_duration: f32,
+
+    /// When blinking, this is how long the cursor is invisible.
+    pub off_duration: f32,
+}
+
+impl Default for TextCursorStyle {
+    fn default() -> Self {
+        Self {
+            stroke: Stroke::new(2.0, Color32::from_rgb(192, 222, 255)), // Dark mode
+            preview: false,
+            blink: true,
+            on_duration: 0.5,
+            off_duration: 0.5,
+        }
+    }
+}
+
+/// How code-styled monospaced labels look, e.g. [`crate::RichText::code`].
+///
+/// Also known as `pre` or `code` blocks, after the HTML tags.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "serde", serde(default))]
+pub struct CodeVisuals {
+    /// Background color behind the code.
+    pub bg_color: Color32,
+
+    /// Outline of the background, painted inside its edge.
+    pub stroke: Stroke,
+
+    /// Text color of the code.
+    ///
+    /// If `None` (the default), code uses the same color as other text.
+    pub text_color: Option<Color32>,
+
+    /// Corner radius of the background.
+    pub corner_radius: CornerRadius,
+
+    /// Inner margin: the space between the code text and the edges of the background.
+    /// A positive margin makes the background bigger than the text.
+    ///
+    /// The left and right margins take up space in the layout,
+    /// so the background never overlaps neighboring text.
+    /// The top and bottom margins are only visual: they do not affect the layout.
+    /// Negative top and bottom margins keep the code backgrounds on adjacent rows apart.
+    pub margin: Margin,
+}
+
+/// Visual style for IME composition.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "serde", serde(default))]
+pub struct ImeComposition {
+    /// Stroke used to underline the actively composed segment.
+    pub active_underline_stroke: Stroke,
+
+    /// Stroke used to underline those non-active segments.
+    pub inactive_underline_stroke: Stroke,
+
+    /// If `true`, IME (Input Method Editor) composition (preedit) text is rendered
+    /// the legacy way: visually indistinguishable from a text selection, with the
+    /// cursor always shown at the end of the composition.
+    ///
+    /// If `false`, egui renders proper IME composition visuals: the cursor position
+    /// inside the composition is shown, and the active conversion segment is
+    /// highlighted (using the strokes configured above) distinctly from the rest of the
+    /// composition. This makes composing Chinese, Japanese and Korean text much
+    /// clearer.
+    ///
+    /// The legacy visuals have known shortcomings, but the new visuals are not yet
+    /// fully reliable on every platform either (e.g. `winit` reports an incorrect
+    /// cursor position for Korean IMEs on Windows), so this remains configurable.
+    ///
+    /// Defaults to `true` on Windows (because of the aforementioned `winit` bug) and
+    /// to `false` everywhere else.
+    pub legacy_visuals: bool,
 }
 
 /// The default text styles of the default egui theme.
@@ -335,5 +433,200 @@ pub fn font_tweak_ui(ui: &mut Ui, tweak: &mut FontTweak, axes: &[FontVariationAx
 impl Widget for &mut FontTweak {
     fn ui(self, ui: &mut Ui) -> Response {
         font_tweak_ui(ui, self, &[])
+    }
+}
+
+impl CodeVisuals {
+    /// The default for dark mode.
+    pub fn dark() -> Self {
+        Self {
+            bg_color: Color32::from_gray(48),
+            stroke: Stroke::NONE,
+            text_color: None,
+            corner_radius: CornerRadius::same(1),
+            margin: Margin {
+                left: 2,
+                right: 2,
+                top: -1,
+                bottom: -1,
+            },
+        }
+    }
+
+    /// The default for light mode.
+    pub fn light() -> Self {
+        Self {
+            bg_color: Color32::from_gray(230),
+            ..Self::dark()
+        }
+    }
+}
+
+impl Default for CodeVisuals {
+    fn default() -> Self {
+        Self::dark()
+    }
+}
+
+impl ImeComposition {
+    pub(super) fn dark() -> Self {
+        // Same as the default value of [`TextCursorStyle::stroke`] in dark mode.
+        let active_underline_stroke = Stroke::new(2.0, Color32::from_rgb(192, 222, 255));
+        let inactive_underline_stroke = Stroke {
+            width: active_underline_stroke.width,
+            color: active_underline_stroke.color.linear_multiply(0.5),
+        };
+        Self {
+            active_underline_stroke,
+            inactive_underline_stroke,
+            legacy_visuals: Self::default_legacy_visuals(),
+        }
+    }
+
+    pub(super) fn light() -> Self {
+        // Same as the default value of [`TextCursorStyle::stroke`] in light mode.
+        let active_underline_stroke = Stroke::new(2.0, Color32::from_rgb(0, 83, 125));
+        let inactive_underline_stroke = Stroke {
+            width: active_underline_stroke.width,
+            color: active_underline_stroke.color.linear_multiply(0.5),
+        };
+        Self {
+            active_underline_stroke,
+            inactive_underline_stroke,
+            legacy_visuals: Self::default_legacy_visuals(),
+        }
+    }
+
+    /// The default of [`Self::legacy_visuals`]: `true` on Windows (where `winit`
+    /// reports an incorrect cursor position for Korean IMEs), `false` elsewhere.
+    const fn default_legacy_visuals() -> bool {
+        cfg!(windows)
+    }
+}
+
+impl Default for ImeComposition {
+    fn default() -> Self {
+        Self::dark()
+    }
+}
+
+impl CodeVisuals {
+    pub fn ui(&mut self, ui: &mut crate::Ui) {
+        let Self {
+            bg_color,
+            stroke,
+            text_color,
+            corner_radius,
+            margin,
+        } = self;
+
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.label("For monospaced inlined text ");
+            ui.code("like this");
+            ui.label(".");
+        });
+
+        Grid::new("code_visuals").num_columns(2).show(ui, |ui| {
+            ui.label("Background color");
+            ui.color_edit_button_srgba(bg_color);
+            ui.end_row();
+
+            ui.label("Stroke");
+            ui.add(stroke);
+            ui.end_row();
+
+            ui.label("Text color");
+            ui.horizontal(|ui| {
+                let mut set = text_color.is_some();
+                ui.checkbox(&mut set, "");
+                if set {
+                    let default_color = ui.visuals().text_color();
+                    ui.color_edit_button_srgba(text_color.get_or_insert(default_color));
+                } else {
+                    *text_color = None;
+                }
+            });
+            ui.end_row();
+
+            ui.label("Corner radius");
+            ui.add(corner_radius);
+            ui.end_row();
+
+            ui.label("Margin");
+            ui.add(margin);
+            ui.end_row();
+        });
+    }
+}
+
+impl ImeComposition {
+    pub fn ui(&mut self, ui: &mut crate::Ui) {
+        let Self {
+            active_underline_stroke,
+            inactive_underline_stroke,
+            legacy_visuals,
+        } = self;
+
+        ui.label("IME composition");
+
+        ui.checkbox(legacy_visuals, "Legacy visuals").on_hover_text(
+            "If enabled, IME composition (preedit) text looks like a text selection \
+             with the cursor at the end. If disabled, the cursor position and active \
+             conversion segment are shown.",
+        );
+
+        Grid::new("ime_composition").num_columns(2).show(ui, |ui| {
+            ui.label("Active underline stroke");
+            ui.add(active_underline_stroke);
+            ui.end_row();
+
+            ui.label("Inactive underline stroke");
+            ui.add(inactive_underline_stroke);
+            ui.end_row();
+        });
+    }
+}
+
+impl TextCursorStyle {
+    pub(super) fn ui(&mut self, ui: &mut Ui) {
+        let Self {
+            stroke,
+            preview,
+            blink,
+            on_duration,
+            off_duration,
+        } = self;
+
+        ui.horizontal(|ui| {
+            ui.label("Stroke");
+            ui.add(stroke);
+        });
+
+        ui.checkbox(preview, "Preview text cursor on hover");
+
+        ui.checkbox(blink, "Blink");
+
+        if *blink {
+            Grid::new("cursor_blink").show(ui, |ui| {
+                ui.label("On time");
+                ui.add(
+                    DragValue::new(on_duration)
+                        .speed(0.1)
+                        .range(0.0..=2.0)
+                        .suffix(" s"),
+                );
+                ui.end_row();
+
+                ui.label("Off time");
+                ui.add(
+                    DragValue::new(off_duration)
+                        .speed(0.1)
+                        .range(0.0..=2.0)
+                        .suffix(" s"),
+                );
+                ui.end_row();
+            });
+        }
     }
 }
