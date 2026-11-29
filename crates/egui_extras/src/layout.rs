@@ -65,6 +65,7 @@ pub(crate) struct TableCellPosition {
     pub(crate) row: TableRowPosition,
     pub(crate) first_col: bool,
     pub(crate) last_col: bool,
+
     /// The full widths of the lines on the edges of the cell.
     pub(crate) lines: MarginF32,
 }
