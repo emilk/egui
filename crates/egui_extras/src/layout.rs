@@ -330,6 +330,11 @@ impl<'l> StripLayout<'l> {
         let table_style = &self.ui.visuals().table;
         let painter = self.ui.painter();
 
+        // The horizontal lines go on top of the column line:
+        if 0.0 < lines.left && !resize_line_left {
+            let x = rect.left() + 0.5 * lines.left;
+            painter.vline(x, rect.y_range(), table_style.column_stroke);
+        }
         if 0.0 < lines.top {
             let y = rect.top() + 0.5 * lines.top;
             painter.hline(rect.x_range(), y, table_style.row_stroke);
@@ -337,10 +342,6 @@ impl<'l> StripLayout<'l> {
         if 0.0 < lines.bottom {
             let y = rect.bottom() - 0.5 * lines.bottom;
             painter.hline(rect.x_range(), y, table_style.header_stroke);
-        }
-        if 0.0 < lines.left && !resize_line_left {
-            let x = rect.left() + 0.5 * lines.left;
-            painter.vline(x, rect.y_range(), table_style.column_stroke);
         }
     }
 
