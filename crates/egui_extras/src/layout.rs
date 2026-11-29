@@ -29,9 +29,14 @@ pub(crate) enum CellDirection {
     Vertical,
 }
 
-/// The widths of the lines on the edges of a table cell.
+/// The full widths of the lines on the edges of a table cell.
 ///
 /// The lines are inside the cell, outside its margin, so they take up space.
+///
+/// Each line between two cells belongs to one of them:
+/// a column line to the cell on its right, and a row line to the row below it.
+/// The header line belongs to the header, so that it stays with the header when the body scrolls.
+/// There is no line after the last column, so there is no `right`.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct CellLines {
     /// [`egui::style::TableStyle::column_stroke`]
