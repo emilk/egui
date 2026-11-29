@@ -66,6 +66,9 @@ pub(crate) struct TableCellPosition {
     pub(crate) first_col: bool,
     pub(crate) last_col: bool,
 
+    /// Is the line on the left a resize line, which the table paints over the whole column?
+    pub(crate) resize_line_left: bool,
+
     /// The full widths of the lines on the edges of the cell.
     pub(crate) lines: MarginF32,
 }
@@ -100,7 +103,10 @@ pub struct StripLayout<'l> {
     cell_layout: egui::Layout,
     sense: Sense,
 
-    /// Space between cells. Zero in tables, which use [`Self::cell_margin`] instead.
+    /// Space between cells.
+    ///
+    /// [`egui::Spacing::item_spacing`] in a [`crate::Strip`].
+    /// Zero in a [`crate::Table`], which pads its cells with [`Self::cell_margin`] instead.
     spacing: Vec2,
 
     /// Space inside each cell, around its contents. Only used in tables.
@@ -157,6 +163,8 @@ impl<'l> StripLayout<'l> {
 
     /// The rect of the next cell, in cell coordinates: including `lines` and [`Self::cell_margin`]
     /// around the given content size (see [`crate::Table`]).
+    ///
+    /// Cells never overlap: each line between two cells is inside exactly one of them.
     fn cell_rect(&self, width: &CellSize, height: &CellSize, lines: MarginF32) -> Rect {
         let margin = self.cell_margin.sum() + lines.sum();
         Rect {
@@ -264,7 +272,8 @@ impl<'l> StripLayout<'l> {
                 .rect_filled(fill_rect, corner_radius, fill);
         }
 
-        self.paint_table_lines(lines, fill_rect);
+        let resize_line_left = flags.table_cell.is_some_and(|cell| cell.resize_line_left);
+        self.paint_table_lines(lines, resize_line_left, fill_rect);
         let cell_margin = self.cell_margin;
 
         let content_rect = cell_rect - lines - cell_margin;
@@ -309,7 +318,7 @@ impl<'l> StripLayout<'l> {
 
     /// Paint the lines of [`egui::style::TableStyle`] on the edges of a table cell,
     /// inside the cell.
-    fn paint_table_lines(&self, lines: MarginF32, rect: Rect) {
+    fn paint_table_lines(&self, lines: MarginF32, resize_line_left: bool, rect: Rect) {
         let table_style = &self.ui.visuals().table;
         let painter = self.ui.painter();
 
@@ -321,7 +330,7 @@ impl<'l> StripLayout<'l> {
             let y = rect.bottom() - 0.5 * lines.bottom;
             painter.hline(rect.x_range(), y, table_style.header_stroke);
         }
-        if 0.0 < lines.left {
+        if 0.0 < lines.left && !resize_line_left {
             let x = rect.left() + 0.5 * lines.left;
             painter.vline(x, rect.y_range(), table_style.column_stroke);
         }

@@ -683,18 +683,21 @@ fn column_widths(
     )
 }
 
-/// The width of [`egui::style::TableStyle::column_stroke`] on the left of each column.
+/// The width of the line on the left of each column.
 ///
-/// There is no line before the first column, nor after a resizable column,
-/// which has a resize line there instead.
+/// There is no line before the first column.
+/// After a resizable column, the resize line takes up the space of the column line.
 fn column_line_widths(ui: &Ui, columns: &[Column]) -> Vec<f32> {
-    let width = ui.visuals().table.column_stroke.width;
+    let column_line_width = ui.visuals().table.column_stroke.width;
+    let resize_line_width = ui.visuals().table_resize_stroke().width;
     (0..columns.len())
         .map(|i| {
-            if 0 < i && columns[i - 1].resizable != Some(true) {
-                width
-            } else {
+            if i == 0 {
                 0.0
+            } else if columns[i - 1].resizable == Some(true) {
+                resize_line_width
+            } else {
+                column_line_width
             }
         })
         .collect()
@@ -1016,8 +1019,10 @@ impl Table<'_> {
             } else if column_is_resizable {
                 let resize_id = column_resize_id(state_id, i);
 
-                let mut p0 = egui::pos2(x, table_top);
-                let mut p1 = egui::pos2(x, bottom);
+                // In the middle of the space the resize line takes up, left of the next column:
+                let line_x = x + 0.5 * line_widths.get(i + 1).copied().unwrap_or_default();
+                let mut p0 = egui::pos2(line_x, table_top);
+                let mut p1 = egui::pos2(line_x, bottom);
                 let line_rect = egui::Rect::from_min_max(p0, p1)
                     .expand(ui.style().interaction.resize_grab_radius_side);
 
@@ -1030,7 +1035,7 @@ impl Table<'_> {
                 } else if resize_response.dragged()
                     && let Some(pointer) = ui.ctx().pointer_latest_pos()
                 {
-                    let mut new_width = *column_width + pointer.x - x;
+                    let mut new_width = *column_width + pointer.x - line_x;
                     if !column.clip {
                         // Unless we clip we don't want to shrink below the
                         // size that was actually used.
@@ -1044,8 +1049,8 @@ impl Table<'_> {
                     }
                     new_width = width_range.clamp(new_width);
 
-                    let x = x - *column_width + new_width;
-                    (p0.x, p1.x) = (x, x);
+                    let line_x = line_x - *column_width + new_width;
+                    (p0.x, p1.x) = (line_x, line_x);
 
                     *column_width = new_width;
                 }
@@ -1519,6 +1524,10 @@ impl TableRow<'_, '_> {
                 row: self.position,
                 first_col: col_index == 0,
                 last_col: col_index + 1 == self.columns.len(),
+                resize_line_left: col_index
+                    .checked_sub(1)
+                    .and_then(|prev| self.columns.get(prev))
+                    .is_some_and(|prev| prev.resizable == Some(true)),
                 lines: self.cell_lines(col_index),
             }),
             sizing_pass: auto_size_this_frame || self.layout.ui.is_sizing_pass(),
@@ -1555,16 +1564,18 @@ impl TableRow<'_, '_> {
     /// There is no line after the last column, so `right` is always zero.
     fn cell_lines(&self, col_index: usize) -> MarginF32 {
         let table_style = &self.layout.ui.visuals().table;
-        let after_line_column = col_index
+        let left = match col_index
             .checked_sub(1)
             .and_then(|prev| self.columns.get(prev))
-            .is_some_and(|prev| prev.resizable != Some(true));
+        {
+            None => 0.0,
+            Some(prev) if prev.resizable == Some(true) => {
+                self.layout.ui.visuals().table_resize_stroke().width
+            }
+            Some(_) => table_style.column_stroke.width,
+        };
         MarginF32 {
-            left: if after_line_column {
-                table_style.column_stroke.width
-            } else {
-                0.0
-            },
+            left,
             top: if !self.position.header && 0 < self.row_index {
                 table_style.row_stroke.width
             } else {
