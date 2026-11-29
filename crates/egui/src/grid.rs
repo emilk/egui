@@ -507,7 +507,7 @@ impl Grid {
         let min_col_width = min_col_width.unwrap_or_else(|| ui.spacing().interact_size.x);
         let min_row_height = min_row_height.unwrap_or_else(|| ui.spacing().interact_size.y);
         let cell_margin = cell_margin.unwrap_or_else(|| ui.visuals().table.cell_margin);
-        if color_picker.is_none() && ui.visuals().striped() {
+        if color_picker.is_none() && ui.visuals().table_striped() {
             color_picker = Some(Box::new(striped_row_color));
         }
 

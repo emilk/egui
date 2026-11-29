@@ -530,7 +530,7 @@ impl<'a> TableBuilder<'a> {
         let ui = &mut table_ui;
         let available_width = available_width(ui, &scroll_options);
 
-        let striped = striped.unwrap_or_else(|| ui.visuals().striped());
+        let striped = striped.unwrap_or_else(|| ui.visuals().table_striped());
         resolve_resizable(&mut columns, resizable);
 
         let state_id = ui.scope_id().with(id_salt);
@@ -621,7 +621,7 @@ impl<'a> TableBuilder<'a> {
         let ui = &mut table_ui;
         let available_width = available_width(ui, &scroll_options);
 
-        let striped = striped.unwrap_or_else(|| ui.visuals().striped());
+        let striped = striped.unwrap_or_else(|| ui.visuals().table_striped());
         resolve_resizable(&mut columns, resizable);
 
         let state_id = ui.scope_id().with(id_salt);

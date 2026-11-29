@@ -1499,7 +1499,7 @@ impl Visuals {
     ///
     /// True if [`TableStyle::striped`] or the deprecated [`Self::striped`] is set.
     #[expect(deprecated)]
-    pub fn striped(&self) -> bool {
+    pub fn table_striped(&self) -> bool {
         self.table.striped || self.striped
     }
 
