@@ -828,6 +828,8 @@ fn line_break(
                 row_start_idx = last_kept_index + 1;
                 row_start_x = paragraph.glyphs[row_start_idx].pos.x;
                 row_break_candidates.forget_before_idx(row_start_idx);
+                // `row_start_x` now includes the indentation, so later rows must not add it again:
+                first_row_indentation = 0.0;
             } else {
                 // Found no place to break, so we have to overrun wrap_width.
             }
@@ -1739,6 +1741,34 @@ mod tests {
             "the strikethrough at {strikethrough_y} is outside the font {:?}",
             row.glyphs[0].font_rect()
         );
+    }
+
+    /// Regression test for <https://github.com/emilk/egui/issues/8968>:
+    /// an indented first row that breaks normally must not shift a later unbreakable row left.
+    #[test]
+    fn indented_text_with_an_unbreakable_word_stays_inside_the_row() {
+        let mut fonts = Fonts::new(TextOptions::default(), FontDefinitions::default());
+        let mut fonts = fonts.with_pixels_per_point(1.0);
+        let mut job = LayoutJob::single_section(
+            format!("Foo: {}", "o".repeat(60)),
+            TextFormat::simple(FontId::monospace(14.0), Color32::WHITE),
+        );
+        job.sections[0].leading_space = 40.0;
+        job.wrap.max_width = 100.0;
+        let galley = fonts.layout_job(job);
+
+        assert!(
+            1 < galley.rows.len(),
+            "the long word should wrap onto its own row"
+        );
+        for row in &galley.rows {
+            let row_left = row.pos.x + row.glyphs.first().map_or(0.0, |glyph| glyph.pos.x);
+            assert!(
+                0.0 <= row_left,
+                "row starts at {row_left}, left of the galley"
+            );
+        }
+        assert!(0.0 <= galley.rect.min.x, "{:?}", galley.rect);
     }
 
     #[test]
