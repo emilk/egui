@@ -125,11 +125,10 @@ impl LayoutJob {
     #[inline]
     pub fn simple(text: String, font_id: FontId, color: Color32, wrap_width: f32) -> Self {
         Self {
-            sections: vec![LayoutSection {
-                leading_space: 0.0,
-                byte_range: ByteRange::full(&text),
-                format: TextFormat::simple(font_id, color),
-            }],
+            sections: vec![LayoutSection::new(
+                ByteRange::full(&text),
+                TextFormat::simple(font_id, color),
+            )],
             text,
             wrap: TextWrapping {
                 max_width: wrap_width,
@@ -144,11 +143,7 @@ impl LayoutJob {
     #[inline]
     pub fn simple_format(text: String, format: TextFormat) -> Self {
         Self {
-            sections: vec![LayoutSection {
-                leading_space: 0.0,
-                byte_range: ByteRange::full(&text),
-                format,
-            }],
+            sections: vec![LayoutSection::new(ByteRange::full(&text), format)],
             text,
             break_on_newline: true,
             ..Default::default()
@@ -159,11 +154,10 @@ impl LayoutJob {
     #[inline]
     pub fn simple_singleline(text: String, font_id: FontId, color: Color32) -> Self {
         Self {
-            sections: vec![LayoutSection {
-                leading_space: 0.0,
-                byte_range: ByteRange::full(&text),
-                format: TextFormat::simple(font_id, color),
-            }],
+            sections: vec![LayoutSection::new(
+                ByteRange::full(&text),
+                TextFormat::simple(font_id, color),
+            )],
             text,
             wrap: Default::default(),
             break_on_newline: false,
@@ -174,11 +168,7 @@ impl LayoutJob {
     #[inline]
     pub fn single_section(text: String, format: TextFormat) -> Self {
         Self {
-            sections: vec![LayoutSection {
-                leading_space: 0.0,
-                byte_range: ByteRange::full(&text),
-                format,
-            }],
+            sections: vec![LayoutSection::new(ByteRange::full(&text), format)],
             text,
             wrap: Default::default(),
             break_on_newline: true,
@@ -214,8 +204,7 @@ impl LayoutJob {
 
         self.sections.push(LayoutSection {
             leading_space,
-            byte_range,
-            format,
+            ..LayoutSection::new(byte_range, format)
         });
     }
 
@@ -348,6 +337,18 @@ pub struct LayoutSection {
     /// Can be used for first row indentation.
     pub leading_space: f32,
 
+    /// Where the rows that a paragraph wraps onto start, in points.
+    ///
+    /// Use it for a hanging indent, e.g. so the wrapped rows of a list item line up
+    /// with the text after its bullet instead of with the bullet.
+    ///
+    /// The value of the section that holds the first character of a paragraph applies
+    /// to that whole paragraph. The first row of a paragraph is never indented by it:
+    /// use [`Self::leading_space`] for that.
+    ///
+    /// Only applies to left-aligned text that is neither justified nor centered.
+    pub wrap_indent: f32,
+
     /// Range into [`LayoutJob::text`].
     pub byte_range: ByteRange,
 
@@ -355,15 +356,30 @@ pub struct LayoutSection {
     pub format: TextFormat,
 }
 
+impl LayoutSection {
+    /// A section with no [`Self::leading_space`] and no [`Self::wrap_indent`].
+    #[inline]
+    pub fn new(byte_range: ByteRange, format: TextFormat) -> Self {
+        Self {
+            leading_space: 0.0,
+            wrap_indent: 0.0,
+            byte_range,
+            format,
+        }
+    }
+}
+
 impl core::hash::Hash for LayoutSection {
     #[inline]
     fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
         let Self {
             leading_space,
+            wrap_indent,
             byte_range,
             format,
         } = self;
         OrderedFloat(*leading_space).hash(state);
+        OrderedFloat(*wrap_indent).hash(state);
         byte_range.hash(state);
         format.hash(state);
     }
@@ -499,6 +515,7 @@ pub struct TextFormat {
     /// Text color
     pub color: Color32,
 
+    /// Background color. The background covers the font, not [`Self::line_height`].
     pub background: Color32,
 
     /// Amount to expand background fill by.
@@ -527,12 +544,19 @@ pub struct TextFormat {
     /// Default: [`CornerRadius::ZERO`]
     pub background_corner_radius: CornerRadius,
 
+    /// Outline of the [`Self::background`], painted inside its edge.
+    ///
+    /// Default: [`Stroke::NONE`]
+    pub background_stroke: Stroke,
+
     pub coords: VariationCoords,
 
     pub italics: bool,
 
+    /// Underline, at the bottom of the font, not of [`Self::line_height`].
     pub underline: Stroke,
 
+    /// Strikethrough, at the middle of the font, not of [`Self::line_height`].
     pub strikethrough: Stroke,
 
     /// If you use a small font and [`Align::TOP`] you
@@ -566,6 +590,7 @@ impl Default for TextFormat {
             expand_bg: 1.0,
             background_margin: Margin::ZERO,
             background_corner_radius: CornerRadius::ZERO,
+            background_stroke: Stroke::NONE,
             coords: VariationCoords::default(),
             italics: false,
             underline: Stroke::NONE,
@@ -587,6 +612,7 @@ impl core::hash::Hash for TextFormat {
             expand_bg,
             background_margin,
             background_corner_radius,
+            background_stroke,
             coords,
             italics,
             underline,
@@ -603,6 +629,7 @@ impl core::hash::Hash for TextFormat {
         emath::OrderedFloat(*expand_bg).hash(state);
         background_margin.hash(state);
         background_corner_radius.hash(state);
+        background_stroke.hash(state);
         coords.hash(state);
         italics.hash(state);
         underline.hash(state);
@@ -982,6 +1009,17 @@ impl Glyph {
     #[inline]
     pub fn logical_rect(&self) -> Rect {
         Rect::from_min_size(self.pos - vec2(0.0, self.font_ascent), self.size())
+    }
+
+    /// The rect of the font around this glyph, from the top to the bottom of the font.
+    ///
+    /// Unlike [`Self::logical_rect`], the height of this rect ignores [`TextFormat::line_height`].
+    #[inline]
+    pub fn font_rect(&self) -> Rect {
+        Rect::from_min_size(
+            self.pos - vec2(0.0, self.font_ascent),
+            vec2(self.advance_width, self.font_height),
+        )
     }
 }
 
