@@ -48,8 +48,11 @@ impl State {
         self.row_heights.get(row).copied()
     }
 
-    /// The width of all columns, including their cell margins.
-    fn full_width(&self, margin_x: f32) -> f32 {
+    /// The sum of the outer widths of all columns: their widths plus their cell margins.
+    ///
+    /// This includes the outer margins of the first and last column,
+    /// which stick out of the grid when `edge_margin` is off.
+    fn outer_width(&self, margin_x: f32) -> f32 {
         self.col_widths.iter().sum::<f32>() + self.col_widths.len() as f32 * margin_x
     }
 }
@@ -283,19 +286,18 @@ impl GridLayout {
         };
         // Paint background for coming row:
         let margin = self.cell_margin.sum();
-        let size = Vec2::new(self.prev_state.full_width(margin.x), height + margin.y);
-        let mut rect = Rect::from_min_size(cursor.min, size);
+        let outer_size = Vec2::new(self.prev_state.outer_width(margin.x), height + margin.y);
 
         // With `edge_margin` off, the outer margins of the edge cells stick out of the grid.
         // Don't paint those. (With `edge_margin` on, `outside` is zero.)
-        rect.min.x += f32::from(self.outside.left);
-        rect.max.x -= f32::from(self.outside.right);
-        if self.row == self.start_row {
-            rect.min.y += f32::from(self.outside.top);
+        let mut outside = self.outside;
+        if self.row != self.start_row {
+            outside.top = 0;
         }
-        if self.row + 1 == self.prev_state.row_heights.len() {
-            rect.max.y -= f32::from(self.outside.bottom);
+        if self.row + 1 != self.prev_state.row_heights.len() {
+            outside.bottom = 0;
         }
+        let rect = Rect::from_min_size(cursor.min, outer_size) - outside;
 
         painter.rect_filled(rect, 0.0, row_color);
     }
