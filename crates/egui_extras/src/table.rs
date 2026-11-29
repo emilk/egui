@@ -3,7 +3,6 @@
 //! | fixed size | all available space/minimum | 30% of available width | fixed size |
 //! Takes all available height, so if you want something below the table, put it in a strip.
 
-use egui::epaint::MarginF32;
 use egui::{
     Align, AsIdSalt, IdSalt, Margin, NumExt as _, Rangef, Rect, Response, ScrollArea, Ui, Vec2,
     Vec2b,
@@ -564,7 +563,8 @@ impl<'a> TableBuilder<'a> {
         if is_sizing_pass {
             ui_builder = ui_builder.sizing_pass();
         }
-        // Tables ignore `item_spacing`, so there is no gap between the header and the body:
+        // Tables ignore `item_spacing`: the only gap between the header and the body
+        // is that of the header line.
         let item_spacing = core::mem::take(&mut ui.spacing_mut().item_spacing);
         ui.scope_builder(ui_builder, |ui| {
             ui.spacing_mut().item_spacing = item_spacing; // for the cell contents
@@ -581,7 +581,6 @@ impl<'a> TableBuilder<'a> {
                 position: TableRowPosition {
                     header: true,
                     top: true,
-                    first_body_row: false,
                     bottom: false,
                 },
                 height,
@@ -591,6 +590,7 @@ impl<'a> TableBuilder<'a> {
                 overline: false,
                 response: &mut response,
             });
+            layout.add_row_line(layout.ui.visuals().table.header_stroke);
             layout.allocate_rect();
         });
         ui.spacing_mut().item_spacing = item_spacing;
@@ -1219,8 +1219,11 @@ impl<'a> TableBody<'a> {
     /// ⚠️ It is much more performant to use [`Self::rows`] or [`Self::heterogeneous_rows`],
     /// as those functions will only render the visible rows.
     pub fn row(&mut self, height: f32, add_row_content: impl FnOnce(TableRow<'a, '_>)) {
+        if 0 < self.row_index {
+            self.add_row_line();
+        }
         let mut response: Option<Response> = None;
-        let cell_top = self.layout.cursor.y;
+        let outer_top = self.layout.cursor.y;
         add_row_content(TableRow {
             layout: &mut self.layout,
             columns: self.columns,
@@ -1241,7 +1244,7 @@ impl<'a> TableBody<'a> {
         let bottom_y = self.layout.cursor.y;
 
         if Some(self.row_index) == self.scroll_to_row {
-            *self.scroll_to_y_range = Some(Rangef::new(cell_top, bottom_y));
+            *self.scroll_to_y_range = Some(Rangef::new(outer_top, bottom_y));
         }
 
         self.row_index += 1;
@@ -1273,44 +1276,43 @@ impl<'a> TableBody<'a> {
     /// ```
     pub fn rows(
         mut self,
-        row_content_height: f32,
+        row_inner_height: f32,
         total_rows: usize,
         mut add_row_content: impl FnMut(TableRow<'_, '_>),
     ) {
+        if total_rows == 0 {
+            return;
+        }
+        if 0 < self.row_index {
+            self.add_row_line();
+        }
+
         let table_style = &self.layout.ui.visuals().table;
         let line_width = table_style.row_stroke.width;
-        let row_cell_height = row_content_height + table_style.cell_margin.sum().y + line_width;
+        let row_outer_height = row_inner_height + table_style.cell_margin.sum().y;
 
-        // Every row but the first row of the body has a line on top:
-        let first_row_line_width = if self.row_index == 0 { 0.0 } else { line_width };
-
-        // The offset of the top of a row in cell coordinates:
-        let row_cell_top = |row: usize| {
-            if row == 0 {
-                0.0
-            } else {
-                row as f32 * row_cell_height - line_width + first_row_line_width
-            }
-        };
+        // The distance between the outer tops of two adjacent rows:
+        let row_stride = row_outer_height + line_width;
+        let total_height = total_rows as f32 * row_stride - line_width;
 
         if let Some(scroll_to_row) = self.scroll_to_row {
-            let scroll_to_row = scroll_to_row.at_most(total_rows.saturating_sub(1));
+            let outer_top = scroll_to_row.at_most(total_rows - 1) as f32 * row_stride;
             *self.scroll_to_y_range = Some(Rangef::new(
-                self.layout.cursor.y + row_cell_top(scroll_to_row),
-                self.layout.cursor.y + row_cell_top(scroll_to_row + 1),
+                self.layout.cursor.y + outer_top,
+                self.layout.cursor.y + outer_top + row_outer_height,
             ));
         }
 
-        let scroll_offset_y = self.scroll_offset_y().min(row_cell_top(total_rows));
+        let scroll_offset_y = self.scroll_offset_y().min(total_height);
         let max_height = self.y_range.span();
         let mut min_row = 0;
 
         if scroll_offset_y > 0.0 {
-            min_row = (scroll_offset_y / row_cell_height).floor() as usize;
-            self.add_buffer(row_cell_top(min_row));
+            min_row = (scroll_offset_y / row_stride).floor() as usize;
+            self.add_buffer(min_row as f32 * row_stride);
         }
 
-        let max_row = ((scroll_offset_y + max_height) / row_cell_height).ceil() as usize + 1;
+        let max_row = ((scroll_offset_y + max_height) / row_stride).ceil() as usize + 1;
         let max_row = max_row.min(total_rows);
 
         for row_index in min_row..max_row {
@@ -1328,7 +1330,7 @@ impl<'a> TableBody<'a> {
                     row_index + self.row_index,
                     row_index + 1 == total_rows,
                 ),
-                height: row_content_height,
+                height: row_inner_height,
                 striped: self.striped && (row_index + self.row_index) % 2 == 1,
                 hovered: self.hovered_row_index == Some(row_index),
                 selected: false,
@@ -1336,10 +1338,13 @@ impl<'a> TableBody<'a> {
                 response: &mut response,
             });
             self.capture_hover_state(response.as_ref(), row_index);
+            if row_index + 1 < total_rows {
+                self.add_row_line();
+            }
         }
 
-        if total_rows - max_row > 0 {
-            self.add_buffer(row_cell_top(total_rows) - row_cell_top(max_row));
+        if max_row < total_rows {
+            self.add_buffer((total_rows - max_row) as f32 * row_stride - line_width);
         }
     }
 
@@ -1376,44 +1381,47 @@ impl<'a> TableBody<'a> {
         heights: impl Iterator<Item = f32>,
         mut add_row_content: impl FnMut(TableRow<'_, '_>),
     ) {
+        let mut enumerated_heights = heights.enumerate().peekable();
+        if 0 < self.row_index && enumerated_heights.peek().is_some() {
+            self.add_row_line();
+        }
+
         let table_style = &self.layout.ui.visuals().table;
         let margin_y = table_style.cell_margin.sum().y;
         let line_width = table_style.row_stroke.width;
-        // The full height of a row: its content height, its margin, and its line on top.
-        // Every row but the first row of the body has a line on top:
-        let first_row_index = self.row_index;
-        let row_cell_height = |row_index: usize, row_content_height: f32| {
-            let line_on_top = if row_index + first_row_index == 0 {
-                0.0
-            } else {
-                line_width
-            };
-            (row_content_height + margin_y + line_on_top) as f64
+
+        // The outer y-range of each row in turn, relative to the top of the first row:
+        let mut next_outer_top: f64 = 0.0;
+        let mut next_outer_y_range = |row_inner_height: f32| {
+            let outer_top = next_outer_top;
+            let outer_bottom = outer_top + (row_inner_height + margin_y) as f64;
+            next_outer_top = outer_bottom + line_width as f64;
+            (outer_top, outer_bottom)
         };
-        let mut enumerated_heights = heights.enumerate().peekable();
 
         let max_height = self.y_range.span();
         let scroll_offset_y = self.scroll_offset_y() as f64;
 
         let scroll_to_y_range_offset = self.layout.cursor.y as f64;
 
-        let mut cell_y: f64 = 0.0;
+        let mut outer_bottom: f64 = 0.0;
 
         // Skip the invisible rows, and populate the first non-virtual row.
         while let Some((row_index, row_height)) = enumerated_heights.next() {
-            let old_cell_y = cell_y;
-            cell_y += row_cell_height(row_index, row_height);
+            let outer_top;
+            (outer_top, outer_bottom) = next_outer_y_range(row_height);
 
             if Some(row_index) == self.scroll_to_row {
                 *self.scroll_to_y_range = Some(Rangef::new(
-                    (scroll_to_y_range_offset + old_cell_y) as f32,
-                    (scroll_to_y_range_offset + cell_y) as f32,
+                    (scroll_to_y_range_offset + outer_top) as f32,
+                    (scroll_to_y_range_offset + outer_bottom) as f32,
                 ));
             }
 
-            if scroll_offset_y <= cell_y {
+            if scroll_offset_y <= outer_bottom {
                 // This row is visible:
-                self.add_buffer(old_cell_y as f32); // skip all the invisible rows
+                self.add_buffer(outer_top as f32); // skip all the invisible rows
+                let is_last_row = enumerated_heights.peek().is_none();
                 let mut response: Option<Response> = None;
                 add_row_content(TableRow {
                     layout: &mut self.layout,
@@ -1426,7 +1434,7 @@ impl<'a> TableBody<'a> {
                     position: TableRowPosition::body(
                         self.has_header,
                         row_index + self.row_index,
-                        enumerated_heights.peek().is_none(),
+                        is_last_row,
                     ),
                     height: row_height,
                     striped: self.striped && (row_index + self.row_index) % 2 == 1,
@@ -1436,13 +1444,18 @@ impl<'a> TableBody<'a> {
                     response: &mut response,
                 });
                 self.capture_hover_state(response.as_ref(), row_index);
+                if !is_last_row {
+                    self.add_row_line();
+                }
                 break;
             }
         }
 
         // populate visible rows:
         while let Some((row_index, row_height)) = enumerated_heights.next() {
-            let cell_top = cell_y;
+            let outer_top;
+            (outer_top, outer_bottom) = next_outer_y_range(row_height);
+            let is_last_row = enumerated_heights.peek().is_none();
             let mut response: Option<Response> = None;
             add_row_content(TableRow {
                 layout: &mut self.layout,
@@ -1455,7 +1468,7 @@ impl<'a> TableBody<'a> {
                 position: TableRowPosition::body(
                     self.has_header,
                     row_index + self.row_index,
-                    enumerated_heights.peek().is_none(),
+                    is_last_row,
                 ),
                 height: row_height,
                 striped: self.striped && (row_index + self.row_index) % 2 == 1,
@@ -1465,47 +1478,55 @@ impl<'a> TableBody<'a> {
                 response: &mut response,
             });
             self.capture_hover_state(response.as_ref(), row_index);
-            cell_y += row_cell_height(row_index, row_height);
+            if !is_last_row {
+                self.add_row_line();
+            }
 
             if Some(row_index) == self.scroll_to_row {
                 *self.scroll_to_y_range = Some(Rangef::new(
-                    (scroll_to_y_range_offset + cell_top) as f32,
-                    (scroll_to_y_range_offset + cell_y) as f32,
+                    (scroll_to_y_range_offset + outer_top) as f32,
+                    (scroll_to_y_range_offset + outer_bottom) as f32,
                 ));
             }
 
-            if cell_y > scroll_offset_y + max_height as f64 {
+            if outer_bottom > scroll_offset_y + max_height as f64 {
                 break;
             }
         }
 
         // calculate height below the visible table range:
-        let mut height_below_visible: f64 = 0.0;
+        let visible_bottom = outer_bottom;
         for (row_index, row_height) in enumerated_heights {
-            let cell_height = row_cell_height(row_index, row_height);
-            height_below_visible += cell_height;
-
-            let cell_top = cell_y;
-            cell_y += cell_height;
+            let outer_top;
+            (outer_top, outer_bottom) = next_outer_y_range(row_height);
             if Some(row_index) == self.scroll_to_row {
                 *self.scroll_to_y_range = Some(Rangef::new(
-                    (scroll_to_y_range_offset + cell_top) as f32,
-                    (scroll_to_y_range_offset + cell_y) as f32,
+                    (scroll_to_y_range_offset + outer_top) as f32,
+                    (scroll_to_y_range_offset + outer_bottom) as f32,
                 ));
             }
         }
 
         if self.scroll_to_row.is_some() && self.scroll_to_y_range.is_none() {
             // Catch desire to scroll past the end:
-            *self.scroll_to_y_range =
-                Some(Rangef::point((scroll_to_y_range_offset + cell_y) as f32));
+            *self.scroll_to_y_range = Some(Rangef::point(
+                (scroll_to_y_range_offset + outer_bottom) as f32,
+            ));
         }
 
+        // The line below the last visible row is already there:
+        let height_below_visible = outer_bottom - visible_bottom - line_width as f64;
         if height_below_visible > 0.0 {
             // we need to add a buffer to allow the table to
             // accurately calculate the scrollbar position
             self.add_buffer(height_below_visible as f32);
         }
+    }
+
+    /// Add the line between two rows of the body, in a gap of its own.
+    fn add_row_line(&mut self) {
+        let stroke = self.layout.ui.visuals().table.row_stroke;
+        self.layout.add_row_line(stroke);
     }
 
     // Create a table row buffer of the given height to represent the non-visible portion of the
@@ -1602,11 +1623,11 @@ impl TableRow<'_, '_> {
                 row: self.position,
                 first_col: col_index == 0,
                 last_col: col_index + 1 == self.columns.len(),
-                resize_line_left: col_index
+                gap_left: self.line_widths.get(col_index).copied().unwrap_or_default(),
+                column_line_left: col_index
                     .checked_sub(1)
                     .and_then(|prev| self.columns.get(prev))
-                    .is_some_and(|prev| prev.resizable == Some(true)),
-                lines: self.cell_lines(col_index),
+                    .is_some_and(|prev| prev.resizable != Some(true)),
             }),
             sizing_pass: auto_size_this_frame || self.layout.ui.is_sizing_pass(),
         };
@@ -1630,30 +1651,6 @@ impl TableRow<'_, '_> {
         );
 
         (used_rect, response)
-    }
-
-    /// The full widths of the lines on the edges of the cell in this row and the given column.
-    ///
-    /// The lines are inside the cell, outside its margin, so they take up space.
-    ///
-    /// See the "Lines" section of [`TableBuilder`] for which cell each line is inside.
-    /// No cell has a line on its right, so `right` is always zero.
-    fn cell_lines(&self, col_index: usize) -> MarginF32 {
-        let table_style = &self.layout.ui.visuals().table;
-        MarginF32 {
-            left: self.line_widths.get(col_index).copied().unwrap_or_default(),
-            top: if self.position.header || self.position.first_body_row {
-                0.0
-            } else {
-                table_style.row_stroke.width
-            },
-            bottom: if self.position.header {
-                table_style.header_stroke.width
-            } else {
-                0.0
-            },
-            right: 0.0,
-        }
     }
 
     /// Set the selection highlight state for cells added after a call to this function.
