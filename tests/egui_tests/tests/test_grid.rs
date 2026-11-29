@@ -136,3 +136,26 @@ fn grid_spacing_keeps_odd_totals() {
     }
     assert_eq!(size, egui::vec2(30.0 + 9.0 + 30.0, 10.0 + 3.0 + 10.0));
 }
+
+/// The last column gets all of `max_col_width`, like the other columns.
+#[test]
+fn grid_last_column_gets_max_col_width() {
+    let ctx = egui::Context::default();
+    let mut widths = [0.0; 2];
+    for _ in 0..2 {
+        let output = ctx.run_ui(Default::default(), |ui| {
+            egui::Grid::new("grid")
+                .num_columns(2)
+                .max_col_width(50.0)
+                .show(ui, |ui| {
+                    for width in &mut widths {
+                        *width = ui.available_width();
+                        ui.label("x");
+                    }
+                    ui.end_row();
+                });
+        });
+        output.drop_without_applying_deltas();
+    }
+    assert_eq!(widths, [50.0, 50.0]);
+}

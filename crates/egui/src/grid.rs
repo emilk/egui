@@ -163,6 +163,7 @@ impl GridLayout {
 
     pub(crate) fn available_rect(&self, region: &Region) -> Rect {
         let is_last_column = Some(self.col + 1) == self.num_columns;
+        let margin = self.cell_margin;
 
         let width = if is_last_column {
             // The first frame we don't really know the widths of the previous columns,
@@ -172,7 +173,8 @@ impl GridLayout {
                     .col_width(self.col)
                     .unwrap_or(self.min_cell_size.x)
             } else {
-                (self.initial_available.right() - region.cursor.left())
+                // The space left includes the margins of the last column:
+                (self.initial_available.right() - region.cursor.left() - margin.sum().x)
                     .at_most(self.max_cell_size.x)
             }
         } else if self.max_cell_size.x.is_finite() {
@@ -191,14 +193,6 @@ impl GridLayout {
         let width = width.max(self.curr_state.col_width(self.col).unwrap_or(0.0));
 
         let available = region.max_rect.intersect(region.cursor);
-
-        let margin = self.cell_margin;
-        let width = if is_last_column && !self.is_first_frame {
-            // The available width above includes the margins of the last column:
-            width - margin.sum().x
-        } else {
-            width
-        };
 
         let height = region.max_rect.max.y - available.top() - margin.sum().y;
         let height = height
