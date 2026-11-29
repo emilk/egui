@@ -1232,6 +1232,12 @@ pub struct TableStyle {
     /// Corner radius of [`Self::outer_stroke`].
     ///
     /// The fills in the corner cells are rounded to match.
+    ///
+    /// `egui_extras::Table` only rounds the fills of the top row,
+    /// and of the last row of `TableBody::rows` and `TableBody::heterogeneous_rows`.
+    /// The fills of a last row added with `TableBody::row`,
+    /// and of rows scrolled to the edge of the table, keep square corners,
+    /// which can stick out of a rounded outline.
     pub corner_radius: CornerRadius,
 
     /// Line between the header and the body.
