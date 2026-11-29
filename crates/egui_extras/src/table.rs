@@ -1394,7 +1394,7 @@ impl<'a> TableBody<'a> {
                 ));
             }
 
-            if cell_y >= scroll_offset_y {
+            if scroll_offset_y <= cell_y {
                 // This row is visible:
                 self.add_buffer(old_cell_y as f32); // skip all the invisible rows
                 let mut response: Option<Response> = None;
