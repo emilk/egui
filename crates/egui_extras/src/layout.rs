@@ -66,19 +66,35 @@ impl CellLines {
     }
 }
 
+/// Where a row is in a [`crate::Table`].
+#[derive(Clone, Copy, Default)]
+pub(crate) struct TableRowPosition {
+    pub(crate) header: bool,
+
+    /// The header, or the first row of the body if there is no header.
+    pub(crate) top: bool,
+
+    /// The last row of the body, if known.
+    pub(crate) bottom: bool,
+}
+
+impl TableRowPosition {
+    /// A row of the body.
+    pub fn body(has_header: bool, row_index: usize, bottom: bool) -> Self {
+        Self {
+            header: false,
+            top: !has_header && row_index == 0,
+            bottom,
+        }
+    }
+}
+
 /// Where a cell is in a [`crate::Table`].
 ///
 /// Decides which lines of [`egui::style::TableStyle`] the cell paints.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct TableCellPosition {
-    pub(crate) header: bool,
-
-    /// The header, or the first row of the body if there is no header.
-    pub(crate) top_row: bool,
-
-    /// The last row of the body, if known.
-    pub(crate) bottom_row: bool,
-
+    pub(crate) row: TableRowPosition,
     pub(crate) first_col: bool,
     pub(crate) last_col: bool,
     pub(crate) lines: CellLines,
@@ -234,10 +250,10 @@ impl<'l> StripLayout<'l> {
             if cell.last_col {
                 gapless_rect.max.x -= f32::from(self.outside.right);
             }
-            if cell.top_row {
+            if cell.row.top {
                 gapless_rect.min.y += f32::from(self.outside.top);
             }
-            if cell.bottom_row {
+            if cell.row.bottom {
                 gapless_rect.max.y -= f32::from(self.outside.bottom);
             }
 
@@ -245,13 +261,13 @@ impl<'l> StripLayout<'l> {
             let radius = table_style.corner_radius;
             let corner = |is_corner: bool, r: u8| if is_corner { r } else { 0 };
             corner_radius = egui::CornerRadius {
-                nw: corner(cell.top_row && cell.first_col, radius.nw),
-                ne: corner(cell.top_row && cell.last_col, radius.ne),
-                sw: corner(cell.bottom_row && cell.first_col, radius.sw),
-                se: corner(cell.bottom_row && cell.last_col, radius.se),
+                nw: corner(cell.row.top && cell.first_col, radius.nw),
+                ne: corner(cell.row.top && cell.last_col, radius.ne),
+                sw: corner(cell.row.bottom && cell.first_col, radius.sw),
+                se: corner(cell.row.bottom && cell.last_col, radius.se),
             };
 
-            if cell.header {
+            if cell.row.header {
                 self.ui
                     .painter()
                     .rect_filled(gapless_rect, corner_radius, table_style.header_fill);

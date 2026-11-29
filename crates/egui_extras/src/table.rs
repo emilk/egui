@@ -11,7 +11,7 @@ use egui::{
 
 use crate::{
     StripLayout,
-    layout::{CellLines, CellSize, StripLayoutFlags, TableCellPosition},
+    layout::{CellLines, CellSize, StripLayoutFlags, TableCellPosition, TableRowPosition},
 };
 
 // -----------------------------------------------------------------=----------
@@ -524,9 +524,11 @@ impl<'a> TableBuilder<'a> {
                 max_used_widths: &mut max_used_widths,
                 row_index: 0,
                 col_index: 0,
-                is_header: true,
-                top_row: true,
-                bottom_row: false,
+                position: TableRowPosition {
+                    header: true,
+                    top: true,
+                    bottom: false,
+                },
                 height,
                 striped: false,
                 hovered: false,
@@ -1124,9 +1126,7 @@ impl<'a> TableBody<'a> {
             max_used_widths: self.max_used_widths,
             row_index: self.row_index,
             col_index: 0,
-            is_header: false,
-            top_row: !self.has_header && self.row_index == 0,
-            bottom_row: false,
+            position: TableRowPosition::body(self.has_header, self.row_index, false),
             height,
             striped: self.striped && self.row_index.is_multiple_of(2),
             hovered: self.hovered_row_index == Some(self.row_index),
@@ -1218,9 +1218,11 @@ impl<'a> TableBody<'a> {
                 max_used_widths: self.max_used_widths,
                 row_index,
                 col_index: 0,
-                is_header: false,
-                top_row: !self.has_header && row_index == 0,
-                bottom_row: row_index + 1 == total_rows,
+                position: TableRowPosition::body(
+                    self.has_header,
+                    row_index,
+                    row_index + 1 == total_rows,
+                ),
                 height: row_height_sans_spacing,
                 striped: self.striped && (row_index + self.row_index).is_multiple_of(2),
                 hovered: self.hovered_row_index == Some(row_index),
@@ -1307,9 +1309,11 @@ impl<'a> TableBody<'a> {
                     max_used_widths: self.max_used_widths,
                     row_index,
                     col_index: 0,
-                    is_header: false,
-                    top_row: !self.has_header && row_index == 0,
-                    bottom_row: enumerated_heights.peek().is_none(),
+                    position: TableRowPosition::body(
+                        self.has_header,
+                        row_index,
+                        enumerated_heights.peek().is_none(),
+                    ),
                     height: row_height,
                     striped: self.striped && (row_index + self.row_index).is_multiple_of(2),
                     hovered: self.hovered_row_index == Some(row_index),
@@ -1333,9 +1337,11 @@ impl<'a> TableBody<'a> {
                 max_used_widths: self.max_used_widths,
                 row_index,
                 col_index: 0,
-                is_header: false,
-                top_row: !self.has_header && row_index == 0,
-                bottom_row: enumerated_heights.peek().is_none(),
+                position: TableRowPosition::body(
+                    self.has_header,
+                    row_index,
+                    enumerated_heights.peek().is_none(),
+                ),
                 height: row_height,
                 striped: self.striped && (row_index + self.row_index).is_multiple_of(2),
                 hovered: self.hovered_row_index == Some(row_index),
@@ -1424,13 +1430,7 @@ pub struct TableRow<'a, 'b> {
     col_index: usize,
     height: f32,
 
-    is_header: bool,
-
-    /// The header, or the first row of the body if there is no header.
-    top_row: bool,
-
-    /// The last row of the body, if known.
-    bottom_row: bool,
+    position: TableRowPosition,
 
     striped: bool,
     hovered: bool,
@@ -1475,9 +1475,7 @@ impl TableRow<'_, '_> {
             selected: self.selected,
             overline: self.overline,
             table_cell: Some(TableCellPosition {
-                header: self.is_header,
-                top_row: self.top_row,
-                bottom_row: self.bottom_row,
+                row: self.position,
                 first_col: col_index == 0,
                 last_col: col_index + 1 == self.columns.len(),
                 lines: self.cell_lines(col_index),
@@ -1519,12 +1517,12 @@ impl TableRow<'_, '_> {
             } else {
                 0.0
             },
-            top: if !self.is_header && 0 < self.row_index {
+            top: if !self.position.header && 0 < self.row_index {
                 table_style.row_stroke.width
             } else {
                 0.0
             },
-            bottom: if self.is_header {
+            bottom: if self.position.header {
                 table_style.header_stroke.width
             } else {
                 0.0
