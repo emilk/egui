@@ -828,6 +828,7 @@ fn line_break(
                 row_start_idx = last_kept_index + 1;
                 row_start_x = paragraph.glyphs[row_start_idx].pos.x;
                 row_break_candidates.forget_before_idx(row_start_idx);
+                first_row_indentation = 0.0;
             } else {
                 // Found no place to break, so we have to overrun wrap_width.
             }
@@ -1825,6 +1826,138 @@ mod tests {
 
         assert_eq!(galley.rows.len(), 1);
         assert_eq!(galley.rows[0].pos.x, 0.0);
+    }
+
+    /// Regression test for <https://github.com/emilk/egui/issues/8968>.
+    #[test]
+    fn first_row_indentation_clears_after_normal_wrap() {
+        let mut fonts = test_fonts();
+        let format = TextFormat::simple(FontId::proportional(14.0), Color32::WHITE);
+
+        // Cover both a long word that triggers only one extra overflow (shifting `galley.rect.min.x`
+        // negative via the final-row path) and a much longer word that wraps multiple times.
+        for o_count in [26, 60] {
+            let long_word = format!("F{}", "o".repeat(o_count));
+            let text = format!("Foo: {long_word}");
+
+            let mut job = LayoutJob::default();
+            job.append(&text, 80.0, format.clone());
+            job.wrap.max_width = 200.0;
+            job.wrap.break_anywhere = false;
+
+            let galley = layout(&mut fonts, 1.0, Arc::new(job));
+
+            assert!(
+                galley.rect.min.x >= 0.0,
+                "o_count={o_count}: galley rect shifted left of row start: {:?}",
+                galley.rect
+            );
+            assert!(
+                galley.mesh_bounds.min.x >= 0.0,
+                "o_count={o_count}: mesh bounds shifted left of row start: {:?}",
+                galley.mesh_bounds
+            );
+            assert_eq!(galley.rows[0].text(), "Foo: ");
+            assert!(
+                galley.rows.len() >= 3,
+                "o_count={o_count}: expected first row plus wrapped long word, got {} rows",
+                galley.rows.len()
+            );
+            for (i, placed_row) in galley.rows.iter().enumerate() {
+                assert!(
+                    !placed_row.glyphs.is_empty(),
+                    "o_count={o_count}: unexpected empty row at index {i}"
+                );
+                assert!(
+                    placed_row.rect().min.x >= 0.0,
+                    "o_count={o_count}: row {i} rect shifted left of row start: {:?}",
+                    placed_row.rect()
+                );
+                if i > 0 {
+                    assert_eq!(
+                        placed_row.pos.x, 0.0,
+                        "o_count={o_count}: row {i} pos.x should be 0.0"
+                    );
+                    assert_eq!(
+                        placed_row.glyphs[0].pos.x, 0.0,
+                        "o_count={o_count}: row {i} first glyph pos.x should be 0.0"
+                    );
+                }
+            }
+            let reconstructed: String = galley.rows.iter().map(|r| r.text()).collect();
+            assert_eq!(reconstructed, text);
+        }
+    }
+
+    #[test]
+    fn first_row_indentation_multiple_wraps_and_paragraphs() {
+        let mut fonts = test_fonts();
+        let format = TextFormat::simple(FontId::proportional(14.0), Color32::WHITE);
+        let long_word = format!("W{}", "w".repeat(30));
+
+        // Multiple normal wraps before the long word, followed by a second paragraph in the same
+        // section (no indent) and a third paragraph in a new section with its own leading space.
+        let mut job = LayoutJob::default();
+        job.append(
+            &format!("one two three four five {long_word}\nsecond {long_word}\n"),
+            60.0,
+            format.clone(),
+        );
+        job.append(&format!("third {long_word}"), 40.0, format);
+        job.wrap.max_width = 160.0;
+        job.wrap.break_anywhere = false;
+
+        let galley = layout(&mut fonts, 1.0, Arc::new(job));
+
+        assert!(
+            galley.rect.min.x >= 0.0,
+            "galley rect shifted left: {:?}",
+            galley.rect
+        );
+        assert!(
+            galley.mesh_bounds.min.x >= 0.0,
+            "mesh bounds shifted left: {:?}",
+            galley.mesh_bounds
+        );
+        for (i, placed_row) in galley.rows.iter().enumerate() {
+            assert!(
+                !placed_row.glyphs.is_empty(),
+                "unexpected empty row at index {i}"
+            );
+            assert!(
+                placed_row.rect().min.x >= 0.0,
+                "row {i} rect shifted left: {:?}",
+                placed_row.rect()
+            );
+            assert!(
+                placed_row.glyphs[0].pos.x >= 0.0,
+                "row {i} first glyph shifted left: {}",
+                placed_row.glyphs[0].pos.x
+            );
+        }
+    }
+
+    #[test]
+    fn first_row_indentation_still_pushes_empty_first_row_when_first_word_does_not_fit() {
+        let mut fonts = test_fonts();
+        let format = TextFormat::simple(FontId::proportional(14.0), Color32::WHITE);
+        // Wider than `max_width - leading_space` (120) so it doesn't fit on the indented first
+        // row, but narrower than `max_width` (200) so it fits on the second row.
+        let word = "w".repeat(16);
+
+        let mut job = LayoutJob::default();
+        job.append(&word, 80.0, format);
+        job.wrap.max_width = 200.0;
+        job.wrap.break_anywhere = false;
+
+        let galley = layout(&mut fonts, 1.0, Arc::new(job));
+
+        assert_eq!(galley.rows.len(), 2);
+        assert!(galley.rows[0].glyphs.is_empty());
+        assert_eq!(galley.rows[1].text(), word);
+        assert_eq!(galley.rows[1].pos.x, 0.0);
+        assert_eq!(galley.rows[1].glyphs[0].pos.x, 0.0);
+        assert_eq!(galley.rect.min.x, 0.0);
     }
 
     /// Chinese closes a clause with full-width marks (，：；？！）), and those must never start a row:
