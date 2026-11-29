@@ -1282,13 +1282,7 @@ impl Default for TableStyle {
             row_stroke: Stroke::NONE,
             column_stroke: Stroke::NONE,
             resize_stroke: None,
-            // Same total as the default `Spacing::item_spacing` of (8, 3), which tables used before:
-            cell_margin: Margin {
-                left: 4,
-                right: 4,
-                top: 1,
-                bottom: 2,
-            },
+            cell_margin: Margin::symmetric(4, 2),
         }
     }
 }
