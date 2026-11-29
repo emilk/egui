@@ -1,3 +1,4 @@
+use egui::epaint::MarginF32;
 use egui::{
     IdSalt, Margin, Pos2, Rect, Response, Sense, StrokeKind, Ui, UiBuilder, Vec2,
     emath::GuiRounding as _,
@@ -27,48 +28,6 @@ pub(crate) enum CellDirection {
 
     /// Cells go from top to bottom.
     Vertical,
-}
-
-/// The full widths of the lines on the edges of a table cell.
-///
-/// The lines are inside the cell, outside its margin, so they take up space.
-///
-/// Each line between two cells belongs to one of them:
-/// a column line to the cell on its right, and a row line to the row below it.
-/// The header line belongs to the header, so that it stays with the header when the body scrolls.
-/// There is no line after the last column, so there is no `right`.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct CellLines {
-    /// [`egui::style::TableStyle::column_stroke`]
-    pub(crate) left: f32,
-
-    /// [`egui::style::TableStyle::row_stroke`]
-    pub(crate) top: f32,
-
-    /// [`egui::style::TableStyle::header_stroke`]
-    pub(crate) bottom: f32,
-}
-
-impl CellLines {
-    fn sum(self) -> Vec2 {
-        Vec2::new(self.left, self.top + self.bottom)
-    }
-
-    /// Shrink a cell rect to the part inside the lines.
-    fn inside(self, rect: Rect) -> Rect {
-        Rect::from_min_max(
-            rect.min + Vec2::new(self.left, self.top),
-            rect.max - Vec2::new(0.0, self.bottom),
-        )
-    }
-
-    /// Grow a rect inside the lines to the whole cell.
-    fn outside(self, rect: Rect) -> Rect {
-        Rect::from_min_max(
-            rect.min - Vec2::new(self.left, self.top),
-            rect.max + Vec2::new(0.0, self.bottom),
-        )
-    }
 }
 
 /// Where a row is in a [`crate::Table`].
@@ -102,7 +61,8 @@ pub(crate) struct TableCellPosition {
     pub(crate) row: TableRowPosition,
     pub(crate) first_col: bool,
     pub(crate) last_col: bool,
-    pub(crate) lines: CellLines,
+    /// The full widths of the lines on the edges of the cell.
+    pub(crate) lines: MarginF32,
 }
 
 /// Flags used by [`StripLayout::add`].
@@ -191,7 +151,7 @@ impl<'l> StripLayout<'l> {
     }
 
     /// The rect of the next cell, including [`Self::cell_margin`] and `lines`.
-    fn cell_rect(&self, width: &CellSize, height: &CellSize, lines: CellLines) -> Rect {
+    fn cell_rect(&self, width: &CellSize, height: &CellSize, lines: MarginF32) -> Rect {
         let margin = self.cell_margin.sum() + lines.sum();
         Rect {
             min: self.cursor,
@@ -223,7 +183,7 @@ impl<'l> StripLayout<'l> {
     }
 
     pub(crate) fn empty(&mut self, width: CellSize, height: CellSize) {
-        self.set_pos(self.cell_rect(&width, &height, CellLines::default()));
+        self.set_pos(self.cell_rect(&width, &height, MarginF32::ZERO));
     }
 
     /// This is the innermost part of [`crate::Table`] and [`crate::Strip`].
@@ -237,9 +197,7 @@ impl<'l> StripLayout<'l> {
         child_ui_id_salt: IdSalt,
         add_cell_contents: impl FnOnce(&mut Ui),
     ) -> (Rect, Response) {
-        let lines = flags
-            .table_cell
-            .map_or_else(CellLines::default, |cell| cell.lines);
+        let lines = flags.table_cell.map_or(MarginF32::ZERO, |cell| cell.lines);
         let max_rect = self.cell_rect(&width, &height, lines);
         let table_style = self.ui.visuals().table;
 
@@ -301,7 +259,7 @@ impl<'l> StripLayout<'l> {
         self.paint_table_lines(lines, gapless_rect);
         let cell_margin = self.cell_margin;
 
-        let content_rect = lines.inside(max_rect) - cell_margin;
+        let content_rect = max_rect - lines - cell_margin;
         let mut child_ui = self.cell(
             flags,
             max_rect,
@@ -311,7 +269,7 @@ impl<'l> StripLayout<'l> {
         );
 
         let used_rect = child_ui.min_rect();
-        let used_rect_with_margin = lines.outside(used_rect + cell_margin);
+        let used_rect_with_margin = used_rect + cell_margin + lines;
 
         // Make sure we catch clicks etc on the _whole_ cell, including its margin:
         child_ui.set_min_size(child_ui.max_rect().size());
@@ -343,7 +301,7 @@ impl<'l> StripLayout<'l> {
 
     /// Paint the lines of [`egui::style::TableStyle`] on the edges of a table cell,
     /// inside the cell.
-    fn paint_table_lines(&self, lines: CellLines, rect: Rect) {
+    fn paint_table_lines(&self, lines: MarginF32, rect: Rect) {
         let table_style = &self.ui.visuals().table;
         let painter = self.ui.painter();
 

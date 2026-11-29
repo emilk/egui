@@ -3,6 +3,7 @@
 //! | fixed size | all available space/minimum | 30% of available width | fixed size |
 //! Takes all available height, so if you want something below the table, put it in a strip.
 
+use egui::epaint::MarginF32;
 use egui::{
     Align, AsIdSalt, IdSalt, Margin, NumExt as _, Rangef, Rect, Response, ScrollArea, Ui, Vec2,
     Vec2b,
@@ -11,7 +12,7 @@ use egui::{
 
 use crate::{
     StripLayout,
-    layout::{CellLines, CellSize, StripLayoutFlags, TableCellPosition, TableRowPosition},
+    layout::{CellSize, StripLayoutFlags, TableCellPosition, TableRowPosition},
 };
 
 // -----------------------------------------------------------------=----------
@@ -1504,14 +1505,21 @@ impl TableRow<'_, '_> {
         (used_rect, response)
     }
 
-    /// The lines on the edges of the cell in this row and the given column.
-    fn cell_lines(&self, col_index: usize) -> CellLines {
+    /// The full widths of the lines on the edges of the cell in this row and the given column.
+    ///
+    /// The lines are inside the cell, outside its margin, so they take up space.
+    ///
+    /// Each line between two cells belongs to one of them:
+    /// a column line to the cell on its right, and a row line to the row below it.
+    /// The header line belongs to the header, so that it stays with the header when the body scrolls.
+    /// There is no line after the last column, so `right` is always zero.
+    fn cell_lines(&self, col_index: usize) -> MarginF32 {
         let table_style = &self.layout.ui.visuals().table;
         let after_line_column = col_index
             .checked_sub(1)
             .and_then(|prev| self.columns.get(prev))
             .is_some_and(|prev| prev.resizable != Some(true));
-        CellLines {
+        MarginF32 {
             left: if after_line_column {
                 table_style.column_stroke.width
             } else {
@@ -1527,6 +1535,7 @@ impl TableRow<'_, '_> {
             } else {
                 0.0
             },
+            right: 0.0,
         }
     }
 
