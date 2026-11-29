@@ -9,7 +9,7 @@ use crate::{
     widgets::{DragValue, Slider},
 };
 
-use super::{CodeVisuals, ImeComposition, TextCursorStyle, WidgetVisuals, Widgets};
+use super::{CodeVisuals, ImeComposition, TableStyle, TextCursorStyle, WidgetVisuals, Widgets};
 
 /// Controls the visual style (colors etc) of egui.
 ///
@@ -70,7 +70,8 @@ pub struct Visuals {
     pub hyperlink_color: Color32,
 
     /// Something just barely different from the background color.
-    /// Used for [`crate::Grid::striped`].
+    ///
+    /// The default [`TableStyle::stripe_fill`].
     pub faint_bg_color: Color32,
 
     /// Very dark or light color (for corresponding theme).
@@ -114,6 +115,9 @@ pub struct Visuals {
     /// How the text cursor acts.
     pub text_cursor: TextCursorStyle,
 
+    /// How tables look, e.g. [`crate::Grid`] and `egui_extras::Table`.
+    pub table: TableStyle,
+
     /// Unused. Kept only for backwards compatibility.
     ///
     /// Used to allow widgets to paint this much outside the scroll area rect.
@@ -133,6 +137,9 @@ pub struct Visuals {
 
     /// Whether or not Grids and Tables should be striped by default
     /// (have alternating rows differently colored).
+    ///
+    /// Tables are striped if either this or [`TableStyle::striped`] is set.
+    #[deprecated = "Use `Visuals::table` and `TableStyle::striped` instead"]
     pub striped: bool,
 
     /// Show trailing color behind the circle of a [`Slider`]. Default is OFF.
@@ -187,6 +194,33 @@ impl Visuals {
     /// The background color of [`crate::TextEdit`].
     pub fn text_edit_bg_color(&self) -> Color32 {
         self.text_edit_bg_color.unwrap_or(self.extreme_bg_color)
+    }
+
+    /// Should grids and tables be striped by default?
+    ///
+    /// True if [`TableStyle::striped`] or the deprecated [`Self::striped`] is set.
+    #[expect(deprecated)]
+    pub fn table_striped(&self) -> bool {
+        self.table.striped || self.striped
+    }
+
+    /// [`TableStyle::stripe_fill`], or its default.
+    pub fn table_stripe_fill(&self) -> Color32 {
+        self.table.stripe_fill.unwrap_or(self.faint_bg_color)
+    }
+
+    /// [`TableStyle::hovered_row_fill`], or its default.
+    pub fn table_hovered_row_fill(&self) -> Color32 {
+        self.table
+            .hovered_row_fill
+            .unwrap_or(self.widgets.hovered.bg_fill)
+    }
+
+    /// [`TableStyle::selected_row_fill`], or its default.
+    pub fn table_selected_row_fill(&self) -> Color32 {
+        self.table
+            .selected_row_fill
+            .unwrap_or(self.selection.bg_fill)
     }
 
     /// Window background color.
@@ -298,6 +332,8 @@ impl Visuals {
             resize_corner_size: 12.0,
 
             text_cursor: Default::default(),
+
+            table: TableStyle::default(),
 
             clip_rect_margin: 0.0,
             button_frame: true,
@@ -445,12 +481,14 @@ impl Visuals {
 
             text_cursor,
 
+            table,
+
             clip_rect_margin: _,
             button_frame,
             collapsing_header_frame,
             indent_has_left_vline,
 
-            striped,
+            striped: _,
 
             slider_trailing_fill,
             handle_shape,
@@ -504,9 +542,8 @@ impl Visuals {
                     ui_color(ui, &mut widgets.inactive.weak_bg_fill, "Buttons");
                     ui_color(ui, window_fill, "Windows");
                     ui_color(ui, panel_fill, "Panels");
-                    ui_color(ui, faint_bg_color, "Faint accent").on_hover_text(
-                        "Used for faint accentuation of interactive things, like striped grids.",
-                    );
+                    ui_color(ui, faint_bg_color, "Faint accent")
+                        .on_hover_text("Used for faint accentuation of interactive things.");
                     ui_color(ui, extreme_bg_color, "Extreme")
                         .on_hover_text("Background of plots and paintings");
 
@@ -572,6 +609,10 @@ impl Visuals {
             text_cursor.ui(ui);
         });
 
+        ui.collapsing("Tables", |ui| {
+            table.ui(ui);
+        });
+
         ui.collapsing("Window", |ui| {
             Grid::new("window")
                 .num_columns(2)
@@ -627,8 +668,6 @@ impl Visuals {
                 indent_has_left_vline,
                 "Paint a vertical line to the left of indented regions",
             );
-
-            ui.checkbox(striped, "Default stripes on grids and tables");
 
             ui.checkbox(slider_trailing_fill, "Add trailing color to sliders");
 

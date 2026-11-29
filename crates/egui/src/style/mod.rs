@@ -6,6 +6,7 @@ mod interaction;
 mod number_formatter;
 mod scroll;
 mod spacing;
+mod table_style;
 mod text_style;
 mod visuals;
 mod widget_impls;
@@ -25,6 +26,7 @@ pub use self::interaction::{DelayedHighlight, FadeOut, Interaction};
 pub use self::number_formatter::NumberFormatter;
 pub use self::scroll::{KineticScrollStyle, ScrollAnimation, ScrollFadeStyle, ScrollStyle};
 pub use self::spacing::Spacing;
+pub use self::table_style::TableStyle;
 pub use self::text_style::{
     CodeVisuals, FontSelection, ImeComposition, TextCursorStyle, TextStyle, default_text_styles,
     font_tweak_ui,

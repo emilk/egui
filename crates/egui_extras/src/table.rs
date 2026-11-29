@@ -297,7 +297,7 @@ impl<'a> TableBuilder<'a> {
 
     /// Enable striped row background for improved readability.
     ///
-    /// Default is whatever is in [`egui::Visuals::striped`].
+    /// Default is whatever is in [`egui::style::TableStyle::striped`].
     #[inline]
     pub fn striped(mut self, striped: bool) -> Self {
         self.striped = Some(striped);
@@ -479,7 +479,7 @@ impl<'a> TableBuilder<'a> {
             sense,
         } = self;
 
-        let striped = striped.unwrap_or_else(|| ui.visuals().striped);
+        let striped = striped.unwrap_or_else(|| ui.visuals().table_striped());
 
         let state_id = ui.scope_id().with(id_salt);
 
@@ -506,6 +506,7 @@ impl<'a> TableBuilder<'a> {
                 row_index: 0,
                 col_index: 0,
                 height,
+                header: true,
                 striped: false,
                 hovered: false,
                 selected: false,
@@ -550,7 +551,7 @@ impl<'a> TableBuilder<'a> {
             sense,
         } = self;
 
-        let striped = striped.unwrap_or_else(|| ui.visuals().striped);
+        let striped = striped.unwrap_or_else(|| ui.visuals().table_striped());
 
         let state_id = ui.scope_id().with(id_salt);
 
@@ -995,6 +996,7 @@ impl<'a> TableBody<'a> {
             row_index: self.row_index,
             col_index: 0,
             height,
+            header: false,
             striped: self.striped && self.row_index.is_multiple_of(2),
             hovered: self.hovered_row_index == Some(self.row_index),
             selected: false,
@@ -1077,6 +1079,7 @@ impl<'a> TableBody<'a> {
                 row_index,
                 col_index: 0,
                 height: row_height_sans_spacing,
+                header: false,
                 striped: self.striped && (row_index + self.row_index).is_multiple_of(2),
                 hovered: self.hovered_row_index == Some(row_index),
                 selected: false,
@@ -1159,6 +1162,7 @@ impl<'a> TableBody<'a> {
                     row_index,
                     col_index: 0,
                     height: row_height,
+                    header: false,
                     striped: self.striped && (row_index + self.row_index).is_multiple_of(2),
                     hovered: self.hovered_row_index == Some(row_index),
                     selected: false,
@@ -1182,6 +1186,7 @@ impl<'a> TableBody<'a> {
                 row_index,
                 col_index: 0,
                 height: row_height,
+                header: false,
                 striped: self.striped && (row_index + self.row_index).is_multiple_of(2),
                 hovered: self.hovered_row_index == Some(row_index),
                 overline: false,
@@ -1269,6 +1274,9 @@ pub struct TableRow<'a, 'b> {
     col_index: usize,
     height: f32,
 
+    /// Is this the header row?
+    header: bool,
+
     striped: bool,
     hovered: bool,
     selected: bool,
@@ -1307,6 +1315,7 @@ impl TableRow<'_, '_> {
 
         let flags = StripLayoutFlags {
             clip,
+            header: self.header,
             striped: self.striped,
             hovered: self.hovered,
             selected: self.selected,
