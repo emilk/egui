@@ -539,6 +539,7 @@ impl<'a> TableBuilder<'a> {
         let (is_sizing_pass, state) = TableState::load(ui, state_id, &columns, available_width);
 
         let mut max_used_widths = vec![0.0; columns.len()];
+        let line_widths = column_line_widths(ui, &columns);
         let table_top = ui.cursor().top();
 
         let mut ui_builder = egui::UiBuilder::new().scope_id(state_id.with("__header"));
@@ -554,6 +555,7 @@ impl<'a> TableBuilder<'a> {
             add_header_row(TableRow {
                 layout: &mut layout,
                 columns: &columns,
+                line_widths: &line_widths,
                 widths: &state.column_widths,
                 max_used_widths: &mut max_used_widths,
                 row_index: 0,
@@ -584,6 +586,7 @@ impl<'a> TableBuilder<'a> {
             table_top,
             state_id,
             columns,
+            line_widths,
             available_width,
             state,
             max_used_widths,
@@ -627,6 +630,7 @@ impl<'a> TableBuilder<'a> {
         let (is_sizing_pass, state) = TableState::load(ui, state_id, &columns, available_width);
 
         let max_used_widths = vec![0.0; columns.len()];
+        let line_widths = column_line_widths(ui, &columns);
         let table_top = ui.cursor().top();
 
         Table {
@@ -638,6 +642,7 @@ impl<'a> TableBuilder<'a> {
             table_top,
             state_id,
             columns,
+            line_widths,
             available_width,
             state,
             max_used_widths,
@@ -838,6 +843,10 @@ pub struct Table<'a> {
     table_top: f32,
     state_id: egui::Id,
     columns: Vec<Column>,
+
+    /// The width of the line on the left of each column, from [`column_line_widths`].
+    line_widths: Vec<f32>,
+
     available_width: f32,
     state: TableState,
 
@@ -874,6 +883,7 @@ impl Table<'_> {
             table_top,
             state_id,
             columns,
+            line_widths,
             mut available_width,
             mut state,
             mut max_used_widths,
@@ -920,6 +930,7 @@ impl Table<'_> {
         }
 
         let columns_ref = &columns;
+        let line_widths_ref = &line_widths;
         let widths_ref = &state.column_widths;
         let max_used_widths_ref = &mut max_used_widths;
 
@@ -943,6 +954,7 @@ impl Table<'_> {
                     layout,
                     has_header,
                     columns: columns_ref,
+                    line_widths: line_widths_ref,
                     widths: widths_ref,
                     max_used_widths: max_used_widths_ref,
                     striped,
@@ -972,7 +984,6 @@ impl Table<'_> {
 
         // The column widths don't include the cell margins and column lines:
         let margin_x = ui.visuals().table.cell_margin.sum().x;
-        let line_widths = column_line_widths(ui, &columns);
 
         let table_width = state.column_widths.iter().sum::<f32>()
             + margin_x * state.column_widths.len() as f32
@@ -1109,6 +1120,9 @@ pub struct TableBody<'a> {
 
     columns: &'a [Column],
 
+    /// The width of the line on the left of each column.
+    line_widths: &'a [f32],
+
     /// Current column widths.
     widths: &'a [f32],
 
@@ -1177,6 +1191,7 @@ impl<'a> TableBody<'a> {
         add_row_content(TableRow {
             layout: &mut self.layout,
             columns: self.columns,
+            line_widths: self.line_widths,
             widths: self.widths,
             max_used_widths: self.max_used_widths,
             row_index: self.row_index,
@@ -1270,6 +1285,7 @@ impl<'a> TableBody<'a> {
             add_row_content(TableRow {
                 layout: &mut self.layout,
                 columns: self.columns,
+                line_widths: self.line_widths,
                 widths: self.widths,
                 max_used_widths: self.max_used_widths,
                 row_index,
@@ -1369,6 +1385,7 @@ impl<'a> TableBody<'a> {
                 add_row_content(TableRow {
                     layout: &mut self.layout,
                     columns: self.columns,
+                    line_widths: self.line_widths,
                     widths: self.widths,
                     max_used_widths: self.max_used_widths,
                     row_index,
@@ -1397,6 +1414,7 @@ impl<'a> TableBody<'a> {
             add_row_content(TableRow {
                 layout: &mut self.layout,
                 columns: self.columns,
+                line_widths: self.line_widths,
                 widths: self.widths,
                 max_used_widths: self.max_used_widths,
                 row_index,
@@ -1485,6 +1503,10 @@ impl Drop for TableBody<'_> {
 pub struct TableRow<'a, 'b> {
     layout: &'b mut StripLayout<'a>,
     columns: &'b [Column],
+
+    /// The width of the line on the left of each column.
+    line_widths: &'b [f32],
+
     widths: &'b [f32],
 
     /// grows during building with the maximum widths
@@ -1586,18 +1608,8 @@ impl TableRow<'_, '_> {
     /// There is no line after the last column, so `right` is always zero.
     fn cell_lines(&self, col_index: usize) -> MarginF32 {
         let table_style = &self.layout.ui.visuals().table;
-        let left = match col_index
-            .checked_sub(1)
-            .and_then(|prev| self.columns.get(prev))
-        {
-            None => 0.0,
-            Some(prev) if prev.resizable == Some(true) => {
-                self.layout.ui.visuals().table_resize_stroke().width
-            }
-            Some(_) => table_style.column_stroke.width,
-        };
         MarginF32 {
-            left,
+            left: self.line_widths.get(col_index).copied().unwrap_or_default(),
             top: if self.position.header || self.position.first_body_row {
                 0.0
             } else {
