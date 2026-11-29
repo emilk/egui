@@ -18,7 +18,9 @@ struct Store {
 
 impl Store {
     fn apply(&mut self, delta: &mut TexturesDelta) {
-        for (id, deltas) in delta.set.drain() {
+        let mut set: Vec<_> = delta.set.drain().collect();
+        set.sort_by_key(|(id, _)| *id);
+        for (id, deltas) in set {
             for image in deltas {
                 if image.is_whole() {
                     self.allocated.insert(id);
@@ -27,7 +29,9 @@ impl Store {
                 }
             }
         }
-        for id in delta.free.drain() {
+        let mut free: Vec<_> = delta.free.drain().collect();
+        free.sort();
+        for id in free {
             self.allocated.remove(&id);
         }
     }
