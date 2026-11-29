@@ -4,13 +4,14 @@
 //! Takes all available height, so if you want something below the table, put it in a strip.
 
 use egui::{
-    Align, AsIdSalt, IdSalt, NumExt as _, Rangef, Rect, Response, ScrollArea, Ui, Vec2, Vec2b,
+    Align, AsIdSalt, IdSalt, Margin, NumExt as _, Rangef, Rect, Response, ScrollArea, Ui, Vec2,
+    Vec2b,
     scroll_area::{DragScroll, ScrollAreaOutput, ScrollBarVisibility, ScrollSource},
 };
 
 use crate::{
     StripLayout,
-    layout::{CellDirection, CellSize, StripLayoutFlags},
+    layout::{CellSize, StripLayoutFlags, TableCellPosition, TableRowPosition},
 };
 
 // -----------------------------------------------------------------=----------
@@ -28,6 +29,9 @@ enum InitialColumnSize {
 }
 
 /// Specifies the properties of a column, like its width range.
+///
+/// All widths are inner widths: they exclude [`egui::style::TableStyle::cell_margin`]
+/// (see [`TableBuilder`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Column {
     initial_width: InitialColumnSize,
@@ -230,6 +234,19 @@ impl Default for TableScrollOptions {
 ///
 /// You must pre-allocate all columns with [`Self::column`]/[`Self::columns`].
 ///
+/// ## Sizes and coordinates
+/// Each cell has two rects:
+///
+/// * **`inner_rect`**: where the cell contents go. This is the [`Ui`] given to your cell closures.
+/// * **`outer_rect`**: the `inner_rect` plus [`egui::style::TableStyle::cell_margin`].
+///
+/// The API uses inner sizes: the column widths, the header height, and the row heights
+/// all exclude the margins.
+/// The rects returned by [`TableRow::col`] are inner rects too.
+///
+/// The outer rects of neighboring cells touch.
+/// The fill of a row (stripe, hover, selection, header) covers the outer rects of its cells.
+///
 /// If you have multiple [`Table`]:s in the same [`Ui`]
 /// you will need to give them unique id:s by with [`Self::id_salt`].
 ///
@@ -269,6 +286,8 @@ pub struct TableBuilder<'a> {
     cell_layout: egui::Layout,
     scroll_options: TableScrollOptions,
     sense: egui::Sense,
+    cell_margin: Option<Margin>,
+    edge_margin: Vec2b,
 }
 
 impl<'a> TableBuilder<'a> {
@@ -283,6 +302,8 @@ impl<'a> TableBuilder<'a> {
             cell_layout,
             scroll_options: Default::default(),
             sense: egui::Sense::hover(),
+            cell_margin: None,
+            edge_margin: Vec2b::TRUE,
         }
     }
 
@@ -308,6 +329,28 @@ impl<'a> TableBuilder<'a> {
     #[inline]
     pub fn sense(mut self, sense: egui::Sense) -> Self {
         self.sense = sense;
+        self
+    }
+
+    /// The space between the inner and the outer rect of each cell (see [`TableBuilder`]).
+    ///
+    /// Default: [`egui::style::TableStyle::cell_margin`].
+    #[inline]
+    pub fn cell_margin(mut self, cell_margin: impl Into<Margin>) -> Self {
+        self.cell_margin = Some(cell_margin.into());
+        self
+    }
+
+    /// Should the table make room for the cell margins on its outside edges?
+    ///
+    /// If `false` on an axis, the outer margins of the edge cells stick out of the table,
+    /// so that the cell contents line up with the content around the table.
+    /// Nothing is painted in the margins that stick out.
+    ///
+    /// Default: `true` on both axes.
+    #[inline]
+    pub fn edge_margin(mut self, edge_margin: impl Into<Vec2b>) -> Self {
+        self.edge_margin = edge_margin.into();
         self
     }
 
@@ -452,24 +495,19 @@ impl<'a> TableBuilder<'a> {
         self
     }
 
-    fn available_width(&self) -> f32 {
-        self.ui.available_rect_before_wrap().width()
-            - (self.scroll_options.vscroll as i32 as f32)
-                * self.ui.spacing().scroll.allocated_width()
-    }
-
     /// Reset all column widths.
     pub fn reset(&self) {
         let state_id = self.ui.scope_id().with(self.id_salt);
         TableState::reset(self.ui, state_id);
     }
 
-    /// Create a header row which always stays visible and at the top
+    /// Create a header row which always stays visible and at the top.
+    ///
+    /// `height` is an inner height, like the row heights of the body (see [`TableBuilder`]):
+    /// it excludes [`egui::style::TableStyle::cell_margin`].
     pub fn header(self, height: f32, add_header_row: impl FnOnce(TableRow<'_, '_>)) -> Table<'a> {
-        let available_width = self.available_width();
-
         let Self {
-            ui,
+            ui: parent,
             id_salt,
             mut columns,
             striped,
@@ -477,7 +515,13 @@ impl<'a> TableBuilder<'a> {
             cell_layout,
             scroll_options,
             sense,
+            cell_margin,
+            edge_margin,
         } = self;
+
+        let (mut table_ui, outside) = new_table_ui(parent, cell_margin, edge_margin);
+        let ui = &mut table_ui;
+        let available_width = available_width(ui, &scroll_options);
 
         let striped = striped.unwrap_or_else(|| ui.visuals().table_striped());
 
@@ -495,8 +539,11 @@ impl<'a> TableBuilder<'a> {
         if is_sizing_pass {
             ui_builder = ui_builder.sizing_pass();
         }
+        // Tables ignore `item_spacing`: there is no gap between the header and the body.
+        let item_spacing = core::mem::take(&mut ui.spacing_mut().item_spacing);
         ui.scope_builder(ui_builder, |ui| {
-            let mut layout = StripLayout::new(ui, CellDirection::Horizontal, cell_layout, sense);
+            ui.spacing_mut().item_spacing = item_spacing; // for the cell contents
+            let mut layout = StripLayout::new_table_row(ui, cell_layout, sense, outside);
             let mut response: Option<Response> = None;
             add_header_row(TableRow {
                 layout: &mut layout,
@@ -505,8 +552,12 @@ impl<'a> TableBuilder<'a> {
                 max_used_widths: &mut max_used_widths,
                 row_index: 0,
                 col_index: 0,
+                position: TableRowPosition {
+                    header: true,
+                    top: true,
+                    bottom: false,
+                },
                 height,
-                header: true,
                 striped: false,
                 hovered: false,
                 selected: false,
@@ -515,9 +566,13 @@ impl<'a> TableBuilder<'a> {
             });
             layout.allocate_rect();
         });
+        ui.spacing_mut().item_spacing = item_spacing;
 
         Table {
-            ui,
+            parent,
+            ui: table_ui,
+            outside,
+            has_header: true,
             table_top,
             state_id,
             columns,
@@ -538,10 +593,8 @@ impl<'a> TableBuilder<'a> {
     where
         F: for<'b> FnOnce(TableBody<'b>),
     {
-        let available_width = self.available_width();
-
         let Self {
-            ui,
+            ui: parent,
             id_salt,
             mut columns,
             striped,
@@ -549,7 +602,13 @@ impl<'a> TableBuilder<'a> {
             cell_layout,
             scroll_options,
             sense,
+            cell_margin,
+            edge_margin,
         } = self;
+
+        let (mut table_ui, outside) = new_table_ui(parent, cell_margin, edge_margin);
+        let ui = &mut table_ui;
+        let available_width = available_width(ui, &scroll_options);
 
         let striped = striped.unwrap_or_else(|| ui.visuals().table_striped());
 
@@ -564,7 +623,10 @@ impl<'a> TableBuilder<'a> {
         let table_top = ui.cursor().top();
 
         Table {
-            ui,
+            parent,
+            ui: table_ui,
+            outside,
+            has_header: false,
             table_top,
             state_id,
             columns,
@@ -580,6 +642,47 @@ impl<'a> TableBuilder<'a> {
         }
         .body(add_body_contents)
     }
+}
+
+/// The [`Ui`] to lay out a table in.
+///
+/// It sticks out of `parent` by the outer margins of the edge cells,
+/// on the axes where `edge_margin` is `false`.
+///
+/// It has the same [`Ui::scope_id`] as `parent`, because the table state id is derived from it:
+/// [`TableBuilder::reset`] computes that id from `parent`, so it must be the same.
+///
+/// Returns the [`Ui`], and the margins that stick out of the table.
+fn new_table_ui(parent: &mut Ui, cell_margin: Option<Margin>, edge_margin: Vec2b) -> (Ui, Margin) {
+    let table_style = parent.visuals().table;
+    let cell_margin = cell_margin.unwrap_or(table_style.cell_margin);
+    let outside = cell_margin.gate_xy(!edge_margin);
+    let mut table_ui = parent.new_child(
+        egui::UiBuilder::new()
+            .scope_id(parent.scope_id())
+            .max_rect(parent.available_rect_before_wrap() + outside)
+            .layout(*parent.layout()),
+    );
+    // Everything in the table reads the margin from the style of its `Ui`:
+    table_ui.visuals_mut().table.cell_margin = cell_margin;
+    (table_ui, outside)
+}
+
+/// The inner widths of the columns.
+fn column_widths(
+    ui: &Ui,
+    sizing: &crate::sizing::Sizing,
+    columns: &[Column],
+    available_width: f32,
+) -> Vec<f32> {
+    let margin_x = ui.visuals().table.cell_margin.sum().x;
+    sizing.to_lengths(available_width - margin_x * columns.len() as f32, 0.0)
+}
+
+/// The width available to the columns.
+fn available_width(ui: &Ui, scroll_options: &TableScrollOptions) -> f32 {
+    ui.available_rect_before_wrap().width()
+        - (scroll_options.vscroll as i32 as f32) * ui.spacing().scroll.allocated_width()
 }
 
 // ----------------------------------------------------------------------------
@@ -618,8 +721,7 @@ impl TableState {
             ui.is_sizing_pass() || state.is_none() && columns.iter().any(|c| c.is_auto());
 
         let mut state = state.unwrap_or_else(|| {
-            let initial_widths =
-                to_sizing(columns).to_lengths(available_width, ui.spacing().item_spacing.x);
+            let initial_widths = column_widths(ui, &to_sizing(columns), columns, available_width);
             Self {
                 column_widths: initial_widths,
                 max_used_widths: Default::default(),
@@ -629,7 +731,7 @@ impl TableState {
         if state.max_used_widths.len() == columns.len() {
             // Make sure any non-resizable `remainder` columns are updated
             // to take up the remainder of the current available width.
-            // Also handles changing item spacing and the narrower available width of a sizing pass.
+            // Also handles changing cell margins and the narrower available width of a sizing pass.
             let mut sizing = crate::sizing::Sizing::default();
             for (prev_width, max_used, column) in
                 itertools::izip!(&state.column_widths, &state.max_used_widths, columns)
@@ -655,7 +757,7 @@ impl TableState {
                 };
                 sizing.add(size);
             }
-            state.column_widths = sizing.to_lengths(available_width, ui.spacing().item_spacing.x);
+            state.column_widths = column_widths(ui, &sizing, columns, available_width);
         }
 
         (is_sizing_pass, state)
@@ -683,7 +785,17 @@ impl TableState {
 ///
 /// Is created by [`TableBuilder`] by either calling [`TableBuilder::body`] or after creating a header row with [`TableBuilder::header`].
 pub struct Table<'a> {
-    ui: &'a mut Ui,
+    parent: &'a mut Ui,
+
+    /// From [`new_table_ui`].
+    ui: Ui,
+
+    /// The outer margins of the edge cells that stick out of the table,
+    /// from [`TableBuilder::edge_margin`].
+    outside: Margin,
+
+    has_header: bool,
+
     table_top: f32,
     state_id: egui::Id,
     columns: Vec<Column>,
@@ -709,7 +821,7 @@ impl Table<'_> {
     ///
     /// You can use this to e.g. modify the [`egui::Style`] with [`egui::Ui::style_mut`].
     pub fn ui_mut(&mut self) -> &mut egui::Ui {
-        self.ui
+        &mut self.ui
     }
 
     /// Create table body after adding a header row
@@ -718,7 +830,8 @@ impl Table<'_> {
         F: for<'b> FnOnce(TableBody<'b>),
     {
         let Table {
-            ui,
+            parent,
+            ui: mut table_ui,
             table_top,
             state_id,
             columns,
@@ -731,7 +844,10 @@ impl Table<'_> {
             cell_layout,
             scroll_options,
             sense,
+            outside,
+            has_header,
         } = self;
+        let ui = &mut table_ui;
 
         let TableScrollOptions {
             vscroll,
@@ -783,10 +899,11 @@ impl Table<'_> {
                 let hovered_row_index =
                     ui.data_mut(|data| data.remove_temp::<usize>(hovered_row_index_id));
 
-                let layout = StripLayout::new(ui, CellDirection::Horizontal, cell_layout, sense);
+                let layout = StripLayout::new_table_row(ui, cell_layout, sense, outside);
 
                 add_body_contents(TableBody {
                     layout,
+                    has_header,
                     columns: columns_ref,
                     widths: widths_ref,
                     max_used_widths: max_used_widths_ref,
@@ -815,8 +932,10 @@ impl Table<'_> {
 
         let bottom = ui.min_rect().bottom();
 
-        let spacing_x = ui.spacing().item_spacing.x;
-        let mut x = cursor_position.x - spacing_x * 0.5;
+        // The column widths are inner widths: add the cell margins.
+        let margin_x = ui.visuals().table.cell_margin.sum().x;
+
+        let mut x = cursor_position.x;
         for (i, column_width) in state.column_widths.iter_mut().enumerate() {
             let column = &columns[i];
             let column_is_resizable = column.resizable.unwrap_or(resizable);
@@ -829,7 +948,7 @@ impl Table<'_> {
             {
                 // If the last column is 'remainder', then let it fill the remainder!
                 let eps = 0.1; // just to avoid some rounding errors.
-                *column_width = available_width - eps;
+                *column_width = available_width - margin_x - eps;
                 if !column.clip {
                     *column_width = column_width.at_least(max_used_widths[i]);
                 }
@@ -851,7 +970,7 @@ impl Table<'_> {
             }
             *column_width = width_range.clamp(*column_width);
 
-            x += *column_width + spacing_x;
+            x += *column_width + margin_x;
 
             if column.is_auto() && (is_sizing_pass || !column_is_resizable) {
                 *column_width = width_range.clamp(max_used_widths[i]);
@@ -912,12 +1031,16 @@ impl Table<'_> {
                 ui.painter().line_segment([p0, p1], stroke);
             }
 
-            available_width -= *column_width + spacing_x;
+            available_width -= *column_width + margin_x;
         }
 
         state.max_used_widths = max_used_widths;
 
         state.store(ui, state_id);
+
+        // The margins that stick out of the table take up no space in the parent:
+        parent.advance_cursor_after_rect(table_ui.min_rect() - outside);
+
         scroll_area_out
     }
 }
@@ -927,6 +1050,8 @@ impl Table<'_> {
 /// Is created by calling `body` on a [`Table`] (after adding a header row) or [`TableBuilder`] (without a header row).
 pub struct TableBody<'a> {
     layout: StripLayout<'a>,
+
+    has_header: bool,
 
     columns: &'a [Column],
 
@@ -974,6 +1099,8 @@ impl<'a> TableBody<'a> {
 
     /// Return a vector containing all column widths for this table body.
     ///
+    /// These are inner widths, without the cell margins (see [`TableBuilder`]).
+    ///
     /// This is primarily meant for use with [`TableBody::heterogeneous_rows`] in cases where row
     /// heights are expected to according to the width of one or more cells -- for example, if text
     /// is wrapped rather than clipped within the cell.
@@ -983,11 +1110,14 @@ impl<'a> TableBody<'a> {
 
     /// Add a single row with the given height.
     ///
+    /// `height` is an inner height: it excludes [`egui::style::TableStyle::cell_margin`]
+    /// (see [`TableBuilder`]).
+    ///
     /// ⚠️ It is much more performant to use [`Self::rows`] or [`Self::heterogeneous_rows`],
     /// as those functions will only render the visible rows.
     pub fn row(&mut self, height: f32, add_row_content: impl FnOnce(TableRow<'a, '_>)) {
         let mut response: Option<Response> = None;
-        let top_y = self.layout.cursor.y;
+        let outer_top = self.layout.cursor.y;
         add_row_content(TableRow {
             layout: &mut self.layout,
             columns: self.columns,
@@ -995,9 +1125,9 @@ impl<'a> TableBody<'a> {
             max_used_widths: self.max_used_widths,
             row_index: self.row_index,
             col_index: 0,
+            position: TableRowPosition::body(self.has_header, self.row_index, false),
             height,
-            header: false,
-            striped: self.striped && self.row_index.is_multiple_of(2),
+            striped: self.striped && self.row_index % 2 == 1,
             hovered: self.hovered_row_index == Some(self.row_index),
             selected: false,
             overline: false,
@@ -1007,7 +1137,7 @@ impl<'a> TableBody<'a> {
         let bottom_y = self.layout.cursor.y;
 
         if Some(self.row_index) == self.scroll_to_row {
-            *self.scroll_to_y_range = Some(Rangef::new(top_y, bottom_y));
+            *self.scroll_to_y_range = Some(Rangef::new(outer_top, bottom_y));
         }
 
         self.row_index += 1;
@@ -1016,6 +1146,8 @@ impl<'a> TableBody<'a> {
     /// Add many rows with same height.
     ///
     /// Is a lot more performant than adding each individual row as non visible rows must not be rendered.
+    ///
+    /// `row_inner_height` is an inner height, like in [`Self::row`].
     ///
     /// If you need many rows with different heights, use [`Self::heterogeneous_rows`] instead.
     ///
@@ -1039,34 +1171,33 @@ impl<'a> TableBody<'a> {
     /// ```
     pub fn rows(
         mut self,
-        row_height_sans_spacing: f32,
+        row_inner_height: f32,
         total_rows: usize,
         mut add_row_content: impl FnMut(TableRow<'_, '_>),
     ) {
-        let spacing = self.layout.ui.spacing().item_spacing;
-        let row_height_with_spacing = row_height_sans_spacing + spacing.y;
+        let margin_y = self.layout.ui.visuals().table.cell_margin.sum().y;
+        let row_outer_height = row_inner_height + margin_y;
 
         if let Some(scroll_to_row) = self.scroll_to_row {
             let scroll_to_row = scroll_to_row.at_most(total_rows.saturating_sub(1)) as f32;
             *self.scroll_to_y_range = Some(Rangef::new(
-                self.layout.cursor.y + scroll_to_row * row_height_with_spacing,
-                self.layout.cursor.y + (scroll_to_row + 1.0) * row_height_with_spacing,
+                self.layout.cursor.y + scroll_to_row * row_outer_height,
+                self.layout.cursor.y + (scroll_to_row + 1.0) * row_outer_height,
             ));
         }
 
         let scroll_offset_y = self
             .scroll_offset_y()
-            .min(total_rows as f32 * row_height_with_spacing);
+            .min(total_rows as f32 * row_outer_height);
         let max_height = self.y_range.span();
         let mut min_row = 0;
 
         if scroll_offset_y > 0.0 {
-            min_row = (scroll_offset_y / row_height_with_spacing).floor() as usize;
-            self.add_buffer(min_row as f32 * row_height_with_spacing);
+            min_row = (scroll_offset_y / row_outer_height).floor() as usize;
+            self.add_buffer(min_row as f32 * row_outer_height);
         }
 
-        let max_row =
-            ((scroll_offset_y + max_height) / row_height_with_spacing).ceil() as usize + 1;
+        let max_row = ((scroll_offset_y + max_height) / row_outer_height).ceil() as usize + 1;
         let max_row = max_row.min(total_rows);
 
         for row_index in min_row..max_row {
@@ -1078,9 +1209,13 @@ impl<'a> TableBody<'a> {
                 max_used_widths: self.max_used_widths,
                 row_index,
                 col_index: 0,
-                height: row_height_sans_spacing,
-                header: false,
-                striped: self.striped && (row_index + self.row_index).is_multiple_of(2),
+                position: TableRowPosition::body(
+                    self.has_header,
+                    row_index + self.row_index,
+                    row_index + 1 == total_rows,
+                ),
+                height: row_inner_height,
+                striped: self.striped && (row_index + self.row_index) % 2 == 1,
                 hovered: self.hovered_row_index == Some(row_index),
                 selected: false,
                 overline: false,
@@ -1089,9 +1224,8 @@ impl<'a> TableBody<'a> {
             self.capture_hover_state(response.as_ref(), row_index);
         }
 
-        if total_rows - max_row > 0 {
-            let skip_height = (total_rows - max_row) as f32 * row_height_with_spacing;
-            self.add_buffer(skip_height - spacing.y);
+        if max_row < total_rows {
+            self.add_buffer((total_rows - max_row) as f32 * row_outer_height);
         }
     }
 
@@ -1102,6 +1236,8 @@ impl<'a> TableBody<'a> {
     /// visible region, but it is many orders of magnitude more performant than adding individual
     /// heterogeneously-sized rows using [`TableBody::row`] at the cost of the additional complexity
     /// that comes with pre-calculating row heights and representing them as an iterator.
+    ///
+    /// `heights` are inner heights, like in [`Self::row`].
     ///
     /// ### Example
     /// ```
@@ -1128,31 +1264,41 @@ impl<'a> TableBody<'a> {
         heights: impl Iterator<Item = f32>,
         mut add_row_content: impl FnMut(TableRow<'_, '_>),
     ) {
-        let spacing = self.layout.ui.spacing().item_spacing;
-        let mut enumerated_heights = heights.enumerate();
+        let mut enumerated_heights = heights.enumerate().peekable();
+        let margin_y = self.layout.ui.visuals().table.cell_margin.sum().y;
+
+        // The outer y-range of each row in turn, relative to the top of the first row:
+        let mut next_outer_top: f64 = 0.0;
+        let mut next_outer_y_range = |row_inner_height: f32| {
+            let outer_top = next_outer_top;
+            let outer_bottom = outer_top + (row_inner_height + margin_y) as f64;
+            next_outer_top = outer_bottom;
+            (outer_top, outer_bottom)
+        };
 
         let max_height = self.y_range.span();
         let scroll_offset_y = self.scroll_offset_y() as f64;
 
         let scroll_to_y_range_offset = self.layout.cursor.y as f64;
 
-        let mut cursor_y: f64 = 0.0;
+        let mut outer_bottom: f64 = 0.0;
 
         // Skip the invisible rows, and populate the first non-virtual row.
-        for (row_index, row_height) in &mut enumerated_heights {
-            let old_cursor_y = cursor_y;
-            cursor_y += (row_height + spacing.y) as f64;
+        while let Some((row_index, row_height)) = enumerated_heights.next() {
+            let outer_top;
+            (outer_top, outer_bottom) = next_outer_y_range(row_height);
 
             if Some(row_index) == self.scroll_to_row {
                 *self.scroll_to_y_range = Some(Rangef::new(
-                    (scroll_to_y_range_offset + old_cursor_y) as f32,
-                    (scroll_to_y_range_offset + cursor_y) as f32,
+                    (scroll_to_y_range_offset + outer_top) as f32,
+                    (scroll_to_y_range_offset + outer_bottom) as f32,
                 ));
             }
 
-            if cursor_y >= scroll_offset_y {
+            if scroll_offset_y <= outer_bottom {
                 // This row is visible:
-                self.add_buffer(old_cursor_y as f32); // skip all the invisible rows
+                self.add_buffer(outer_top as f32); // skip all the invisible rows
+                let is_last_row = enumerated_heights.peek().is_none();
                 let mut response: Option<Response> = None;
                 add_row_content(TableRow {
                     layout: &mut self.layout,
@@ -1161,9 +1307,13 @@ impl<'a> TableBody<'a> {
                     max_used_widths: self.max_used_widths,
                     row_index,
                     col_index: 0,
+                    position: TableRowPosition::body(
+                        self.has_header,
+                        row_index + self.row_index,
+                        is_last_row,
+                    ),
                     height: row_height,
-                    header: false,
-                    striped: self.striped && (row_index + self.row_index).is_multiple_of(2),
+                    striped: self.striped && (row_index + self.row_index) % 2 == 1,
                     hovered: self.hovered_row_index == Some(row_index),
                     selected: false,
                     overline: false,
@@ -1175,8 +1325,10 @@ impl<'a> TableBody<'a> {
         }
 
         // populate visible rows:
-        for (row_index, row_height) in &mut enumerated_heights {
-            let top_y = cursor_y;
+        while let Some((row_index, row_height)) = enumerated_heights.next() {
+            let outer_top;
+            (outer_top, outer_bottom) = next_outer_y_range(row_height);
+            let is_last_row = enumerated_heights.peek().is_none();
             let mut response: Option<Response> = None;
             add_row_content(TableRow {
                 layout: &mut self.layout,
@@ -1185,50 +1337,53 @@ impl<'a> TableBody<'a> {
                 max_used_widths: self.max_used_widths,
                 row_index,
                 col_index: 0,
+                position: TableRowPosition::body(
+                    self.has_header,
+                    row_index + self.row_index,
+                    is_last_row,
+                ),
                 height: row_height,
-                header: false,
-                striped: self.striped && (row_index + self.row_index).is_multiple_of(2),
+                striped: self.striped && (row_index + self.row_index) % 2 == 1,
                 hovered: self.hovered_row_index == Some(row_index),
                 overline: false,
                 selected: false,
                 response: &mut response,
             });
             self.capture_hover_state(response.as_ref(), row_index);
-            cursor_y += (row_height + spacing.y) as f64;
 
             if Some(row_index) == self.scroll_to_row {
                 *self.scroll_to_y_range = Some(Rangef::new(
-                    (scroll_to_y_range_offset + top_y) as f32,
-                    (scroll_to_y_range_offset + cursor_y) as f32,
+                    (scroll_to_y_range_offset + outer_top) as f32,
+                    (scroll_to_y_range_offset + outer_bottom) as f32,
                 ));
             }
 
-            if cursor_y > scroll_offset_y + max_height as f64 {
+            if outer_bottom > scroll_offset_y + max_height as f64 {
                 break;
             }
         }
 
         // calculate height below the visible table range:
-        let mut height_below_visible: f64 = 0.0;
+        let visible_bottom = outer_bottom;
         for (row_index, row_height) in enumerated_heights {
-            height_below_visible += (row_height + spacing.y) as f64;
-
-            let top_y = cursor_y;
-            cursor_y += (row_height + spacing.y) as f64;
+            let outer_top;
+            (outer_top, outer_bottom) = next_outer_y_range(row_height);
             if Some(row_index) == self.scroll_to_row {
                 *self.scroll_to_y_range = Some(Rangef::new(
-                    (scroll_to_y_range_offset + top_y) as f32,
-                    (scroll_to_y_range_offset + cursor_y) as f32,
+                    (scroll_to_y_range_offset + outer_top) as f32,
+                    (scroll_to_y_range_offset + outer_bottom) as f32,
                 ));
             }
         }
 
         if self.scroll_to_row.is_some() && self.scroll_to_y_range.is_none() {
             // Catch desire to scroll past the end:
-            *self.scroll_to_y_range =
-                Some(Rangef::point((scroll_to_y_range_offset + cursor_y) as f32));
+            *self.scroll_to_y_range = Some(Rangef::point(
+                (scroll_to_y_range_offset + outer_bottom) as f32,
+            ));
         }
 
+        let height_below_visible = outer_bottom - visible_bottom;
         if height_below_visible > 0.0 {
             // we need to add a buffer to allow the table to
             // accurately calculate the scrollbar position
@@ -1270,12 +1425,15 @@ pub struct TableRow<'a, 'b> {
     /// grows during building with the maximum widths
     max_used_widths: &'b mut [f32],
 
+    /// The index of the row in the body, starting at 0.
+    ///
+    /// Header rows have index 0 too.
+    /// Use [`TableRowPosition::top`] to find the top row of the table.
     row_index: usize,
     col_index: usize,
     height: f32,
 
-    /// Is this the header row?
-    header: bool,
+    position: TableRowPosition,
 
     striped: bool,
     hovered: bool,
@@ -1288,7 +1446,7 @@ pub struct TableRow<'a, 'b> {
 impl TableRow<'_, '_> {
     /// Add the contents of a column on this row (i.e. a cell).
     ///
-    /// Returns the used space (`min_rect`) plus the [`Response`] of the whole cell.
+    /// Returns the used inner rect (`min_rect`) plus the [`Response`] of the whole cell.
     #[cfg_attr(debug_assertions, track_caller)]
     pub fn col(&mut self, add_cell_contents: impl FnOnce(&mut Ui)) -> (Rect, Response) {
         let col_index = self.col_index;
@@ -1315,11 +1473,15 @@ impl TableRow<'_, '_> {
 
         let flags = StripLayoutFlags {
             clip,
-            header: self.header,
             striped: self.striped,
             hovered: self.hovered,
             selected: self.selected,
             overline: self.overline,
+            table_cell: Some(TableCellPosition {
+                row: self.position,
+                first_col: col_index == 0,
+                last_col: col_index + 1 == self.columns.len(),
+            }),
             sizing_pass: auto_size_this_frame || self.layout.ui.is_sizing_pass(),
         };
 

@@ -10,6 +10,10 @@ use crate::{Grid, Margin, Ui, ecolor::Color32};
 ///
 /// Use the accessors on [`crate::style::Visuals`], like [`crate::style::Visuals::table_stripe_fill`],
 /// to read the fields that fall back to other colors.
+///
+/// ## For table widgets
+/// Each cell has an inner rect for its contents, and an outer rect: the inner rect plus
+/// [`Self::cell_margin`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "serde", serde(default))]
@@ -37,7 +41,10 @@ pub struct TableStyle {
     /// Defaults to [`crate::style::Selection::bg_fill`].
     pub selected_row_fill: Option<Color32>,
 
-    /// Space around the contents of each cell.
+    /// Space around the contents of each cell: between its inner and its outer rect.
+    ///
+    /// Tables put no other space between their cells,
+    /// so this is also the space between the contents of neighboring cells.
     pub cell_margin: Margin,
 }
 
