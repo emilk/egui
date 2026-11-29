@@ -35,7 +35,11 @@ pub(crate) enum CellDirection {
 pub(crate) struct TableRowPosition {
     pub(crate) header: bool,
 
+    /// Is this the top row of the table?
+    ///
     /// The header, or the first row of the body if there is no header.
+    /// This is not the same as `row_index == 0`: the header and the first row of the body
+    /// both have `row_index == 0`.
     pub(crate) top: bool,
 
     /// The last row of the body, if known.

@@ -1427,6 +1427,10 @@ pub struct TableRow<'a, 'b> {
     /// grows during building with the maximum widths
     max_used_widths: &'b mut [f32],
 
+    /// The index of the row in the body, starting at 0.
+    ///
+    /// Header rows have index 0 too.
+    /// Use [`TableRowPosition::top`] to find the top row of the table.
     row_index: usize,
     col_index: usize,
     height: f32,
