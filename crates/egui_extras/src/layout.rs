@@ -304,9 +304,8 @@ impl<'l> StripLayout<'l> {
         let used_inner_rect = child_ui.min_rect();
         let used_outer_rect = used_inner_rect + cell_margin;
 
-        // Make sure we catch clicks etc on the _whole_ cell, including its margin.
-        // Also in the gap on its left, so that the row has no holes:
-        child_ui.expand_to_include_rect(outer_rect.with_min_x(outer_rect.min.x - gap_left));
+        // Make sure we catch clicks etc on the _whole_ cell, including its margin:
+        child_ui.expand_to_include_rect(outer_rect);
 
         let allocation_rect = if self.ui.is_sizing_pass() {
             if flags.clip {
