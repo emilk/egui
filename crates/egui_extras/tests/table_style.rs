@@ -227,3 +227,40 @@ fn row_lines_when_mixing_row_and_rows() {
     output.drop_without_applying_deltas();
     assert_eq!(tops, [0.0, 23.0, 46.0, 69.0]);
 }
+
+/// The row lines are between the rows, and the column lines between the cells of a row.
+#[test]
+fn lines_are_between_rows_and_cells() {
+    let ctx = egui::Context::default();
+    let mut row_rects = vec![];
+    let mut cell_rects = vec![];
+    // The responses know their rects from the second frame on:
+    for _ in 0..2 {
+        row_rects.clear();
+        cell_rects.clear();
+        let output = ctx.run_ui(Default::default(), |ui| {
+            ui.visuals_mut().table.row_stroke = Stroke::new(3.0, Color32::RED);
+            ui.visuals_mut().table.column_stroke = Stroke::new(5.0, Color32::RED);
+            TableBuilder::new(ui)
+                .cell_margin(Margin::same(1))
+                .columns(Column::exact(100.0), 2)
+                .vscroll(false)
+                .body(|mut body| {
+                    for _ in 0..2 {
+                        body.row(20.0, |mut row| {
+                            cell_rects.push(row.col(|_| {}).1.rect);
+                            row.col(|_| {});
+                            row_rects.push(row.response().rect);
+                        });
+                    }
+                });
+        });
+        output.drop_without_applying_deltas();
+    }
+
+    // Outer sizes: the inner size plus the cell margin.
+    assert_eq!(cell_rects[0].size(), vec2(102.0, 22.0));
+    assert_eq!(row_rects[0].size(), vec2(102.0 + 5.0 + 102.0, 22.0));
+    assert_eq!(row_rects[1].size(), row_rects[0].size());
+    assert_eq!(row_rects[1].top() - row_rects[0].bottom(), 3.0);
+}
