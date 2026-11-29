@@ -31,8 +31,8 @@ enum InitialColumnSize {
 
 /// Specifies the properties of a column, like its width range.
 ///
-/// All widths are of the cell contents. They exclude [`egui::style::TableStyle::cell_margin`]
-/// and the column lines, which the table adds around them.
+/// All widths are content widths. They exclude [`egui::style::TableStyle::cell_margin`]
+/// and the column lines, which the table adds around them (see [`TableBuilder`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Column {
     initial_width: InitialColumnSize,
@@ -234,6 +234,20 @@ impl Default for TableScrollOptions {
 /// Builder for a [`Table`] with (optional) fixed header and scrolling body.
 ///
 /// You must pre-allocate all columns with [`Self::column`]/[`Self::columns`].
+///
+/// ## Sizes and coordinates
+/// Each cell has three nested parts, from the outside in:
+///
+/// * **cell**: the whole cell, starting at the line on its left or top, if any
+///   ([`egui::style::TableStyle::column_stroke`], [`egui::style::TableStyle::row_stroke`]).
+/// * **margin**: the part inside the lines, starting at [`egui::style::TableStyle::cell_margin`].
+/// * **content**: the part inside the margin. This is the [`Ui`] given to your cell closures.
+///
+/// The API uses content sizes: the column widths, the header height, and the row heights
+/// all exclude the margins and the lines, which the table adds around them.
+/// The rects returned by [`TableRow::col`] are content rects too.
+///
+/// Internally, positions are cell coordinates, i.e. at the outer edge of a cell.
 ///
 /// If you have multiple [`Table`]:s in the same [`Ui`]
 /// you will need to give them unique id:s by with [`Self::id_salt`].
@@ -491,7 +505,7 @@ impl<'a> TableBuilder<'a> {
 
     /// Create a header row which always stays visible and at the top.
     ///
-    /// `height` is of the cell contents, like the row heights of the body.
+    /// `height` is a content height, like the row heights of the body (see [`TableBuilder`]).
     /// It excludes [`egui::style::TableStyle::cell_margin`] and the header line.
     pub fn header(self, height: f32, add_header_row: impl FnOnce(TableRow<'_, '_>)) -> Table<'a> {
         let Self {
@@ -1133,14 +1147,15 @@ impl<'a> TableBody<'a> {
 
     /// Add a single row with the given height.
     ///
-    /// All row heights are of the cell contents. They exclude
-    /// [`egui::style::TableStyle::cell_margin`] and the row lines, which the table adds around them.
+    /// All row heights are content heights. They exclude
+    /// [`egui::style::TableStyle::cell_margin`] and the row lines, which the table adds around them
+    /// (see [`TableBuilder`]).
     ///
     /// ⚠️ It is much more performant to use [`Self::rows`] or [`Self::heterogeneous_rows`],
     /// as those functions will only render the visible rows.
     pub fn row(&mut self, height: f32, add_row_content: impl FnOnce(TableRow<'a, '_>)) {
         let mut response: Option<Response> = None;
-        let top_y = self.layout.cursor.y;
+        let cell_top = self.layout.cursor.y;
         add_row_content(TableRow {
             layout: &mut self.layout,
             columns: self.columns,
@@ -1160,7 +1175,7 @@ impl<'a> TableBody<'a> {
         let bottom_y = self.layout.cursor.y;
 
         if Some(self.row_index) == self.scroll_to_row {
-            *self.scroll_to_y_range = Some(Rangef::new(top_y, bottom_y));
+            *self.scroll_to_y_range = Some(Rangef::new(cell_top, bottom_y));
         }
 
         self.row_index += 1;
@@ -1192,43 +1207,42 @@ impl<'a> TableBody<'a> {
     /// ```
     pub fn rows(
         mut self,
-        row_height_sans_spacing: f32,
+        row_content_height: f32,
         total_rows: usize,
         mut add_row_content: impl FnMut(TableRow<'_, '_>),
     ) {
         let table_style = &self.layout.ui.visuals().table;
         let line_width = table_style.row_stroke.width;
-        let row_height_with_spacing =
-            row_height_sans_spacing + table_style.cell_margin.sum().y + line_width;
+        let row_cell_height = row_content_height + table_style.cell_margin.sum().y + line_width;
 
+        // The offset of the top of a row in cell coordinates.
         // Every row but the first has a line on top:
-        let row_top = |row: usize| {
+        let row_cell_top = |row: usize| {
             if row == 0 {
                 0.0
             } else {
-                row as f32 * row_height_with_spacing - line_width
+                row as f32 * row_cell_height - line_width
             }
         };
 
         if let Some(scroll_to_row) = self.scroll_to_row {
             let scroll_to_row = scroll_to_row.at_most(total_rows.saturating_sub(1));
             *self.scroll_to_y_range = Some(Rangef::new(
-                self.layout.cursor.y + row_top(scroll_to_row),
-                self.layout.cursor.y + row_top(scroll_to_row + 1),
+                self.layout.cursor.y + row_cell_top(scroll_to_row),
+                self.layout.cursor.y + row_cell_top(scroll_to_row + 1),
             ));
         }
 
-        let scroll_offset_y = self.scroll_offset_y().min(row_top(total_rows));
+        let scroll_offset_y = self.scroll_offset_y().min(row_cell_top(total_rows));
         let max_height = self.y_range.span();
         let mut min_row = 0;
 
         if scroll_offset_y > 0.0 {
-            min_row = (scroll_offset_y / row_height_with_spacing).floor() as usize;
-            self.add_buffer(row_top(min_row));
+            min_row = (scroll_offset_y / row_cell_height).floor() as usize;
+            self.add_buffer(row_cell_top(min_row));
         }
 
-        let max_row =
-            ((scroll_offset_y + max_height) / row_height_with_spacing).ceil() as usize + 1;
+        let max_row = ((scroll_offset_y + max_height) / row_cell_height).ceil() as usize + 1;
         let max_row = max_row.min(total_rows);
 
         for row_index in min_row..max_row {
@@ -1245,7 +1259,7 @@ impl<'a> TableBody<'a> {
                     row_index,
                     row_index + 1 == total_rows,
                 ),
-                height: row_height_sans_spacing,
+                height: row_content_height,
                 striped: self.striped && (row_index + self.row_index).is_multiple_of(2),
                 hovered: self.hovered_row_index == Some(row_index),
                 selected: false,
@@ -1256,7 +1270,7 @@ impl<'a> TableBody<'a> {
         }
 
         if total_rows - max_row > 0 {
-            self.add_buffer(row_top(total_rows) - row_top(max_row));
+            self.add_buffer(row_cell_top(total_rows) - row_cell_top(max_row));
         }
     }
 
@@ -1297,7 +1311,8 @@ impl<'a> TableBody<'a> {
         let margin_y = table_style.cell_margin.sum().y;
         let line_width = table_style.row_stroke.width;
         // Every row but the first has a line on top:
-        let row_spacing =
+        // The height a row adds to its content height: its margin, and its line on top:
+        let row_extra_height =
             |row_index: usize| margin_y + if row_index == 0 { 0.0 } else { line_width };
         let mut enumerated_heights = heights.enumerate().peekable();
 
@@ -1306,23 +1321,23 @@ impl<'a> TableBody<'a> {
 
         let scroll_to_y_range_offset = self.layout.cursor.y as f64;
 
-        let mut cursor_y: f64 = 0.0;
+        let mut cell_y: f64 = 0.0;
 
         // Skip the invisible rows, and populate the first non-virtual row.
         while let Some((row_index, row_height)) = enumerated_heights.next() {
-            let old_cursor_y = cursor_y;
-            cursor_y += (row_height + row_spacing(row_index)) as f64;
+            let old_cell_y = cell_y;
+            cell_y += (row_height + row_extra_height(row_index)) as f64;
 
             if Some(row_index) == self.scroll_to_row {
                 *self.scroll_to_y_range = Some(Rangef::new(
-                    (scroll_to_y_range_offset + old_cursor_y) as f32,
-                    (scroll_to_y_range_offset + cursor_y) as f32,
+                    (scroll_to_y_range_offset + old_cell_y) as f32,
+                    (scroll_to_y_range_offset + cell_y) as f32,
                 ));
             }
 
-            if cursor_y >= scroll_offset_y {
+            if cell_y >= scroll_offset_y {
                 // This row is visible:
-                self.add_buffer(old_cursor_y as f32); // skip all the invisible rows
+                self.add_buffer(old_cell_y as f32); // skip all the invisible rows
                 let mut response: Option<Response> = None;
                 add_row_content(TableRow {
                     layout: &mut self.layout,
@@ -1350,7 +1365,7 @@ impl<'a> TableBody<'a> {
 
         // populate visible rows:
         while let Some((row_index, row_height)) = enumerated_heights.next() {
-            let top_y = cursor_y;
+            let cell_top = cell_y;
             let mut response: Option<Response> = None;
             add_row_content(TableRow {
                 layout: &mut self.layout,
@@ -1372,16 +1387,16 @@ impl<'a> TableBody<'a> {
                 response: &mut response,
             });
             self.capture_hover_state(response.as_ref(), row_index);
-            cursor_y += (row_height + row_spacing(row_index)) as f64;
+            cell_y += (row_height + row_extra_height(row_index)) as f64;
 
             if Some(row_index) == self.scroll_to_row {
                 *self.scroll_to_y_range = Some(Rangef::new(
-                    (scroll_to_y_range_offset + top_y) as f32,
-                    (scroll_to_y_range_offset + cursor_y) as f32,
+                    (scroll_to_y_range_offset + cell_top) as f32,
+                    (scroll_to_y_range_offset + cell_y) as f32,
                 ));
             }
 
-            if cursor_y > scroll_offset_y + max_height as f64 {
+            if cell_y > scroll_offset_y + max_height as f64 {
                 break;
             }
         }
@@ -1389,14 +1404,14 @@ impl<'a> TableBody<'a> {
         // calculate height below the visible table range:
         let mut height_below_visible: f64 = 0.0;
         for (row_index, row_height) in enumerated_heights {
-            height_below_visible += (row_height + row_spacing(row_index)) as f64;
+            height_below_visible += (row_height + row_extra_height(row_index)) as f64;
 
-            let top_y = cursor_y;
-            cursor_y += (row_height + row_spacing(row_index)) as f64;
+            let cell_top = cell_y;
+            cell_y += (row_height + row_extra_height(row_index)) as f64;
             if Some(row_index) == self.scroll_to_row {
                 *self.scroll_to_y_range = Some(Rangef::new(
-                    (scroll_to_y_range_offset + top_y) as f32,
-                    (scroll_to_y_range_offset + cursor_y) as f32,
+                    (scroll_to_y_range_offset + cell_top) as f32,
+                    (scroll_to_y_range_offset + cell_y) as f32,
                 ));
             }
         }
@@ -1404,7 +1419,7 @@ impl<'a> TableBody<'a> {
         if self.scroll_to_row.is_some() && self.scroll_to_y_range.is_none() {
             // Catch desire to scroll past the end:
             *self.scroll_to_y_range =
-                Some(Rangef::point((scroll_to_y_range_offset + cursor_y) as f32));
+                Some(Rangef::point((scroll_to_y_range_offset + cell_y) as f32));
         }
 
         if height_below_visible > 0.0 {
@@ -1469,7 +1484,7 @@ pub struct TableRow<'a, 'b> {
 impl TableRow<'_, '_> {
     /// Add the contents of a column on this row (i.e. a cell).
     ///
-    /// Returns the used space (`min_rect`) plus the [`Response`] of the whole cell.
+    /// Returns the used content rect (`min_rect`) plus the [`Response`] of the whole cell.
     #[cfg_attr(debug_assertions, track_caller)]
     pub fn col(&mut self, add_cell_contents: impl FnOnce(&mut Ui)) -> (Rect, Response) {
         let col_index = self.col_index;

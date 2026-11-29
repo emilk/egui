@@ -155,7 +155,8 @@ impl<'l> StripLayout<'l> {
         }
     }
 
-    /// The rect of the next cell, including [`Self::cell_margin`] and `lines`.
+    /// The rect of the next cell, in cell coordinates: including `lines` and [`Self::cell_margin`]
+    /// around the given content size (see [`crate::Table`]).
     fn cell_rect(&self, width: &CellSize, height: &CellSize, lines: MarginF32) -> Rect {
         let margin = self.cell_margin.sum() + lines.sum();
         Rect {
@@ -193,7 +194,9 @@ impl<'l> StripLayout<'l> {
 
     /// This is the innermost part of [`crate::Table`] and [`crate::Strip`].
     ///
-    /// Return the used space (`min_rect`) plus the [`Response`] of the whole cell.
+    /// `width` and `height` are content sizes (see [`crate::Table`]).
+    ///
+    /// Return the used content rect (`min_rect`) plus the [`Response`] of the whole cell.
     pub(crate) fn add(
         &mut self,
         flags: StripLayoutFlags,
@@ -203,26 +206,26 @@ impl<'l> StripLayout<'l> {
         add_cell_contents: impl FnOnce(&mut Ui),
     ) -> (Rect, Response) {
         let lines = flags.table_cell.map_or(MarginF32::ZERO, |cell| cell.lines);
-        let max_rect = self.cell_rect(&width, &height, lines);
+        let cell_rect = self.cell_rect(&width, &height, lines);
         let table_style = self.ui.visuals().table;
 
         // Make sure we don't have a gap in the stripe/frame/selection background:
-        let mut gapless_rect = max_rect.expand2(0.5 * self.spacing).round_ui();
+        let mut fill_rect = cell_rect.expand2(0.5 * self.spacing).round_ui();
 
         let mut corner_radius = egui::CornerRadius::ZERO;
         if let Some(cell) = flags.table_cell {
             // Don't paint the margins that stick out of the table:
             if cell.first_col {
-                gapless_rect.min.x += f32::from(self.outside.left);
+                fill_rect.min.x += f32::from(self.outside.left);
             }
             if cell.last_col {
-                gapless_rect.max.x -= f32::from(self.outside.right);
+                fill_rect.max.x -= f32::from(self.outside.right);
             }
             if cell.row.top {
-                gapless_rect.min.y += f32::from(self.outside.top);
+                fill_rect.min.y += f32::from(self.outside.top);
             }
             if cell.row.bottom {
-                gapless_rect.max.y -= f32::from(self.outside.bottom);
+                fill_rect.max.y -= f32::from(self.outside.bottom);
             }
 
             // Round the corners of the table, inside the outline:
@@ -238,7 +241,7 @@ impl<'l> StripLayout<'l> {
             if cell.row.header {
                 self.ui
                     .painter()
-                    .rect_filled(gapless_rect, corner_radius, table_style.header_fill);
+                    .rect_filled(fill_rect, corner_radius, table_style.header_fill);
             }
         }
 
@@ -253,46 +256,46 @@ impl<'l> StripLayout<'l> {
         if flags.striped {
             self.ui
                 .painter()
-                .rect_filled(gapless_rect, corner_radius, visuals.table_stripe_fill());
+                .rect_filled(fill_rect, corner_radius, visuals.table_stripe_fill());
         }
         if let Some(fill) = fill {
             self.ui
                 .painter()
-                .rect_filled(gapless_rect, corner_radius, fill);
+                .rect_filled(fill_rect, corner_radius, fill);
         }
 
-        self.paint_table_lines(lines, gapless_rect);
+        self.paint_table_lines(lines, fill_rect);
         let cell_margin = self.cell_margin;
 
-        let content_rect = max_rect - lines - cell_margin;
+        let content_rect = cell_rect - lines - cell_margin;
         let mut child_ui = self.cell(
             flags,
-            max_rect,
+            cell_rect,
             content_rect,
             child_ui_id_salt,
             add_cell_contents,
         );
 
-        let used_rect = child_ui.min_rect();
-        let used_rect_with_margin = used_rect + cell_margin + lines;
+        let used_content_rect = child_ui.min_rect();
+        let used_cell_rect = used_content_rect + cell_margin + lines;
 
         // Make sure we catch clicks etc on the _whole_ cell, including its margin:
         child_ui.set_min_size(child_ui.max_rect().size());
-        if content_rect != max_rect {
-            child_ui.expand_to_include_rect(max_rect);
+        if content_rect != cell_rect {
+            child_ui.expand_to_include_rect(cell_rect);
         }
 
         let allocation_rect = if self.ui.is_sizing_pass() {
             if flags.clip {
                 // Clipped content must not increase the parent's measured minimum size.
-                used_rect_with_margin.intersect(max_rect)
+                used_cell_rect.intersect(cell_rect)
             } else {
-                used_rect_with_margin
+                used_cell_rect
             }
         } else if flags.clip {
-            max_rect
+            cell_rect
         } else {
-            max_rect | used_rect_with_margin
+            cell_rect | used_cell_rect
         };
 
         self.set_pos(allocation_rect);
@@ -301,7 +304,7 @@ impl<'l> StripLayout<'l> {
 
         let response = child_ui.response();
 
-        (used_rect, response)
+        (used_content_rect, response)
     }
 
     /// Paint the lines of [`egui::style::TableStyle`] on the edges of a table cell,
@@ -363,11 +366,13 @@ impl<'l> StripLayout<'l> {
         self.ui.expand_to_include_rect(rect);
     }
 
-    /// Return the Ui to which the contents where added
+    /// Return the Ui to which the contents where added.
+    ///
+    /// The Ui is at `content_rect`, and clipped to `cell_rect` (see [`crate::Table`]).
     fn cell(
         &mut self,
         flags: StripLayoutFlags,
-        max_rect: Rect,
+        cell_rect: Rect,
         content_rect: Rect,
         child_ui_id_salt: IdSalt,
         add_cell_contents: impl FnOnce(&mut Ui),
@@ -386,7 +391,7 @@ impl<'l> StripLayout<'l> {
         let mut child_ui = self.ui.new_child(ui_builder);
 
         if flags.clip {
-            child_ui.shrink_clip_rect(max_rect);
+            child_ui.shrink_clip_rect(cell_rect);
 
             if !child_ui.is_sizing_pass() {
                 // Better to truncate (if we can), rather than hard clipping:
@@ -401,8 +406,8 @@ impl<'l> StripLayout<'l> {
 
         if flags.overline {
             child_ui.painter().hline(
-                max_rect.x_range(),
-                max_rect.top(),
+                cell_rect.x_range(),
+                cell_rect.top(),
                 child_ui.visuals().widgets.noninteractive.bg_stroke,
             );
         }
