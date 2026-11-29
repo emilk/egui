@@ -7,6 +7,7 @@ use egui::epaint::MarginF32;
 use egui::{
     Align, AsIdSalt, IdSalt, Margin, NumExt as _, Rangef, Rect, Response, ScrollArea, Ui, Vec2,
     Vec2b,
+    emath::GuiRounding as _,
     scroll_area::{DragScroll, ScrollAreaOutput, ScrollBarVisibility, ScrollSource},
 };
 
@@ -682,6 +683,21 @@ fn new_table_ui(
     (table_ui, inset, outside)
 }
 
+/// Paint [`egui::style::TableStyle::outer_stroke`] around the table.
+///
+/// Painted after the body, so that the body fills do not cover it.
+fn paint_table_outline(ui: &Ui, table_rect: Rect) {
+    let table_style = &ui.visuals().table;
+
+    // Outside the cells, so that the lines between them stop at the outline:
+    ui.painter().rect_stroke(
+        table_rect.round_ui(),
+        table_style.corner_radius,
+        table_style.outer_stroke,
+        egui::StrokeKind::Outside,
+    );
+}
+
 /// The widths of the columns, not including their cell margins.
 fn column_widths(
     ui: &Ui,
@@ -996,7 +1012,7 @@ impl Table<'_> {
             table_top..=body_bottom.at_most(visible_body.bottom()),
         );
         // Around the space the table takes up, inside the margins that stick out:
-        StripLayout::paint_table_outline(ui, table_rect - outside);
+        paint_table_outline(ui, table_rect - outside);
 
         let mut x = cursor_position.x;
         for (i, column_width) in state.column_widths.iter_mut().enumerate() {

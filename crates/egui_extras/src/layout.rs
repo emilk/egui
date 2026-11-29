@@ -1,7 +1,6 @@
 use egui::epaint::MarginF32;
 use egui::{
-    IdSalt, Margin, Pos2, Rect, Response, Sense, StrokeKind, Ui, UiBuilder, Vec2,
-    emath::GuiRounding as _,
+    IdSalt, Margin, Pos2, Rect, Response, Sense, Ui, UiBuilder, Vec2, emath::GuiRounding as _,
 };
 
 #[derive(Clone, Copy)]
@@ -340,23 +339,6 @@ impl<'l> StripLayout<'l> {
             let y = rect.bottom() - 0.5 * lines.bottom;
             painter.hline(rect.x_range(), y, table_style.header_stroke);
         }
-    }
-
-    /// Paint [`egui::style::TableStyle::outer_stroke`] around the table.
-    ///
-    /// Painted after the body, so that the body fills do not cover it.
-    pub(crate) fn paint_table_outline(ui: &Ui, table_rect: Rect) {
-        let table_style = &ui.visuals().table;
-        let painter = ui.painter();
-        let rect = table_rect.round_ui();
-
-        // Outside the cells, so that the lines between them stop at the outline:
-        painter.rect_stroke(
-            rect,
-            table_style.corner_radius,
-            table_style.outer_stroke,
-            StrokeKind::Outside,
-        );
     }
 
     /// only needed for layouts with multiple lines, like [`Table`](crate::Table).
