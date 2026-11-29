@@ -49,7 +49,7 @@ impl PaintBezier {
         ui.collapsing("Colors", |ui| {
             Grid::new("colors")
                 .num_columns(2)
-                .cell_margin(egui::Margin::symmetric(6, 4))
+                .cell_margin([6, 4])
                 .striped(true)
                 .show(ui, |ui| {
                     ui.label("Fill color");

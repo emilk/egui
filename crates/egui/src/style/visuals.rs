@@ -645,7 +645,7 @@ impl Visuals {
         ui.collapsing("Window", |ui| {
             Grid::new("window")
                 .num_columns(2)
-                .cell_margin(crate::Margin::symmetric(6, 4))
+                .cell_margin([6, 4])
                 .striped(true)
                 .show(ui, |ui| {
                     ui.label("Fill");
@@ -671,7 +671,7 @@ impl Visuals {
         ui.collapsing("Menus and popups", |ui| {
             Grid::new("menus_and_popups")
                 .num_columns(2)
-                .cell_margin(crate::Margin::symmetric(6, 4))
+                .cell_margin([6, 4])
                 .striped(true)
                 .show(ui, |ui| {
                     ui.label("Corner radius");

@@ -119,6 +119,14 @@ impl From<i8> for Margin {
     }
 }
 
+impl From<[i8; 2]> for Margin {
+    /// `[x, y]`: see [`Margin::symmetric`].
+    #[inline]
+    fn from([x, y]: [i8; 2]) -> Self {
+        Self::symmetric(x, y)
+    }
+}
+
 impl From<f32> for Margin {
     #[inline]
     fn from(v: f32) -> Self {
