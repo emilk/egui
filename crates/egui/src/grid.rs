@@ -12,7 +12,10 @@ use crate::Stroke;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct State {
+    /// The width of the contents of each column, excluding the cell margins.
     col_widths: Vec<f32>,
+
+    /// The height of the contents of each row, excluding the cell margins.
     row_heights: Vec<f32>,
 }
 
@@ -95,8 +98,12 @@ pub(crate) struct GridLayout {
     /// The first row, from [`Grid::start_row`].
     start_row: usize,
 
+    /// The minimum size of the contents of a cell, excluding the cell margin.
     min_cell_size: Vec2,
+
+    /// The maximum size of the contents of a cell, excluding the cell margin.
     max_cell_size: Vec2,
+
     color_picker: Option<ColorPickerFn>,
 
     // Cursor:
@@ -415,7 +422,7 @@ impl Grid {
         }
     }
 
-    /// Set minimum width of each column.
+    /// Set minimum width of each column, excluding the cell margin.
     /// Default: [`crate::style::Spacing::interact_size`]`.x`.
     #[inline]
     pub fn min_col_width(mut self, min_col_width: f32) -> Self {
@@ -423,7 +430,7 @@ impl Grid {
         self
     }
 
-    /// Set minimum height of each row.
+    /// Set minimum height of each row, excluding the cell margin.
     /// Default: [`crate::style::Spacing::interact_size`]`.y`.
     #[inline]
     pub fn min_row_height(mut self, min_row_height: f32) -> Self {
@@ -431,7 +438,7 @@ impl Grid {
         self
     }
 
-    /// Set soft maximum width (wrapping width) of each column.
+    /// Set soft maximum width (wrapping width) of each column, excluding the cell margin.
     #[inline]
     pub fn max_col_width(mut self, max_col_width: f32) -> Self {
         self.max_cell_size.x = max_col_width;
