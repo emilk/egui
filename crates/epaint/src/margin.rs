@@ -1,4 +1,4 @@
-use emath::{Rect, Vec2, vec2};
+use emath::{Rect, Vec2, Vec2b, vec2};
 
 /// A value for all four sides of a rectangle,
 /// often used to express padding or spacing.
@@ -88,6 +88,20 @@ impl Margin {
     #[inline]
     pub const fn right_bottom(self) -> Vec2 {
         vec2(self.rightf(), self.bottomf())
+    }
+
+    /// Keep the margins on the axes where `gate` is `true`, and zero them on the others.
+    ///
+    /// `gate.x` is for [`Self::left`] and [`Self::right`],
+    /// and `gate.y` is for [`Self::top`] and [`Self::bottom`].
+    #[inline]
+    pub const fn gate_xy(self, gate: Vec2b) -> Self {
+        Self {
+            left: if gate.x { self.left } else { 0 },
+            right: if gate.x { self.right } else { 0 },
+            top: if gate.y { self.top } else { 0 },
+            bottom: if gate.y { self.bottom } else { 0 },
+        }
     }
 
     /// Are the margin on every side the same?

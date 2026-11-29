@@ -1,7 +1,5 @@
 //! [`TableStyle`]: how tables look.
 
-use emath::Vec2b;
-
 use crate::{Grid, Margin, Ui, ecolor::Color32};
 
 /// How grids and tables look.
@@ -54,19 +52,6 @@ impl Default for TableStyle {
     /// Same as [`Self::TABLE`].
     fn default() -> Self {
         Self::TABLE
-    }
-}
-
-impl TableStyle {
-    /// The parts of `cell_margin` on the outside of the edge cells
-    /// that stick out of a table, on the axes where `edge_margin` is `false`.
-    pub fn outside_margin(margin: Margin, edge_margin: Vec2b) -> Margin {
-        Margin {
-            left: if edge_margin.x { 0 } else { margin.left },
-            right: if edge_margin.x { 0 } else { margin.right },
-            top: if edge_margin.y { 0 } else { margin.top },
-            bottom: if edge_margin.y { 0 } else { margin.bottom },
-        }
     }
 }
 

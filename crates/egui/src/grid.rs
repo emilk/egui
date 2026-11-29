@@ -526,7 +526,7 @@ impl Grid {
         };
 
         // The outer margins of the edge cells that stick out of the grid:
-        let outside = crate::style::TableStyle::outside_margin(cell_margin, edge_margin);
+        let outside = cell_margin.gate_xy(!edge_margin);
 
         let mut ui_builder = UiBuilder::new().max_rect(max_rect + outside);
         if prev_state.is_none() {
