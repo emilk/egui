@@ -573,23 +573,29 @@ impl Slider<'_> {
     }
 
     fn value_ui(&mut self, ui: &mut Ui, geom: &SliderGeometry) -> Response {
-        let mut value = self.get_value();
+        let old_value = self.get_value();
+        let mut value = old_value;
         let speed = self.core.drag_value_speed_at(ui, geom, value);
         let bounds = self.core.editable_range();
         let response = self.core.drag_value_ui(ui, &mut value, bounds, speed);
 
-        if value != self.get_value() {
+        if value != old_value {
             self.set_value(value);
         }
         response
     }
 
     fn add_contents(&mut self, ui: &mut Ui) -> Response {
-        let old_value = self.get_value();
-
-        if self.core.clamping == SliderClamping::Always {
-            self.set_value(old_value);
-        }
+        let old_value = if self.core.clamping == SliderClamping::Always {
+            let raw = get(&mut self.get_set_value);
+            let clamped = self.core.existing(raw);
+            if clamped != raw {
+                set(&mut self.get_set_value, clamped);
+            }
+            clamped
+        } else {
+            self.get_value()
+        };
 
         let mut response = ui.allocate_response(self.core.desired_size(ui), Sense::drag());
         self.slider_ui(ui, &response);
@@ -664,5 +670,76 @@ impl Widget for Slider<'_> {
         };
 
         inner_response.inner | inner_response.response
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{__run_test_ui, Slider, SliderClamping};
+
+    #[test]
+    fn clamping_always_does_not_call_setter_when_in_range() {
+        let mut value = 42.345;
+        let mut set_calls = 0usize;
+
+        __run_test_ui(|ui| {
+            ui.add(
+                Slider::from_get_set(0.0..=120.0, |v| {
+                    if let Some(v) = v {
+                        set_calls += 1;
+                        value = v;
+                    }
+                    value
+                })
+                .clamping(SliderClamping::Always)
+                .max_decimals(1)
+                .step_by(1.0),
+            );
+        });
+
+        assert_eq!(set_calls, 0);
+        assert_eq!(value, 42.345);
+    }
+
+    #[test]
+    fn clamping_always_does_not_call_setter_for_changing_in_range_getter() {
+        let mut tick = 10.0;
+        let mut set_calls = 0usize;
+
+        __run_test_ui(|ui| {
+            ui.add(Slider::from_get_set(0.0..=100.0, |v| {
+                if v.is_some() {
+                    set_calls += 1;
+                }
+                tick += 0.001;
+                tick
+            }));
+        });
+
+        assert_eq!(set_calls, 0);
+    }
+
+    #[test]
+    fn clamping_always_clamps_out_of_range_value_once() {
+        let mut value = 1337.0;
+        let mut set_calls = 0usize;
+
+        for _ in 0..3 {
+            __run_test_ui(|ui| {
+                ui.add(
+                    Slider::from_get_set(0.0..=1.236, |v| {
+                        if let Some(v) = v {
+                            set_calls += 1;
+                            value = v;
+                        }
+                        value
+                    })
+                    .fixed_decimals(2),
+                );
+            });
+        }
+
+        assert_eq!(value, 1.236);
+        assert_eq!(set_calls, 1);
     }
 }

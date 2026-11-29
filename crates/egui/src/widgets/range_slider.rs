@@ -579,10 +579,27 @@ impl RangeSlider<'_> {
 
     fn add_contents(&mut self, ui: &mut Ui) -> Response {
         if self.core.clamping == SliderClamping::Always {
-            // As `Slider` does: the caller's values are pulled into range, not just shown so.
-            let (low, high) = (self.get_low(), self.get_high());
-            self.set(Handle::Low, low);
-            self.set(Handle::High, high);
+            // As `Slider` does: pull out-of-range values into bounds without writing
+            // back values that are already valid.
+            let within = self.core.sorted_range();
+            let raw_low = get(&mut self.get_set_low);
+            let raw_high = get(&mut self.get_set_high);
+            let low = self.core.existing(raw_low);
+            let high = self.core.existing(raw_high);
+
+            let clamped_low =
+                clamp_value_to_range(raw_low, self.bounds(Handle::Low, low, high, within.clone()));
+            if clamped_low != raw_low {
+                set(&mut self.get_set_low, clamped_low);
+            }
+
+            let clamped_high = clamp_value_to_range(
+                raw_high,
+                self.bounds(Handle::High, clamped_low, high, within),
+            );
+            if clamped_high != raw_high {
+                set(&mut self.get_set_high, clamped_high);
+            }
         }
         let before = (self.get_low(), self.get_high());
 
@@ -758,5 +775,115 @@ mod tests {
             slider.bounds(Handle::High, 20.0, 80.0, editable),
             20.0..=f64::INFINITY
         );
+    }
+
+    #[test]
+    fn clamping_always_does_not_call_setters_when_in_bounds() {
+        let mut low = 20.25;
+        let mut high = 80.75;
+        let mut low_sets = 0usize;
+        let mut high_sets = 0usize;
+
+        crate::__run_test_ui(|ui| {
+            ui.add(
+                RangeSlider::from_get_set(
+                    0.0..=100.0,
+                    |v| {
+                        if let Some(v) = v {
+                            low_sets += 1;
+                            low = v;
+                        }
+                        low
+                    },
+                    |v| {
+                        if let Some(v) = v {
+                            high_sets += 1;
+                            high = v;
+                        }
+                        high
+                    },
+                )
+                .min_separation(5.0)
+                .step_by(1.0),
+            );
+        });
+
+        assert_eq!(low_sets, 0);
+        assert_eq!(high_sets, 0);
+        assert_eq!((low, high), (20.25, 80.75));
+    }
+
+    #[test]
+    fn clamping_always_clamps_out_of_bounds_values_once() {
+        let mut low = -10.0;
+        let mut high = 150.0;
+        let mut low_sets = 0usize;
+        let mut high_sets = 0usize;
+
+        for _ in 0..3 {
+            crate::__run_test_ui(|ui| {
+                ui.add(
+                    RangeSlider::from_get_set(
+                        0.0..=100.0,
+                        |v| {
+                            if let Some(v) = v {
+                                low_sets += 1;
+                                low = v;
+                            }
+                            low
+                        },
+                        |v| {
+                            if let Some(v) = v {
+                                high_sets += 1;
+                                high = v;
+                            }
+                            high
+                        },
+                    )
+                    .min_separation(5.0),
+                );
+            });
+        }
+
+        assert_eq!((low, high), (0.0, 100.0));
+        assert_eq!(low_sets, 1);
+        assert_eq!(high_sets, 1);
+    }
+
+    #[test]
+    fn clamping_always_enforces_min_separation_without_extra_sets() {
+        let mut low = 48.0;
+        let mut high = 50.0;
+        let mut low_sets = 0usize;
+        let mut high_sets = 0usize;
+
+        for _ in 0..3 {
+            crate::__run_test_ui(|ui| {
+                ui.add(
+                    RangeSlider::from_get_set(
+                        0.0..=100.0,
+                        |v| {
+                            if let Some(v) = v {
+                                low_sets += 1;
+                                low = v;
+                            }
+                            low
+                        },
+                        |v| {
+                            if let Some(v) = v {
+                                high_sets += 1;
+                                high = v;
+                            }
+                            high
+                        },
+                    )
+                    .min_separation(5.0),
+                );
+            });
+        }
+
+        assert_eq!((low, high), (45.0, 50.0));
+        assert_eq!(low_sets, 1);
+        assert_eq!(high_sets, 0);
     }
 }
