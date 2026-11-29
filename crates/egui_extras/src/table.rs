@@ -617,8 +617,10 @@ impl<'a> TableBuilder<'a> {
 
 /// The [`Ui`] to lay out a table in.
 ///
-/// It is inset to make room for [`egui::style::TableStyle::outer_stroke`] outside the cells,
-/// and has the same [`Ui::scope_id`] as `parent`, so the table state keeps its id.
+/// It is inset to make room for [`egui::style::TableStyle::outer_stroke`] outside the cells.
+///
+/// It has the same [`Ui::scope_id`] as `parent`, because the table state id is derived from it:
+/// [`TableBuilder::reset`] computes that id from `parent`, so it must be the same.
 fn new_table_ui(parent: &mut Ui, edge_margin: Vec2b) -> (Ui, Vec2, Margin) {
     let table_style = parent.visuals().table;
     let inset = Vec2::splat(table_style.outer_stroke.width);
