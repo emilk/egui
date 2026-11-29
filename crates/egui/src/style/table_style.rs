@@ -1,6 +1,8 @@
 //! [`TableStyle`]: how tables look.
 
-use crate::{Grid, Ui, ecolor::Color32};
+use emath::Vec2b;
+
+use crate::{Grid, Margin, Ui, ecolor::Color32};
 
 /// How grids and tables look.
 ///
@@ -9,8 +11,8 @@ use crate::{Grid, Ui, ecolor::Color32};
 ///
 /// [`egui_extras::Table`](https://docs.rs/egui_extras/latest/egui_extras/struct.Table.html)
 /// and [`egui_table::Table`](https://docs.rs/egui_table/latest/egui_table/struct.Table.html)
-/// use all fields.
-/// [`crate::Grid`] only uses [`Self::striped`] and [`Self::stripe_fill`].
+/// use all fields except [`Self::cell_margin`].
+/// [`crate::Grid`] only uses [`Self::striped`], [`Self::stripe_fill`], and [`Self::cell_margin`].
 ///
 /// Use the accessors on [`crate::style::Visuals`], like [`crate::style::Visuals::table_stripe_fill`],
 /// to read the fields that fall back to other colors.
@@ -40,12 +42,31 @@ pub struct TableStyle {
     ///
     /// Defaults to [`crate::style::Selection::bg_fill`].
     pub selected_row_fill: Option<Color32>,
+
+    /// Space around the contents of each cell of a [`crate::Grid`].
+    ///
+    /// Grids put no other space between their cells,
+    /// so this is also the space between the contents of neighboring cells.
+    pub cell_margin: Margin,
 }
 
 impl Default for TableStyle {
     /// Same as [`Self::TABLE`].
     fn default() -> Self {
         Self::TABLE
+    }
+}
+
+impl TableStyle {
+    /// The parts of `cell_margin` on the outside of the edge cells
+    /// that stick out of a table, on the axes where `edge_margin` is `false`.
+    pub fn outside_margin(margin: Margin, edge_margin: Vec2b) -> Margin {
+        Margin {
+            left: if edge_margin.x { 0 } else { margin.left },
+            right: if edge_margin.x { 0 } else { margin.right },
+            top: if edge_margin.y { 0 } else { margin.top },
+            bottom: if edge_margin.y { 0 } else { margin.bottom },
+        }
     }
 }
 
@@ -63,6 +84,7 @@ impl TableStyle {
         header_fill: Color32::TRANSPARENT,
         hovered_row_fill: None,
         selected_row_fill: None,
+        cell_margin: Margin::symmetric(4, 2),
     };
 
     /// Show an editor for the fields that a [`crate::Grid`] uses.
@@ -73,6 +95,7 @@ impl TableStyle {
             header_fill: _,
             hovered_row_fill: _,
             selected_row_fill: _,
+            cell_margin,
         } = self;
 
         let faint_bg_color = ui.visuals().faint_bg_color;
@@ -84,6 +107,11 @@ impl TableStyle {
             optional_ui(ui, stripe_fill, faint_bg_color, |ui, c| {
                 ui.color_edit_button_srgba(c);
             });
+        });
+
+        ui.horizontal(|ui| {
+            ui.label("Cell margin");
+            ui.add(cell_margin);
         });
     }
 
@@ -97,6 +125,7 @@ impl TableStyle {
             header_fill,
             hovered_row_fill,
             selected_row_fill,
+            cell_margin,
         } = self;
 
         let visuals = ui.visuals().clone();
@@ -132,6 +161,10 @@ impl TableStyle {
                 optional_ui(ui, selected_row_fill, visuals.selection.bg_fill, |ui, c| {
                     ui.color_edit_button_srgba(c);
                 });
+                ui.end_row();
+
+                ui.label("Cell margin");
+                ui.add(cell_margin);
                 ui.end_row();
             });
     }
