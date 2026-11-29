@@ -171,3 +171,34 @@ fn no_item_spacing_below_header() {
     output.drop_without_applying_deltas();
     assert_eq!(height, 40.0);
 }
+
+/// A last [`Column::remainder`] fills the rest of the width, including its own line and margin.
+#[test]
+fn remainder_column_fits_in_resizable_table() {
+    let ctx = egui::Context::default();
+    let mut available_width = 0.0;
+    let mut table_width = 0.0;
+    for _ in 0..3 {
+        let output = ctx.run_ui(Default::default(), |ui| {
+            available_width = ui.available_width();
+            let left = ui.cursor().left();
+            TableBuilder::new(ui)
+                .resizable(true)
+                .column(Column::exact(100.0))
+                .column(Column::remainder())
+                .vscroll(false)
+                .body(|mut body| {
+                    body.row(20.0, |mut row| {
+                        row.col(|_| {});
+                        row.col(|_| {});
+                    });
+                });
+            table_width = ui.min_rect().right() - left;
+        });
+        output.drop_without_applying_deltas();
+        assert!(
+            table_width <= available_width,
+            "{table_width} > {available_width}"
+        );
+    }
+}

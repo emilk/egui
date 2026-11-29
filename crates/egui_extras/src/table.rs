@@ -994,7 +994,7 @@ impl Table<'_> {
             {
                 // If the last column is 'remainder', then let it fill the remainder!
                 let eps = 0.1; // just to avoid some rounding errors.
-                *column_width = available_width - eps;
+                *column_width = available_width - line_widths[i] - margin_x - eps;
                 if !column.clip {
                     *column_width = column_width.at_least(max_used_widths[i]);
                 }
