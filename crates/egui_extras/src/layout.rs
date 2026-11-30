@@ -30,6 +30,10 @@ pub(crate) enum CellDirection {
 #[derive(Clone, Copy, Default)]
 pub(crate) struct StripLayoutFlags {
     pub(crate) clip: bool,
+
+    /// Paint [`egui::style::TableStyle::header_fill`] behind the cell.
+    pub(crate) header: bool,
+
     pub(crate) striped: bool,
     pub(crate) hovered: bool,
     pub(crate) selected: bool,
@@ -126,28 +130,33 @@ impl<'l> StripLayout<'l> {
         let item_spacing = self.ui.spacing().item_spacing;
         let gapless_rect = max_rect.expand2(0.5 * item_spacing).round_ui();
 
+        let visuals = self.ui.visuals();
+        if flags.header {
+            self.ui.painter().rect_filled(
+                gapless_rect,
+                egui::CornerRadius::ZERO,
+                visuals.table.header_fill,
+            );
+        }
+
+        let fill = if flags.selected {
+            Some(visuals.table_selected_row_fill())
+        } else if flags.hovered && self.sense.interactive() {
+            Some(visuals.table_hovered_row_fill())
+        } else {
+            None
+        };
         if flags.striped {
             self.ui.painter().rect_filled(
                 gapless_rect,
                 egui::CornerRadius::ZERO,
-                self.ui.visuals().faint_bg_color,
+                visuals.table_stripe_fill(),
             );
         }
-
-        if flags.selected {
-            self.ui.painter().rect_filled(
-                gapless_rect,
-                egui::CornerRadius::ZERO,
-                self.ui.visuals().selection.bg_fill,
-            );
-        }
-
-        if flags.hovered && !flags.selected && self.sense.interactive() {
-            self.ui.painter().rect_filled(
-                gapless_rect,
-                egui::CornerRadius::ZERO,
-                self.ui.visuals().widgets.hovered.bg_fill,
-            );
+        if let Some(fill) = fill {
+            self.ui
+                .painter()
+                .rect_filled(gapless_rect, egui::CornerRadius::ZERO, fill);
         }
 
         let mut child_ui = self.cell(flags, max_rect, child_ui_id_salt, add_cell_contents);
