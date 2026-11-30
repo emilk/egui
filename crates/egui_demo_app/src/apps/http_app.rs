@@ -180,18 +180,13 @@ fn ui_resource(ui: &mut egui::Ui, resource: &Resource) {
             egui::CollapsingHeader::new("Response headers")
                 .default_open(false)
                 .show(ui, |ui| {
-                    egui::Grid::new("response_headers")
-                        .cell_margin(egui::Margin::symmetric(
-                            ui.spacing().item_spacing.x as i8,
-                            0,
-                        ))
-                        .show(ui, |ui| {
-                            for (k, v) in &response.headers {
-                                ui.label(k);
-                                ui.label(v);
-                                ui.end_row();
-                            }
-                        })
+                    egui::Grid::new("response_headers").show(ui, |ui| {
+                        for (k, v) in &response.headers {
+                            ui.label(k);
+                            ui.label(v);
+                            ui.end_row();
+                        }
+                    })
                 });
 
             ui.separator();
