@@ -586,24 +586,23 @@ impl Slider<'_> {
     }
 
     fn add_contents(&mut self, ui: &mut Ui) -> Response {
-        let old_value = if self.core.clamping == SliderClamping::Always {
-            let raw = get(&mut self.get_set_value);
-            let clamped = self.core.existing(raw);
-            if clamped != raw {
-                set(&mut self.get_set_value, clamped);
+        let old_value = get(&mut self.get_set_value);
+
+        if self.core.clamping == SliderClamping::Always {
+            let clamped = self.core.existing(old_value);
+            if clamped != old_value {
+                self.set_value(clamped);
             }
-            clamped
-        } else {
-            self.get_value()
-        };
+        }
 
         let mut response = ui.allocate_response(self.core.desired_size(ui), Sense::drag());
         self.slider_ui(ui, &response);
 
-        let value = self.get_value();
-        if value != old_value {
+        let raw_value = get(&mut self.get_set_value);
+        if raw_value != old_value {
             response.mark_changed();
         }
+        let value = self.core.existing(raw_value);
         response.widget_info(|| WidgetInfo::slider(ui.is_enabled(), value, self.core.text.text()));
 
         slider_core::declare_accesskit_slider(
@@ -675,15 +674,19 @@ impl Widget for Slider<'_> {
 
 #[cfg(test)]
 mod tests {
-    use crate::{__run_test_ui, Slider, SliderClamping};
+    use crate::{
+        __run_test_ui, Context, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Slider,
+        SliderClamping, pos2, vec2,
+    };
 
     #[test]
     fn clamping_always_does_not_call_setter_when_in_range() {
         let mut value = 42.345;
         let mut set_calls = 0usize;
+        let mut changed = false;
 
         __run_test_ui(|ui| {
-            ui.add(
+            let response = ui.add(
                 Slider::from_get_set(0.0..=120.0, |v| {
                     if let Some(v) = v {
                         set_calls += 1;
@@ -695,10 +698,12 @@ mod tests {
                 .max_decimals(1)
                 .step_by(1.0),
             );
+            changed = response.changed();
         });
 
         assert_eq!(set_calls, 0);
         assert_eq!(value, 42.345);
+        assert!(!changed);
     }
 
     #[test]
@@ -723,10 +728,11 @@ mod tests {
     fn clamping_always_clamps_out_of_range_value_once() {
         let mut value = 1337.0;
         let mut set_calls = 0usize;
+        let mut changed_frames = Vec::new();
 
         for _ in 0..3 {
             __run_test_ui(|ui| {
-                ui.add(
+                let response = ui.add(
                     Slider::from_get_set(0.0..=1.236, |v| {
                         if let Some(v) = v {
                             set_calls += 1;
@@ -736,10 +742,168 @@ mod tests {
                     })
                     .fixed_decimals(2),
                 );
+                changed_frames.push(response.changed());
             });
         }
 
+        // Rounding 1.236 to 2 decimals would give 1.24 (outside the range), so it stays clamped.
         assert_eq!(value, 1.236);
         assert_eq!(set_calls, 1);
+        assert_eq!(changed_frames, vec![true, false, false]);
+    }
+
+    #[test]
+    fn clamping_always_snaps_and_rounds_out_of_range_value_once() {
+        // Step snapping on an out-of-range getter:
+        let mut value = 1337.0;
+        let mut set_calls = 0usize;
+        let mut changed_frames = Vec::new();
+
+        for _ in 0..3 {
+            __run_test_ui(|ui| {
+                let response = ui.add(
+                    Slider::from_get_set(0.0..=1.236, |v| {
+                        if let Some(v) = v {
+                            set_calls += 1;
+                            value = v;
+                        }
+                        value
+                    })
+                    .step_by(1.0),
+                );
+                changed_frames.push(response.changed());
+            });
+        }
+
+        assert_eq!(value, 1.0);
+        assert_eq!(set_calls, 1);
+        assert_eq!(changed_frames, vec![true, false, false]);
+
+        // Decimal rounding on an out-of-range getter when rounded endpoint stays in bounds:
+        let mut value = 1337.0;
+        let mut set_calls = 0usize;
+        let mut changed_frames = Vec::new();
+
+        for _ in 0..3 {
+            __run_test_ui(|ui| {
+                let response = ui.add(
+                    Slider::from_get_set(0.0..=1.234, |v| {
+                        if let Some(v) = v {
+                            set_calls += 1;
+                            value = v;
+                        }
+                        value
+                    })
+                    .fixed_decimals(2),
+                );
+                changed_frames.push(response.changed());
+            });
+        }
+
+        assert_eq!(value, 1.23);
+        assert_eq!(set_calls, 1);
+        assert_eq!(changed_frames, vec![true, false, false]);
+    }
+
+    #[test]
+    fn dragging_slider_and_value_calls_setter() {
+        let ctx = Context::default();
+        let mut value = 50.0;
+        let mut set_calls = 0usize;
+
+        let run_frame =
+            |events: Vec<Event>, value: &mut f64, set_calls: &mut usize| -> (Rect, f32, bool) {
+                let input = RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 200.0))),
+                    events,
+                    ..Default::default()
+                };
+                let mut rect = Rect::NOTHING;
+                let mut slider_width = 0.0_f32;
+                let mut changed = false;
+                let output = ctx.run_ui(input, |ui| {
+                    slider_width = ui.spacing().slider_width;
+                    let response = ui.add(Slider::from_get_set(0.0..=100.0, |v| {
+                        if let Some(v) = v {
+                            *set_calls += 1;
+                            *value = v;
+                        }
+                        *value
+                    }));
+                    rect = response.rect;
+                    changed = response.changed();
+                });
+                output.drop_without_applying_deltas();
+                (rect, slider_width, changed)
+            };
+
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+
+        let (rect, slider_width, changed) = run_frame(vec![], &mut value, &mut set_calls);
+        assert_eq!(set_calls, 0);
+        assert!(!changed);
+        assert!(rect.width() > slider_width);
+
+        // Drag the DragValue (`value_ui`) to the right of the rail:
+        let value_start = pos2(rect.right() - 4.0, rect.center().y);
+        let value_end = value_start + vec2(30.0, 0.0);
+        run_frame(
+            vec![Event::PointerMoved(value_start)],
+            &mut value,
+            &mut set_calls,
+        );
+        run_frame(vec![button(value_start, true)], &mut value, &mut set_calls);
+        let (_, _, changed_mid) = run_frame(
+            vec![Event::PointerMoved(value_start.lerp(value_end, 0.5))],
+            &mut value,
+            &mut set_calls,
+        );
+        let (_, _, changed_end) = run_frame(
+            vec![Event::PointerMoved(value_end)],
+            &mut value,
+            &mut set_calls,
+        );
+        run_frame(vec![button(value_end, false)], &mut value, &mut set_calls);
+        let sets_after_value = set_calls;
+        let (_, _, changed_idle) = run_frame(vec![], &mut value, &mut set_calls);
+
+        assert!(sets_after_value > 0);
+        assert!(value > 50.0, "expected value to increase, got {value}");
+        assert!(changed_mid || changed_end);
+        assert_eq!(set_calls, sets_after_value);
+        assert!(!changed_idle);
+
+        // Drag the slider rail itself to the left:
+        let value_before_rail = value;
+        let rail_start = pos2(rect.left() + slider_width * 0.5, rect.center().y);
+        let rail_end = pos2(rect.left() + slider_width * 0.15, rect.center().y);
+        run_frame(
+            vec![Event::PointerMoved(rail_start)],
+            &mut value,
+            &mut set_calls,
+        );
+        run_frame(vec![button(rail_start, true)], &mut value, &mut set_calls);
+        let (_, _, changed_rail) = run_frame(
+            vec![Event::PointerMoved(rail_end)],
+            &mut value,
+            &mut set_calls,
+        );
+        run_frame(vec![button(rail_end, false)], &mut value, &mut set_calls);
+        let sets_after_rail = set_calls;
+        let (_, _, changed_after_rail) = run_frame(vec![], &mut value, &mut set_calls);
+
+        assert!(sets_after_rail > sets_after_value);
+        assert!(
+            value < value_before_rail,
+            "expected value to decrease, got {value} (was {value_before_rail})"
+        );
+        assert!(changed_rail);
+        assert_eq!(set_calls, sets_after_rail);
+        assert!(!changed_after_rail);
     }
 }
