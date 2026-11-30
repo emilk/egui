@@ -47,7 +47,6 @@ impl crate::View for BandDemo {
 
         egui::Grid::new("band_controls")
             .num_columns(2)
-            .cell_margin([6, 4])
             .striped(true)
             .show(ui, |ui| {
                 ui.label("Angle");

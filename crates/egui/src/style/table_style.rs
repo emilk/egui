@@ -60,12 +60,7 @@ impl TableStyle {
     /// and 8×3 points between the contents of neighboring cells.
     pub const GRID: Self = Self {
         striped: false,
-        cell_margin: Margin {
-            left: 4,
-            right: 4,
-            top: 1,
-            bottom: 2,
-        },
+        cell_margin: Margin::symmetric(4, 2),
         ..Self::TABLE
     };
 

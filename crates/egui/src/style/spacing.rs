@@ -114,7 +114,7 @@ impl Spacing {
 impl Default for Spacing {
     fn default() -> Self {
         Self {
-            item_spacing: vec2(8.0, 3.0),
+            item_spacing: vec2(8.0, 4.0),
             window_margin: Margin::same(6),
             menu_margin: Margin::same(6),
             button_padding: vec2(8.0, 2.0),
@@ -167,7 +167,6 @@ impl Spacing {
 
         Grid::new("spacing")
             .num_columns(2)
-            .cell_margin([6, 4])
             .striped(true)
             .show(ui, |ui| {
                 ui.label("Item spacing");

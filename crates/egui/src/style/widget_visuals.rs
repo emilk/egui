@@ -235,7 +235,6 @@ impl WidgetVisuals {
 
         Grid::new("widget")
             .num_columns(2)
-            .cell_margin([6, 4])
             .striped(true)
             .show(ui, |ui| {
                 ui.label("Optional background fill")
