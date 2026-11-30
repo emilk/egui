@@ -1,6 +1,6 @@
 use core::fmt::Display;
 use std::io::ErrorKind;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use image::ImageError;
 
@@ -737,7 +737,7 @@ impl<State> Harness<'_, State> {
         options: &SnapshotOptions,
     ) -> SnapshotResult {
         let name = name.into();
-        let image = self.render_snapshot(&name)?;
+        let image = self.render_snapshot(&name, Some(&options.output_path))?;
         try_image_snapshot_options(&image, name, options)
     }
 
@@ -758,18 +758,52 @@ impl<State> Harness<'_, State> {
             self.check_accessibility();
         }
         let name = name.into();
-        let image = self.render_snapshot(&name)?;
+        let image = self.render_snapshot(&name, None)?;
         try_image_snapshot_options(&image, name, &self.default_snapshot_options)
     }
 
-    /// Validate the frame before rendering it for snapshot comparison.
-    fn render_snapshot(&mut self, name: &str) -> Result<image::RgbaImage, SnapshotError> {
+    /// Validate the frame and save a crop of each alignment issue.
+    fn render_snapshot(
+        &mut self,
+        name: &str,
+        output_path: Option<&Path>,
+    ) -> Result<image::RgbaImage, SnapshotError> {
         if self.check_painted_vertical_alignment {
             let issues = crate::alignment::alignment_issues(self.output());
             if !issues.is_empty() {
+                let pixels_per_point = self.output().pixels_per_point;
+                let rendered = self.render();
+                let output_path = output_path.unwrap_or(&self.default_snapshot_options.output_path);
+                let mut diagnostics = Vec::with_capacity(issues.len());
+                for (index, issue) in issues.into_iter().enumerate() {
+                    let mut diagnostic = issue.to_string();
+                    if let Ok(image) = &rendered {
+                        let number = index + 1;
+                        let path = output_path.join(format!("{name}.alignment-{number}.new.png"));
+                        let path = std::path::absolute(&path).unwrap_or(path);
+                        let message = match write_alignment_crop(
+                            image,
+                            issue.bounds,
+                            pixels_per_point,
+                            &path,
+                        ) {
+                            Ok(()) => format!("  Crop: {}", path.display()),
+                            Err(err) => {
+                                format!("  Could not save crop: {err} at {}", path.display())
+                            }
+                        };
+                        diagnostic.push('\n');
+                        diagnostic.push_str(&message);
+                    }
+                    diagnostics.push(diagnostic);
+                }
+                if let Err(err) = rendered {
+                    diagnostics.push(format!("Could not render alignment crops: {err}"));
+                }
+
                 return Err(SnapshotError::PaintedVerticalAlignment {
                     name: name.to_owned(),
-                    issues: issues.iter().map(ToString::to_string).collect(),
+                    issues: diagnostics,
                 });
             }
         }
@@ -874,6 +908,31 @@ impl<State> Harness<'_, State> {
     pub fn take_snapshot_results(&mut self) -> SnapshotResults {
         core::mem::take(&mut self.snapshot_results)
     }
+}
+
+/// Write the flagged row, with context around it, from the image of the failing frame.
+fn write_alignment_crop(
+    image: &image::RgbaImage,
+    bounds: egui::Rect,
+    pixels_per_point: f32,
+    path: &Path,
+) -> Result<(), String> {
+    let bounds = bounds.expand(16.0);
+    let x = ((bounds.left() * pixels_per_point).floor() as u32).min(image.width());
+    let y = ((bounds.top() * pixels_per_point).floor() as u32).min(image.height());
+    let right = ((bounds.right() * pixels_per_point).ceil() as u32).min(image.width());
+    let bottom = ((bounds.bottom() * pixels_per_point).ceil() as u32).min(image.height());
+    if right <= x || bottom <= y {
+        return Err("The row falls outside the rendered image".to_owned());
+    }
+
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+    }
+    image::imageops::crop_imm(image, x, y, right - x, bottom - y)
+        .to_image()
+        .save(path)
+        .map_err(|err| err.to_string())
 }
 
 /// Utility to collect snapshot errors and display them at the end of the test.

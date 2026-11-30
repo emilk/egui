@@ -102,6 +102,7 @@ There is a snapshot testing feature. To create snapshot tests, enable the `snaps
 Once enabled, you can call `Harness::snapshot` to render the ui and save the image to the `tests/snapshots` directory.
 
 Harness snapshots also check for nearly centered rows of painted shapes.
+When the check fails, it saves a crop of each flagged row next to the snapshot as `{name}.alignment-{number}.new.png`.
 Use `HarnessBuilder::with_painted_vertical_alignment_check(false)` when a snapshot intentionally paints a row slightly off-center.
 
 To update the snapshots, run your tests with `UPDATE_SNAPSHOTS=true`, so e.g. `UPDATE_SNAPSHOTS=true cargo test`.

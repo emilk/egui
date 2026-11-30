@@ -229,7 +229,7 @@ mod tests {
     fn paint_row(ui: &egui::Ui, offset: f32, separate_clip: bool) {
         use egui::{Align2, FontId, pos2, vec2};
 
-        let rect = Rect::from_min_size(pos2(10.0, 10.0), vec2(160.0, 24.0));
+        let rect = Rect::from_min_size(pos2(20.0, 20.0), vec2(160.0, 24.0));
         let painter = ui.painter();
         painter.add(Shape::Vec(vec![Shape::rect_filled(
             rect,
@@ -385,5 +385,61 @@ mod tests {
         let mut harness = build(Harness::builder().with_painted_vertical_alignment_check(false));
         let result = harness.try_snapshot("shifted row");
         assert!(matches!(result, Err(SnapshotError::RenderError { .. })));
+    }
+
+    #[cfg(feature = "snapshot")]
+    #[test]
+    fn snapshot_alignment_saves_crops() -> Result<(), Box<dyn core::error::Error>> {
+        use crate::{SnapshotOptions, TestRenderer};
+
+        struct Renderer;
+
+        impl TestRenderer for Renderer {
+            fn handle_delta(&mut self, delta: &mut egui::TexturesDelta) {
+                delta.clear();
+            }
+
+            fn render(
+                &mut self,
+                _: &egui::Context,
+                _: &FullOutput,
+            ) -> Result<image::RgbaImage, String> {
+                Ok(image::RgbaImage::from_fn(400, 92, |x, y| {
+                    image::Rgba([u8::try_from(x).unwrap_or_default(), y as u8, 0, 255])
+                }))
+            }
+        }
+
+        let directory = tempfile::tempdir()?;
+        let default_path = directory.path().join("default");
+        let custom_path = directory.path().join("custom");
+        let custom_options = SnapshotOptions::new().output_path(&custom_path);
+        let mut harness = Harness::builder()
+            .with_options(SnapshotOptions::new().output_path(&default_path))
+            .with_pixels_per_point(2.0)
+            .with_size([200.0, 46.0])
+            .renderer(Renderer)
+            .build_ui(|ui| paint_row(ui, 2.0, false));
+
+        for (result, output_path) in [
+            (harness.try_snapshot("nested/row"), default_path),
+            (
+                harness.try_snapshot_options("nested/row", &custom_options),
+                custom_path,
+            ),
+        ] {
+            let path = output_path.join("nested/row.alignment-1.new.png");
+            let Err(err) = result else {
+                panic!("Expected an alignment error");
+            };
+            assert!(
+                err.to_string().contains(&path.display().to_string()),
+                "{err}"
+            );
+            let crop = image::open(path)?.into_rgba8();
+            assert_eq!(crop.dimensions(), (384, 84));
+            assert_eq!(*crop.get_pixel(0, 0), image::Rgba([8, 8, 0, 255]));
+        }
+        Ok(())
     }
 }

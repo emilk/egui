@@ -166,6 +166,7 @@ impl<State> HarnessBuilder<State> {
 
     /// Check painted vertical alignment before taking a snapshot.
     ///
+    /// Failing snapshots include a PNG crop of each flagged row.
     /// See [`Harness::assert_painted_vertical_alignment`].
     /// Default is `true`.
     #[cfg(feature = "snapshot")]
