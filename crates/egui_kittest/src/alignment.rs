@@ -36,6 +36,7 @@ impl<State> Harness<'_, State> {
     ///
     /// This heuristic looks for a filled rectangle followed by a single row of shapes that
     /// it contains, within the same clip rect. It measures text using its line box.
+    /// A lone shape also needs to be nearly centered horizontally.
     ///
     /// # Panics
     /// Panics if all items in such a row are within four points of the background's vertical
@@ -52,7 +53,7 @@ impl<State> Harness<'_, State> {
 }
 
 /// Collect diagnostics in clip rect and paint order.
-fn alignment_issues(output: &FullOutput) -> Vec<String> {
+pub(crate) fn alignment_issues(output: &FullOutput) -> Vec<String> {
     let mut groups = BTreeMap::new();
     for clipped in &output.shapes {
         let Rect { min, max } = clipped.clip_rect;
@@ -126,6 +127,12 @@ fn collect_shape<'a>(
 impl Background<'_> {
     /// Describe a nearby row whose items differ from the background's center.
     fn alignment_issue(mut self, pixels_per_point: f32) -> Option<String> {
+        if let [item] = self.contents.as_slice()
+            && MAX_OFFSET_POINTS < (item.bounds.center().x - self.bounds.center().x).abs()
+        {
+            return None;
+        }
+
         let center_y = self.bounds.center().y;
         let offset = |item: &PaintedShape<'_>| item.bounds.center().y - center_y;
         let max_offset = self
@@ -176,6 +183,36 @@ impl Background<'_> {
 mod tests {
     use super::*;
 
+    fn paint_row(ui: &egui::Ui, offset: f32, separate_clip: bool) {
+        use egui::{Align2, FontId, pos2, vec2};
+
+        let rect = Rect::from_min_size(pos2(10.0, 10.0), vec2(160.0, 24.0));
+        let painter = ui.painter();
+        painter.add(Shape::Vec(vec![Shape::rect_filled(
+            rect,
+            4,
+            Color32::BLACK,
+        )]));
+        painter.text(
+            rect.left_center() + vec2(8.0, 0.0),
+            Align2::LEFT_CENTER,
+            "A centered label",
+            FontId::default(),
+            Color32::WHITE,
+        );
+
+        let clip = if separate_clip {
+            rect
+        } else {
+            painter.clip_rect()
+        };
+        painter.with_clip_rect(clip).circle_filled(
+            rect.right_center() + vec2(-8.0, offset),
+            3.0,
+            Color32::WHITE,
+        );
+    }
+
     #[test]
     fn reports_near_misses_in_the_same_clip_rect() {
         for (pixels_per_point, offset, separate_clip, expected) in [
@@ -188,35 +225,7 @@ mod tests {
         ] {
             let harness = Harness::builder()
                 .with_pixels_per_point(pixels_per_point)
-                .build_ui(move |ui| {
-                    use egui::{Align2, FontId, pos2, vec2};
-
-                    let rect = Rect::from_min_size(pos2(10.0, 10.0), vec2(160.0, 24.0));
-                    let painter = ui.painter();
-                    painter.add(Shape::Vec(vec![Shape::rect_filled(
-                        rect,
-                        4,
-                        Color32::BLACK,
-                    )]));
-                    painter.text(
-                        rect.left_center() + vec2(8.0, 0.0),
-                        Align2::LEFT_CENTER,
-                        "A centered label",
-                        FontId::default(),
-                        Color32::WHITE,
-                    );
-
-                    let clip = if separate_clip {
-                        rect
-                    } else {
-                        painter.clip_rect()
-                    };
-                    painter.with_clip_rect(clip).circle_filled(
-                        rect.right_center() + vec2(-8.0, offset),
-                        3.0,
-                        Color32::WHITE,
-                    );
-                });
+                .build_ui(move |ui| paint_row(ui, offset, separate_clip));
             let issues = alignment_issues(harness.output());
             assert_eq!(issues.len(), usize::from(expected), "{issues:?}");
             if let Some(issue) = issues.first() {
@@ -224,5 +233,35 @@ mod tests {
                 assert!(issue.contains("+2.00 px"), "{issue}");
             }
         }
+    }
+
+    #[cfg(feature = "snapshot")]
+    #[test]
+    fn snapshot_alignment_check_can_be_disabled() {
+        use crate::{HarnessBuilder, LazyRenderer, SnapshotError, SnapshotOptions};
+
+        let build = |builder: HarnessBuilder| {
+            builder
+                .renderer(LazyRenderer::Uninitialized {
+                    textures_delta: Default::default(),
+                    builder: None,
+                })
+                .build_ui(|ui| paint_row(ui, 2.0, false))
+        };
+        let mut harness = build(Harness::builder());
+        let options = SnapshotOptions::default();
+        for result in [
+            harness.try_snapshot("shifted row"),
+            harness.try_snapshot_options("shifted row", &options),
+        ] {
+            assert!(
+                matches!(&result, Err(SnapshotError::PaintedVerticalAlignment { name, .. }) if name == "shifted row"),
+                "{result:?}"
+            );
+        }
+
+        let mut harness = build(Harness::builder().with_painted_vertical_alignment_check(false));
+        let result = harness.try_snapshot("shifted row");
+        assert!(matches!(result, Err(SnapshotError::RenderError { .. })));
     }
 }

@@ -101,6 +101,9 @@ The recorder is an `egui::Plugin` (`RecordingPlugin`), so you can also register 
 There is a snapshot testing feature. To create snapshot tests, enable the `snapshot` and `wgpu` features.
 Once enabled, you can call `Harness::snapshot` to render the ui and save the image to the `tests/snapshots` directory.
 
+Harness snapshots also check for nearly centered rows of painted shapes.
+Use `HarnessBuilder::with_painted_vertical_alignment_check(false)` when a snapshot intentionally paints a row slightly off-center.
+
 To update the snapshots, run your tests with `UPDATE_SNAPSHOTS=true`, so e.g. `UPDATE_SNAPSHOTS=true cargo test`.
 Running with `UPDATE_SNAPSHOTS=true` will cause the tests to succeed.
 This is so that you can set `UPDATE_SNAPSHOTS=true` and update all tests, without `cargo test` failing on the first failing crate.

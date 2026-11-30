@@ -171,6 +171,8 @@ pub struct Harness<'a, State = ()> {
     #[cfg(feature = "snapshot")]
     default_snapshot_options: SnapshotOptions,
     #[cfg(feature = "snapshot")]
+    check_painted_vertical_alignment: bool,
+    #[cfg(feature = "snapshot")]
     snapshot_results: SnapshotResults,
 }
 
@@ -228,6 +230,9 @@ impl<'a, State> Harness<'a, State> {
 
             #[cfg(feature = "snapshot")]
             default_snapshot_options,
+
+            #[cfg(feature = "snapshot")]
+            check_painted_vertical_alignment,
 
             // rustfmt adds this weird indentation below.
             // See: https://github.com/rust-lang/rustfmt/issues/5920
@@ -305,6 +310,9 @@ impl<'a, State> Harness<'a, State> {
 
             #[cfg(feature = "snapshot")]
             default_snapshot_options,
+
+            #[cfg(feature = "snapshot")]
+            check_painted_vertical_alignment,
 
             #[cfg(feature = "snapshot")]
             snapshot_results: SnapshotResults::default(),

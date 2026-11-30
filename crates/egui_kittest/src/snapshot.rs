@@ -299,6 +299,15 @@ pub enum SnapshotError {
         /// The error that occurred
         err: String,
     },
+
+    /// Painted rows that are almost vertically centered.
+    PaintedVerticalAlignment {
+        /// Name of the snapshot.
+        name: String,
+
+        /// Alignment diagnostics in paint order within each clip rect.
+        issues: Vec<String>,
+    },
 }
 
 const HOW_TO_UPDATE_SCREENSHOTS: &str =
@@ -374,6 +383,13 @@ impl Display for SnapshotError {
             }
             Self::RenderError { err } => {
                 write!(f, "Error rendering image: {err}")
+            }
+            Self::PaintedVerticalAlignment { name, issues } => {
+                write!(
+                    f,
+                    "'{name}' has painted rows that are almost vertically centered:\n{}",
+                    issues.join("\n")
+                )
             }
         }
     }
@@ -713,16 +729,16 @@ impl<State> Harness<'_, State> {
     ///
     /// # Errors
     /// Returns a [`SnapshotError`] if the image does not match the snapshot, if there was an
-    /// error reading or writing the snapshot, if the rendering fails or if no default renderer is available.
+    /// error reading or writing the snapshot, if the rendering fails, if no default renderer is
+    /// available, or if the painted vertical alignment check finds an issue.
     pub fn try_snapshot_options(
         &mut self,
         name: impl Into<String>,
         options: &SnapshotOptions,
     ) -> SnapshotResult {
-        let image = self
-            .render()
-            .map_err(|err| SnapshotError::RenderError { err })?;
-        try_image_snapshot_options(&image, name.into(), options)
+        let name = name.into();
+        let image = self.render_snapshot(&name)?;
+        try_image_snapshot_options(&image, name, options)
     }
 
     /// Render an image using the setup [`crate::TestRenderer`] and compare it to the snapshot.
@@ -735,15 +751,30 @@ impl<State> Harness<'_, State> {
     ///
     /// # Errors
     /// Returns a [`SnapshotError`] if the image does not match the snapshot, if there was an
-    /// error reading or writing the snapshot, if the rendering fails or if no default renderer is available.
+    /// error reading or writing the snapshot, if the rendering fails, if no default renderer is
+    /// available, or if the painted vertical alignment check finds an issue.
     pub fn try_snapshot(&mut self, name: impl Into<String>) -> SnapshotResult {
         if self.check_accessibility {
             self.check_accessibility();
         }
-        let image = self
-            .render()
-            .map_err(|err| SnapshotError::RenderError { err })?;
-        try_image_snapshot_options(&image, name.into(), &self.default_snapshot_options)
+        let name = name.into();
+        let image = self.render_snapshot(&name)?;
+        try_image_snapshot_options(&image, name, &self.default_snapshot_options)
+    }
+
+    /// Validate the frame before rendering it for snapshot comparison.
+    fn render_snapshot(&mut self, name: &str) -> Result<image::RgbaImage, SnapshotError> {
+        if self.check_painted_vertical_alignment {
+            let issues = crate::alignment::alignment_issues(self.output());
+            if !issues.is_empty() {
+                return Err(SnapshotError::PaintedVerticalAlignment {
+                    name: name.to_owned(),
+                    issues,
+                });
+            }
+        }
+        self.render()
+            .map_err(|err| SnapshotError::RenderError { err })
     }
 
     /// Render an image using the setup [`crate::TestRenderer`] and compare it to the snapshot
@@ -768,8 +799,7 @@ impl<State> Harness<'_, State> {
     ///
     /// The harness will panic when dropped if there were any snapshot errors.
     ///
-    /// Errors happen if the image does not match the snapshot, if there was an error reading or writing the
-    /// snapshot, if the rendering fails or if no default renderer is available.
+    /// See [`Self::try_snapshot_options`] for the errors that can be reported.
     #[track_caller]
     pub fn snapshot_options(&mut self, name: impl Into<String>, options: &SnapshotOptions) {
         let result = self.try_snapshot_options(name, options);
@@ -785,8 +815,7 @@ impl<State> Harness<'_, State> {
     /// If the new image didn't match the snapshot, a diff image will be saved under `tests/snapshots/{name}.diff.png`.
     ///
     /// # Panics
-    /// Panics if the image does not match the snapshot, if there was an error reading or writing the
-    /// snapshot, if the rendering fails or if no default renderer is available.
+    /// When the harness is dropped, it panics if [`Self::try_snapshot`] returned an error.
     #[track_caller]
     pub fn snapshot(&mut self, name: impl Into<String>) {
         let result = self.try_snapshot(name);
