@@ -523,8 +523,8 @@ pub use self::{
     response::{InnerResponse, Response},
     sense::Sense,
     style::{
-        CodeVisuals, DelayedHighlight, FadeOut, FontSelection, Spacing, Style, TableStyle,
-        TextStyle, Visuals,
+        CodeVisuals, DelayedHighlight, FadeOut, FontSelection, GridStyle, Spacing, Style,
+        TableStyle, TextStyle, Visuals,
     },
     text::{Galley, TextFormat},
     ui::Ui,

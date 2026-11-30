@@ -2,15 +2,11 @@
 
 use crate::{Grid, Margin, Ui, ecolor::Color32};
 
-/// How grids and tables look.
+/// How tables look.
 ///
-/// There is one style for grids ([`crate::style::Visuals::grid`]),
-/// and one for tables ([`crate::style::Visuals::table`]).
-///
-/// [`egui_extras::Table`](https://docs.rs/egui_extras/latest/egui_extras/struct.Table.html)
-/// and [`egui_table::Table`](https://docs.rs/egui_table/latest/egui_table/struct.Table.html)
-/// use all fields except [`Self::cell_margin`].
-/// [`crate::Grid`] only uses [`Self::striped`], [`Self::stripe_fill`], and [`Self::cell_margin`].
+/// Used by [`egui_extras::Table`](https://docs.rs/egui_extras/latest/egui_extras/struct.Table.html)
+/// and [`egui_table::Table`](https://docs.rs/egui_table/latest/egui_table/struct.Table.html).
+/// For [`crate::Grid`], see [`crate::style::GridStyle`].
 ///
 /// Use the accessors on [`crate::style::Visuals`], like [`crate::style::Visuals::table_stripe_fill`],
 /// to read the fields that fall back to other colors.
@@ -20,10 +16,10 @@ use crate::{Grid, Margin, Ui, ecolor::Color32};
 pub struct TableStyle {
     /// Give odd rows the [`Self::stripe_fill`] background?
     ///
-    /// Can be overridden per grid and table.
+    /// Can be overridden per table.
     pub striped: bool,
 
-    /// Background of odd rows in a striped grid or table.
+    /// Background of odd rows in a striped table.
     ///
     /// Defaults to [`crate::style::Visuals::faint_bg_color`].
     pub stripe_fill: Option<Color32>,
@@ -41,10 +37,7 @@ pub struct TableStyle {
     /// Defaults to [`crate::style::Selection::bg_fill`].
     pub selected_row_fill: Option<Color32>,
 
-    /// Space around the contents of each cell of a [`crate::Grid`].
-    ///
-    /// Grids put no other space between their cells,
-    /// so this is also the space between the contents of neighboring cells.
+    /// Space around the contents of each cell.
     pub cell_margin: Margin,
 }
 
@@ -56,14 +49,6 @@ impl Default for TableStyle {
 }
 
 impl TableStyle {
-    /// The default of [`crate::style::Visuals::grid`]: no stripes,
-    /// and 8×3 points between the contents of neighboring cells.
-    pub const GRID: Self = Self {
-        striped: false,
-        cell_margin: Margin::symmetric(8, 2),
-        ..Self::TABLE
-    };
-
     /// The default of [`crate::style::Visuals::table`]: striped.
     pub const TABLE: Self = Self {
         striped: true,
@@ -73,34 +58,6 @@ impl TableStyle {
         selected_row_fill: None,
         cell_margin: Margin::symmetric(4, 2),
     };
-
-    /// Show an editor for the fields that a [`crate::Grid`] uses.
-    pub fn grid_ui(&mut self, ui: &mut Ui) {
-        let Self {
-            striped,
-            stripe_fill,
-            header_fill: _,
-            hovered_row_fill: _,
-            selected_row_fill: _,
-            cell_margin,
-        } = self;
-
-        let faint_bg_color = ui.visuals().faint_bg_color;
-
-        ui.checkbox(striped, "Striped by default");
-
-        ui.horizontal(|ui| {
-            ui.label("Stripe fill");
-            optional_ui(ui, stripe_fill, faint_bg_color, |ui, c| {
-                ui.color_edit_button_srgba(c);
-            });
-        });
-
-        ui.horizontal(|ui| {
-            ui.label("Cell margin");
-            ui.add(cell_margin);
-        });
-    }
 
     /// Show an editor for the style, e.g. to try out different looks.
     ///
@@ -158,7 +115,7 @@ impl TableStyle {
 }
 
 /// Edit an optional value, showing `default_value` while it is unset.
-fn optional_ui<T: Copy>(
+pub(super) fn optional_ui<T: Copy>(
     ui: &mut Ui,
     value: &mut Option<T>,
     default_value: T,
