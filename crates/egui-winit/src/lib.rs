@@ -1111,7 +1111,7 @@ impl State {
             state,
 
             location,
-            repeat: _,   // egui will figure this out for us
+            repeat: _, // egui will figure this out for us
             ..
         } = event;
 
