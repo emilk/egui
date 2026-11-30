@@ -264,15 +264,7 @@ impl Ui {
 
         debug_assert!(!max_rect.any_nan(), "max_rect is NaN: {max_rect:?}");
 
-        let id_source = id_source.unwrap_or_else(|| IdSource::Child(IdSalt::new("child")));
-        let (scope_id, unique_id) = match id_source {
-            IdSource::Explicit(id) => (id, id),
-            IdSource::Child(id_salt) => {
-                let scope_id = self.scope_id.with(id_salt);
-                let unique_id = scope_id.with(self.next_auto_id_salt);
-                (scope_id, unique_id)
-            }
-        };
+        let (scope_id, unique_id) = self.next_child_ids(id_source);
         let next_auto_id_salt = unique_id.value().wrapping_add(1);
 
         self.next_auto_id_salt = self.next_auto_id_salt.wrapping_add(1);
@@ -348,6 +340,18 @@ impl Ui {
     }
 
     // -------------------------------------------------
+
+    /// The `(scope_id, unique_id)` that [`Self::new_child`] will give the next child.
+    fn next_child_ids(&self, id_source: Option<IdSource>) -> (Id, Id) {
+        match id_source.unwrap_or_else(|| IdSource::Child(IdSalt::new("child"))) {
+            IdSource::Explicit(id) => (id, id),
+            IdSource::Child(id_salt) => {
+                let scope_id = self.scope_id.with(id_salt);
+                let unique_id = scope_id.with(self.next_auto_id_salt);
+                (scope_id, unique_id)
+            }
+        }
+    }
 
     /// Set to true in special cases where we do one frame
     /// where we size up the contents of the Ui, without actually showing it.
@@ -1596,6 +1600,48 @@ impl Ui {
         )
     }
 
+    /// Add contents that start out as `initial_size` and grow downwards, e.g. wrapping rows.
+    ///
+    /// The parent layout aligns the contents as if they had the height they had in the
+    /// previous pass, so contents centered by the parent stay centered as they grow.
+    pub(crate) fn allocate_growing_ui_dyn<'c, R>(
+        &mut self,
+        initial_size: Vec2,
+        layout: Layout,
+        add_contents: Box<dyn FnOnce(&mut Self) -> R + 'c>,
+    ) -> InnerResponse<R> {
+        let (_, child_id) = self.next_child_ids(None);
+        let prev_height = self.ctx().viewport(|viewport| {
+            viewport
+                .prev_pass
+                .widgets
+                .get(child_id)
+                .map(|widget| widget.rect.height())
+        });
+        let expected_size = vec2(
+            initial_size.x,
+            prev_height.unwrap_or(0.0).at_least(initial_size.y),
+        );
+
+        let item_spacing = self.spacing().item_spacing;
+        let frame_rect = self.placer.next_space(expected_size, item_spacing);
+        let expected_rect = self.placer.justify_and_align(frame_rect, expected_size);
+        let child_rect = Rect::from_min_size(expected_rect.min, initial_size);
+
+        let inner_response = self.scope_dyn(
+            UiBuilder::new().max_rect(child_rect).layout(layout),
+            add_contents,
+        );
+
+        let height_matters = self.is_grid() || self.layout().is_horizontal();
+        if height_matters && inner_response.response.rect.height() != expected_size.y {
+            self.ctx()
+                .request_discard("Growing contents changed height, so they may be misaligned");
+        }
+
+        inner_response
+    }
+
     /// Convenience function to get a region to paint on.
     ///
     /// Note that egui uses screen coordinates for everything.
@@ -2635,11 +2681,6 @@ impl Ui {
         main_wrap: bool,
         add_contents: Box<dyn FnOnce(&mut Ui) -> R + 'c>,
     ) -> InnerResponse<R> {
-        let initial_size = vec2(
-            self.available_size_before_wrap().x,
-            self.spacing().interact_size.y, // Assume there will be something interactive on the horizontal layout
-        );
-
         let layout = if self.placer.prefer_right_to_left() {
             Layout::right_to_left(Align::Center)
         } else {
@@ -2647,7 +2688,16 @@ impl Ui {
         }
         .with_main_wrap(main_wrap);
 
-        self.allocate_ui_with_layout_dyn(initial_size, layout, add_contents)
+        let initial_size = vec2(
+            self.available_size_before_wrap().x,
+            self.spacing().interact_size.y, // Assume there will be something interactive on the horizontal layout
+        );
+
+        if main_wrap {
+            self.allocate_growing_ui_dyn(initial_size, layout, add_contents)
+        } else {
+            self.allocate_ui_with_layout_dyn(initial_size, layout, add_contents)
+        }
     }
 
     /// Start a ui with vertical layout.
