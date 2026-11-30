@@ -598,14 +598,9 @@ impl<'atom> SizedContainerAtom<'atom> {
 
             match sized.kind {
                 SizedAtomKind::Text(galley) => {
-                    let mut text_pos = item_rect.min;
-                    if galley.size().y < size.y {
-                        text_pos.y = sized
-                            .align
-                            .y()
-                            .align_size_within_range(galley.size().y, item_rect.y_range())
-                            .min;
-                    }
+                    let extra_height = size.y - galley.size().y;
+                    let text_pos =
+                        item_rect.min + Vec2::new(0.0, sized.align.y().to_factor() * extra_height);
                     if let Some(response) = selection_response {
                         // Route through the label selection machinery, which also
                         // paints the galley. `Stroke::NONE` keeps the rendering
