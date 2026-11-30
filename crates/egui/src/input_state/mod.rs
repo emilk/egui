@@ -715,7 +715,7 @@ impl InputState {
     /// The key variant determines how each press is matched:
     /// - [`KeyVariant::Logical`] compares logical keys exactly, including character case.
     /// - [`KeyVariant::Physical`] compares physical keys when available.
-    /// - [`KeyVariant::Shortcut`] uses [`KeyEvent::matches_shortcut`].
+    /// - [`KeyVariant::Shortcut`] uses [`KeyEvent::matches_shortcut_logically`].
     ///
     /// Logical keys may depend on modifiers and platform; see [`crate::Key`].
     ///
@@ -735,8 +735,9 @@ impl InputState {
         self.events.retain(|event| {
             let is_match = match event {
                 Event::Key(event @ KeyEvent { pressed: true, .. }) => match &key {
-                    KeyVariant::Shortcut(shortcut_key) => event
-                        .matches_shortcut(&KeyboardShortcut::new(modifiers, shortcut_key.clone())),
+                    KeyVariant::Shortcut(shortcut_key) => event.matches_shortcut_logically(
+                        &KeyboardShortcut::new(modifiers, shortcut_key.clone()),
+                    ),
                     key => {
                         event.modifiers.matches_logically(modifiers) && key.equivalent(&event.key)
                     }
@@ -770,7 +771,7 @@ impl InputState {
     /// Check if the given shortcut has been pressed.
     ///
     /// If so, `true` is returned and the key pressed is consumed, so that this will only return `true` once.
-    /// See [`KeyEvent::matches_shortcut`] for matching rules.
+    /// See [`KeyEvent::matches_shortcut_logically`] for matching rules.
     ///
     /// This uses [`Modifiers::matches_logically`] to match modifiers,
     /// meaning extra Shift and Alt modifiers are ignored.

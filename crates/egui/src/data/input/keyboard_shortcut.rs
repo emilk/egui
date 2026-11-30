@@ -46,9 +46,9 @@ impl KeyboardShortcut {
     /// See also [`crate::Memory::focused`] and [`crate::Context::egui_wants_keyboard_input`].
     ///
     /// ```
-    /// # use egui::{KeyboardShortcut, Modifiers, NamedKey, ShortcutKey, ShortcutKeyExt as _};
+    /// # use egui::{KeyboardShortcut, Modifiers, NamedKey, ShortcutKey};
     /// assert!(KeyboardShortcut::new(Modifiers::NONE, ShortcutKey::simple(" ")).conflicts_with_text_editing());
-    /// assert!(KeyboardShortcut::new(Modifiers::ALT, NamedKey::ArrowLeft.shortcut_key()).conflicts_with_text_editing());
+    /// assert!(KeyboardShortcut::new(Modifiers::ALT, NamedKey::ArrowLeft.into()).conflicts_with_text_editing());
     /// assert!(!KeyboardShortcut::new(Modifiers::COMMAND, ShortcutKey::simple("s")).conflicts_with_text_editing());
     /// ```
     pub fn conflicts_with_text_editing(&self) -> bool {

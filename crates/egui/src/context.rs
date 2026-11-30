@@ -769,7 +769,7 @@ impl ContextImpl {
 ///
 /// ```
 /// # let ctx = egui::Context::default();
-/// if ctx.input(|i| i.key_pressed(egui::Key::character("a"))) {
+/// if ctx.input(|i| i.key_pressed(egui::ShortcutKey::simple("a"))) {
 ///     ctx.copy_text("Hello!".to_owned());
 /// }
 /// ```

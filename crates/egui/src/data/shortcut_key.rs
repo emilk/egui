@@ -110,35 +110,90 @@ impl FullKey {
 }
 
 impl KeyEvent {
-    /// Whether this event matches a shortcut's modifiers and key.
+    /// Whether this event is exactly the given shortcut: the key matches,
+    /// and no modifiers other than the shortcut's are held.
     ///
-    /// [`Modifiers::matches_logically`] ignores extra Shift and Alt modifiers.
     /// See [`FullKey::matches_shortcut_key`] for key matching.
     ///
-    /// Exception: if Shift changed the key (see [`FullKey::unmodified`]), a shortcut
-    /// naming the unmodified key must include Shift. For example, `Cmd+Shift+=`
-    /// on a US layout matches `Cmd` + `"+"` and `Cmd+Shift` + `"="`, but not `Cmd` + `"="`.
+    /// Shift is special, since it can change the key (see [`FullKey::unmodified`]).
+    /// A shortcut names either the shifted key without Shift, or the unshifted key with Shift.
+    /// For example, `Cmd+Shift+=` on a US layout matches `Cmd` + `"+"` and
+    /// `Cmd+Shift` + `"="`, but not `Cmd` + `"="`.
+    ///
+    /// Where the platform does not report the unmodified key (web, Android, iOS),
+    /// the US-layout character of the physical key stands in for it while Shift is held.
+    /// That is a guess on other layouts, so prefer naming the shifted key (`Cmd` + `"+"`).
+    ///
+    /// Use [`Self::matches_shortcut_logically`] to ignore extra Shift and Alt modifiers.
     pub fn matches_shortcut(&self, shortcut: &KeyboardShortcut) -> bool {
-        if !self.modifiers.matches_logically(shortcut.modifiers) {
+        self.modifiers.alt == shortcut.modifiers.alt
+            && self.modifiers.cmd_ctrl_matches(shortcut.modifiers)
+            && self.matches_key_and_shift(shortcut, false)
+    }
+
+    /// Like [`Self::matches_shortcut`], but ignores extra Shift and Alt modifiers,
+    /// as [`crate::Modifiers::matches_logically`] does.
+    ///
+    /// For example, `Cmd+Shift+S` also matches `Cmd` + `"s"`,
+    /// so check for the most specific shortcut first.
+    ///
+    /// Shift is not ignored if it changed the key:
+    /// `Cmd+Shift+=` on a US layout still does not match `Cmd` + `"="`.
+    pub fn matches_shortcut_logically(&self, shortcut: &KeyboardShortcut) -> bool {
+        self.modifiers.matches_logically(shortcut.modifiers)
+            && self.matches_key_and_shift(shortcut, true)
+    }
+
+    /// The key and Shift are checked together, since Shift can change the key.
+    fn matches_key_and_shift(&self, shortcut: &KeyboardShortcut, ignore_extra_shift: bool) -> bool {
+        if shortcut.modifiers.shift && !self.modifiers.shift {
             return false;
         }
 
         let logical = ShortcutKey::new(self.key.logical.clone());
-        if logical == shortcut.shortcut_key {
-            return true;
+        let unshifted = self.unshifted_shortcut_key();
+
+        if self.modifiers.shift && !shortcut.modifiers.shift {
+            // Shift only changes the case of letters, which `ShortcutKey` ignores.
+            let shift_changed_key = unshifted
+                .as_ref()
+                .is_some_and(|unshifted| *unshifted != logical);
+            if shift_changed_key {
+                // Shift is part of the key (e.g. `+` is `Shift+=`), so only the shifted key matches.
+                return logical == shortcut.shortcut_key;
+            }
+            if !ignore_extra_shift {
+                return false;
+            }
         }
 
-        // Shift only changes the case of letters, which `ShortcutKey` ignores.
-        let shift_changed_key = self.modifiers.shift
-            && self
-                .key
-                .unmodified_shortcut_key()
-                .is_some_and(|unmodified| unmodified != logical);
-        if shift_changed_key && !shortcut.modifiers.shift {
-            return false;
+        logical == shortcut.shortcut_key
+            || unshifted.as_ref() == Some(&shortcut.shortcut_key)
+            || self.key.shortcut_key() == shortcut.shortcut_key
+    }
+
+    /// The key without Shift applied, if it is known or can be guessed.
+    fn unshifted_shortcut_key(&self) -> Option<ShortcutKey> {
+        if self.key.location == KeyLocation::Numpad {
+            return None; // See `FullKey::unmodified_for_shortcuts`.
+        }
+        if let Some(unmodified) = self.key.unmodified_shortcut_key() {
+            return Some(unmodified);
         }
 
-        self.key.is_unmodified_key(&shortcut.shortcut_key)
+        // The platform did not report the unmodified key, so guess what Shift changed.
+        if !self.modifiers.shift {
+            return None;
+        }
+        let Key::Character(character) = &self.key.logical else {
+            return None;
+        };
+        if character.chars().any(char::is_alphabetic) {
+            return None; // Shift only changes the case of letters.
+        }
+        let us_character = self.key.physical?.us_layout_character()?;
+        // Safe to directly construct, since us_layout_character always returns lowercase.
+        Some(ShortcutKey(Key::character(us_character)))
     }
 }
 

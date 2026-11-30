@@ -1331,7 +1331,7 @@ fn events(
             Event::Key(event @ crate::KeyEvent { pressed: true, .. })
                 if return_key
                     .as_ref()
-                    .is_some_and(|return_key| event.matches_shortcut(return_key)) =>
+                    .is_some_and(|return_key| event.matches_shortcut_logically(return_key)) =>
             {
                 if multiline {
                     let mut ccursor = text.delete_selected(&cursor_range);
@@ -1351,10 +1351,10 @@ fn events(
                     modifiers,
                     ..
                 },
-            ) if event.matches_shortcut(&KeyboardShortcut::new(
+            ) if event.matches_shortcut_logically(&KeyboardShortcut::new(
                 Modifiers::COMMAND,
                 ShortcutKey::simple("y"),
-            )) || event.matches_shortcut(&KeyboardShortcut::new(
+            )) || event.matches_shortcut_logically(&KeyboardShortcut::new(
                 Modifiers::COMMAND | Modifiers::SHIFT,
                 ShortcutKey::simple("z"),
             )) =>
@@ -1378,7 +1378,7 @@ fn events(
                     modifiers,
                     ..
                 },
-            ) if event.matches_shortcut(&KeyboardShortcut::new(
+            ) if event.matches_shortcut_logically(&KeyboardShortcut::new(
                 Modifiers::COMMAND,
                 ShortcutKey::simple("z"),
             )) =>
