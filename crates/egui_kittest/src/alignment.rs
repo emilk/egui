@@ -23,7 +23,7 @@ struct PaintedShape<'a> {
     is_background: bool,
 }
 
-/// A filled rectangle and the shapes painted directly inside it.
+/// A filled or outlined rectangle and the shapes painted directly inside it.
 struct Background<'a> {
     bounds: Rect,
     contents: Vec<PaintedShape<'a>>,
@@ -48,8 +48,8 @@ impl<State> Harness<'_, State> {
     /// Call this after running the harness, for example just before taking a snapshot.
     /// It checks the last frame without rendering an image.
     ///
-    /// This heuristic looks for a filled rectangle followed by a single row of shapes that
-    /// it contains, within the same clip rect. It measures text using its line box.
+    /// This heuristic looks for a filled or outlined rectangle followed by a single row of
+    /// shapes that it contains, within the same clip rect. It measures text using its line box.
     /// A lone shape also needs to be nearly centered horizontally.
     /// A row centered in another enclosing rectangle passes.
     ///
@@ -113,12 +113,13 @@ fn collect_shape<'a>(
             return;
         }
         Shape::Noop | Shape::Callback(_) | Shape::Clear(_) => return,
-        Shape::Rect(rect) if 0.0 < rect.blur_width => return,
         Shape::Rect(rect)
-            if rect.fill != Color32::TRANSPARENT && rect.brush.is_none() && rect.angle == 0.0 =>
+            if 0.0 < rect.blur_width
+                || (rect.fill == Color32::TRANSPARENT && rect.stroke.is_empty()) =>
         {
-            (rect.rect, true)
+            return;
         }
+        Shape::Rect(rect) if rect.brush.is_none() && rect.angle == 0.0 => (rect.rect, true),
         Shape::Text(text) if text.galley.is_empty() || text.opacity_factor == 0.0 => return,
         Shape::Text(text) if text.angle == 0.0 => {
             (text.galley.rect.translate(text.pos.to_vec2()), false)
@@ -354,6 +355,26 @@ mod tests {
                 assert!(issue.contains("A centered label"), "{issue}");
                 assert!(issue.contains("+2.00 px"), "{issue}");
             }
+        }
+    }
+
+    #[test]
+    fn a_background_needs_a_visible_fill_or_outline() {
+        use egui::{Stroke, StrokeKind, pos2, vec2};
+
+        for (fill, stroke, expected) in [
+            (Color32::BLACK, Stroke::NONE, 1),
+            (Color32::TRANSPARENT, Stroke::new(1.0, Color32::WHITE), 1),
+            (Color32::TRANSPARENT, Stroke::NONE, 0),
+        ] {
+            let harness = Harness::new_ui(move |ui| {
+                let painter = ui.painter();
+                let rect = Rect::from_min_size(pos2(20.0, 20.0), vec2(24.0, 24.0));
+                painter.rect(rect, 4, fill, stroke, StrokeKind::Inside);
+                painter.circle_filled(rect.center() + vec2(0.0, 2.0), 3.0, Color32::WHITE);
+            });
+            let issues = alignment_issues(harness.output());
+            assert_eq!(issues.len(), expected, "{issues:?}");
         }
     }
 
