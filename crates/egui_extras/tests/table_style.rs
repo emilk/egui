@@ -288,3 +288,30 @@ fn heterogeneous_row_line_at_top_of_viewport() {
         egui::Shape::LineSegment { points, stroke: line } if line == stroke && points[0].y == s.clip_rect.top()
     )));
 }
+
+/// A transparent separator still reserves its width.
+#[test]
+fn transparent_separator_reserves_space_without_painting() {
+    let stroke = Stroke::new(5.0, Color32::TRANSPARENT);
+    let mut gap = 0.0;
+    let output = egui::Context::default().run_ui(Default::default(), |ui| {
+        ui.visuals_mut().table.column_stroke = stroke;
+        TableBuilder::new(ui)
+            .columns(Column::exact(20.0), 2)
+            .cell_margin(Margin::ZERO)
+            .vscroll(false)
+            .body(|mut body| {
+                body.row(10.0, |mut row| {
+                    let mut left = egui::Rect::NOTHING;
+                    row.col(|ui| left = ui.max_rect());
+                    row.col(|ui| gap = ui.max_rect().left() - left.right());
+                });
+            });
+    });
+    let painted = output.shapes.iter().any(
+        |s| matches!(s.shape, egui::Shape::LineSegment { stroke: line, .. } if line == stroke),
+    );
+    output.drop_without_applying_deltas();
+    assert_eq!(gap, stroke.width);
+    assert!(!painted);
+}

@@ -672,6 +672,9 @@ fn new_table_ui(
 /// Painted after the body, so that the body fills do not cover it.
 fn paint_table_outline(ui: &Ui, table_rect: Rect) {
     let table_style = &ui.visuals().table;
+    if table_style.outer_stroke.is_empty() {
+        return;
+    }
 
     // Outside the table, so that the lines between the cells stop at the outline:
     ui.painter().rect_stroke(
@@ -1065,7 +1068,9 @@ impl Table<'_> {
                     ui.visuals().table_resize_stroke(),
                 );
 
-                ui.painter().line_segment([p0, p1], stroke);
+                if !stroke.is_empty() {
+                    ui.painter().line_segment([p0, p1], stroke);
+                }
             }
 
             available_width -= *column_width;
