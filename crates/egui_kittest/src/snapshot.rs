@@ -387,7 +387,7 @@ impl Display for SnapshotError {
             Self::PaintedVerticalAlignment { name, issues } => {
                 write!(
                     f,
-                    "'{name}' has painted rows that are almost vertically centered:\n{}",
+                    "'{name}' has painted rows that are ALMOST vertically centered, but not quite:\n{}",
                     issues.join("\n")
                 )
             }
