@@ -1827,7 +1827,7 @@ impl Context {
 
             for pointer_event in &input.pointer.pointer_events {
                 match pointer_event {
-                    PointerEvent::Moved(_) => {}
+                    PointerEvent::Moved(_) | PointerEvent::Cancelled => {}
                     PointerEvent::Pressed { .. } => {
                         any_press = true;
                     }
@@ -5276,6 +5276,94 @@ mod test {
             ui.ctx().root_ui(|_| {});
         });
         output.drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn pointer_cancellation_allows_consecutive_drags() {
+        use crate::{Event, Id, Modifiers, PointerButton, Rect, Sense, pos2};
+
+        let ctx = Context::default();
+        ctx.set_fonts(FontDefinitions::empty());
+        let id = Id::unique("title_bar");
+        let press = Event::PointerButton {
+            pos: pos2(10.0, 10.0),
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        };
+        let run = |events| {
+            ctx.begin_pass(crate::RawInput {
+                events,
+                ..Default::default()
+            });
+            let response = ctx.root_ui(|ui| {
+                ui.interact(
+                    Rect::from_min_max(pos2(0.0, 0.0), pos2(100.0, 30.0)),
+                    id,
+                    Sense::click_and_drag(),
+                )
+            });
+            ctx.end_pass().drop_without_applying_deltas();
+            response
+        };
+        run(vec![]);
+
+        for _ in 0..4 {
+            run(vec![press.clone()]);
+            let response = run(vec![Event::PointerMoved(pos2(30.0, 10.0))]);
+            assert!(
+                response.drag_started(),
+                "each press should start a new drag"
+            );
+
+            let response = run(vec![Event::PointerGone]);
+            assert!(response.dragged(), "cursor leave alone must not end a drag");
+
+            let response = run(vec![Event::PointerCancelled]);
+            assert!(response.drag_stopped(), "cancellation should end the drag");
+            ctx.input(|i| {
+                assert!(!i.pointer.primary_down(), "primary button must not stick");
+                assert!(!i.pointer.any_released(), "cancellation is not a release");
+            });
+        }
+    }
+
+    #[test]
+    fn pointer_cancellation_does_not_click() {
+        use crate::{Event, Modifiers, PointerButton, pos2};
+
+        let ctx = Context::default();
+        ctx.set_fonts(FontDefinitions::empty());
+        let button = |pressed| Event::PointerButton {
+            pos: pos2(10.0, 10.0),
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let run = |events| {
+            ctx.begin_pass(crate::RawInput {
+                events,
+                ..Default::default()
+            });
+            let result = ctx.input(|i| {
+                (
+                    i.pointer.any_released(),
+                    i.pointer.primary_clicked(),
+                    i.pointer.button_double_clicked(PointerButton::Primary),
+                )
+            });
+            ctx.end_pass().drop_without_applying_deltas();
+            result
+        };
+
+        // A resize can take over immediately on press, before the click threshold.
+        run(vec![button(true)]);
+        assert_eq!(
+            run(vec![Event::PointerCancelled, button(false)]),
+            (false, false, false)
+        );
+        assert_eq!(run(vec![button(true), button(false)]), (true, true, false));
+        assert_eq!(run(vec![button(true), button(false)]), (true, true, true));
     }
 
     #[test]

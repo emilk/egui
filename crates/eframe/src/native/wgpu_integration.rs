@@ -747,7 +747,7 @@ impl WgpuWinitRunning<'_> {
 
                 for (id, commands) in viewport_commands {
                     if let Some(viewport) = viewports.get_mut(&id) {
-                        viewport.process_commands(&integration.egui_ctx, commands);
+                        viewport.process_commands(commands);
                     }
                 }
             }
@@ -894,13 +894,7 @@ impl WgpuWinitRunning<'_> {
 
         let active_viewports_ids: ViewportIdSet = viewport_output.keys().copied().collect();
 
-        handle_viewport_output(
-            &integration.egui_ctx,
-            &viewport_output,
-            viewports,
-            painter,
-            viewport_from_window,
-        );
+        handle_viewport_output(&viewport_output, viewports, painter, viewport_from_window);
 
         // Prune dead viewports:
         viewports.retain(|id, _| active_viewports_ids.contains(id));
@@ -1107,16 +1101,11 @@ impl Viewport {
     }
 
     /// Apply the commands, or defer them until we have a window.
-    fn process_commands(
-        &mut self,
-        egui_ctx: &egui::Context,
-        mut commands: Vec<egui::ViewportCommand>,
-    ) {
+    fn process_commands(&mut self, mut commands: Vec<egui::ViewportCommand>) {
         self.deferred_commands.append(&mut commands);
 
-        if let Some(window) = self.window.as_ref() {
-            egui_winit::process_viewport_commands(
-                egui_ctx,
+        if let (Some(window), Some(egui_winit)) = (&self.window, &mut self.egui_winit) {
+            egui_winit.process_viewport_commands(
                 &mut self.info,
                 core::mem::take(&mut self.deferred_commands),
                 window,
@@ -1344,13 +1333,7 @@ fn render_immediate_viewport(
 
     egui_winit.handle_platform_output(window, platform_output);
 
-    handle_viewport_output(
-        &egui_ctx,
-        &viewport_output,
-        viewports,
-        painter,
-        viewport_from_window,
-    );
+    handle_viewport_output(&viewport_output, viewports, painter, viewport_from_window);
 }
 
 pub(crate) fn remove_viewports_not_in(
@@ -1369,7 +1352,6 @@ pub(crate) fn remove_viewports_not_in(
 
 /// Add new viewports, and update existing ones:
 fn handle_viewport_output(
-    egui_ctx: &egui::Context,
     viewport_output: &OrderedViewportIdMap<ViewportOutput>,
     viewports: &mut Viewports,
     painter: &mut egui_wgpu::winit::Painter,
@@ -1394,7 +1376,7 @@ fn handle_viewport_output(
 
         let old_inner_size = viewport.window.as_ref().map(|window| window.inner_size());
 
-        viewport.process_commands(egui_ctx, commands);
+        viewport.process_commands(commands);
 
         // For Wayland : https://github.com/emilk/egui/issues/4196
         if cfg!(target_os = "linux")

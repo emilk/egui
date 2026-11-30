@@ -1944,20 +1944,43 @@ impl ActionRequested {
     }
 }
 
-pub fn process_viewport_commands(
-    egui_ctx: &egui::Context,
-    info: &mut ViewportInfo,
-    commands: impl IntoIterator<Item = ViewportCommand>,
-    window: &Window,
-    actions_requested: &mut Vec<ActionRequested>,
-) {
-    for command in commands {
-        process_viewport_command(egui_ctx, window, command, info, actions_requested);
+impl State {
+    /// Apply commands to this viewport's native window.
+    pub fn process_viewport_commands(
+        &mut self,
+        info: &mut ViewportInfo,
+        commands: impl IntoIterator<Item = ViewportCommand>,
+        window: &Window,
+        actions_requested: &mut Vec<ActionRequested>,
+    ) {
+        for command in commands {
+            process_viewport_command(self, window, command, info, actions_requested);
+        }
+    }
+
+    fn finish_native_drag_request(
+        &mut self,
+        window: &Window,
+        command: &ViewportCommand,
+        result: Result<(), winit::error::ExternalError>,
+    ) {
+        use raw_window_handle::RawDisplayHandle;
+
+        if let Err(err) = result {
+            log::warn!("{command:?}: {err}");
+        } else if matches!(
+            window.display_handle().map(|handle| handle.as_raw()),
+            Ok(RawDisplayHandle::Xlib(_) | RawDisplayHandle::Xcb(_) | RawDisplayHandle::Wayland(_))
+        ) {
+            // The window manager can take the pointer grab and consume the button release.
+            self.egui_input.events.push(egui::Event::PointerCancelled);
+            window.request_redraw();
+        }
     }
 }
 
 fn process_viewport_command(
-    egui_ctx: &egui::Context,
+    state: &mut State,
     window: &Window,
     command: ViewportCommand,
     info: &mut ViewportInfo,
@@ -1969,7 +1992,7 @@ fn process_viewport_command(
 
     log::trace!("Processing ViewportCommand::{command:?}");
 
-    let pixels_per_point = pixels_per_point(egui_ctx, window);
+    let pixels_per_point = pixels_per_point(&state.egui_ctx, window);
 
     match command {
         ViewportCommand::Close => {
@@ -1980,10 +2003,8 @@ fn process_viewport_command(
         }
         ViewportCommand::StartDrag => {
             // If `.has_focus()` is not checked on x11 the input will be permanently taken until the app is killed!
-            if window.has_focus()
-                && let Err(err) = window.drag_window()
-            {
-                log::warn!("{command:?}: {err}");
+            if window.has_focus() {
+                state.finish_native_drag_request(window, &command, window.drag_window());
             }
         }
         ViewportCommand::InnerSize(size) => {
@@ -2013,7 +2034,7 @@ fn process_viewport_command(
             }
         }
         ViewportCommand::BeginResize(direction) => {
-            if let Err(err) = window.drag_resize_window(match direction {
+            let result = window.drag_resize_window(match direction {
                 egui::viewport::ResizeDirection::North => ResizeDirection::North,
                 egui::viewport::ResizeDirection::South => ResizeDirection::South,
                 egui::viewport::ResizeDirection::East => ResizeDirection::East,
@@ -2022,9 +2043,8 @@ fn process_viewport_command(
                 egui::viewport::ResizeDirection::SouthEast => ResizeDirection::SouthEast,
                 egui::viewport::ResizeDirection::NorthWest => ResizeDirection::NorthWest,
                 egui::viewport::ResizeDirection::SouthWest => ResizeDirection::SouthWest,
-            }) {
-                log::warn!("{command:?}: {err}");
-            }
+            });
+            state.finish_native_drag_request(window, &command, result);
         }
         ViewportCommand::Title(title) => {
             window.set_title(&title);
