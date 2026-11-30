@@ -10,8 +10,10 @@ use egui::{
 
 use crate::Harness;
 
-/// Allow rounding of the background and contents to the pixel grid.
-const TOLERANCE_PX: f32 = 1.0;
+/// Content snapped to the pixel grid can be up to half a pixel from the center.
+///
+/// The margin allows for floating-point error at a fractional `pixels_per_point`.
+const TOLERANCE_PX: f32 = 0.5 + 1e-3;
 
 /// Only report rows that already look like they were meant to be centered.
 const MAX_OFFSET_POINTS: f32 = 4.0;
@@ -55,7 +57,7 @@ impl<State> Harness<'_, State> {
     ///
     /// # Panics
     /// Panics if all items in such a row are within four points of the background's vertical
-    /// center, and any item is off by more than one physical pixel.
+    /// center, and any item is off by more than half a physical pixel.
     #[track_caller]
     pub fn assert_painted_vertical_alignment(&self) {
         let issues = alignment_issues(self.output());
@@ -339,11 +341,11 @@ mod tests {
     fn reports_near_misses_in_the_same_clip_rect() {
         for (pixels_per_point, offset, separate_clip, expected) in [
             (1.0, 0.0, false, false),
-            (1.0, 1.0, false, false),
-            (2.0, 1.0, false, true),
-            (1.0, 2.0, false, true),
+            (1.0, 0.5, false, false),
+            (2.0, 0.5, false, true),
+            (1.0, 1.0, false, true),
             (1.0, 6.0, false, false),
-            (1.0, 2.0, true, false),
+            (1.0, 1.0, true, false),
         ] {
             let harness = Harness::builder()
                 .with_pixels_per_point(pixels_per_point)
@@ -353,7 +355,7 @@ mod tests {
             if let Some(issue) = issues.first() {
                 let issue = issue.to_string();
                 assert!(issue.contains("A centered label"), "{issue}");
-                assert!(issue.contains("+2.00 px"), "{issue}");
+                assert!(issue.contains("+1.00 px"), "{issue}");
             }
         }
     }
