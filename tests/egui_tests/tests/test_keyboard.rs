@@ -1,6 +1,7 @@
 //! Tests for how egui tracks and matches keys, using both logical and physical keys.
 
 use egui::accesskit::Role;
+use egui::os::OperatingSystem;
 use egui::{
     Event, FullKey, Key, KeyCode, KeyEvent, KeyLocation, KeyboardShortcut, Modifiers, NamedKey,
     PhysicalKey, ShortcutKey,
@@ -92,16 +93,27 @@ fn keys_with_same_logical_key_are_tracked_separately() {
     });
 }
 
-#[test]
-fn text_edit_select_all_on_non_latin_layout() {
+/// A focused single-line [`egui::TextEdit`]; the harness state is its text.
+fn focused_text_edit(text: &str) -> Harness<'static, String> {
     let mut harness = Harness::new_ui_state(
         |ui, text: &mut String| {
             ui.add(egui::TextEdit::singleline(text).hint_text("Write something"));
         },
-        "hello".to_owned(),
+        text.to_owned(),
     );
     harness.get_by_role(Role::TextInput).focus();
     harness.run();
+    harness
+}
+
+fn type_text(harness: &mut Harness<'static, String>, text: &str) {
+    harness.get_by_role(Role::TextInput).type_text(text);
+    harness.run();
+}
+
+#[test]
+fn text_edit_select_all_on_non_latin_layout() {
+    let mut harness = focused_text_edit("hello");
 
     // `Cmd+A` on a Russian layout: the `KeyA` key produces "ф".
     harness.key_press_modifiers(Modifiers::COMMAND, key("ф", KeyCode::KeyA));
@@ -176,11 +188,34 @@ fn shortcut_can_name_the_us_layout_key_in_the_same_position() {
     let o_umlaut = key("ö", KeyCode::Semicolon).with_unmodified(Key::character("ö"));
     assert!(triggers(CMD, &o_umlaut, CMD, "ö"));
     assert!(triggers(CMD, &o_umlaut, CMD, ";"));
+}
 
-    // Web: `Shift+1` on a US layout is only reported as `!`, without an unmodified key.
+/// Web and mobile do not report the unmodified key, but shortcuts should work as on desktop.
+#[test]
+fn shortcuts_work_without_an_unmodified_key() {
+    // US layout: `Shift+=` types `+`.
+    let plus = key("+", KeyCode::Equal);
+    assert!(triggers(CMD_SHIFT, &plus, CMD, "+"));
+    assert!(triggers(CMD_SHIFT, &plus, CMD_SHIFT, "="));
+    assert!(!triggers(CMD_SHIFT, &plus, CMD, "="));
+
+    // US layout: `Shift+1` types `!`.
     let exclamation = key("!", KeyCode::Digit1);
     assert!(triggers(CMD_SHIFT, &exclamation, CMD, "!"));
     assert!(triggers(CMD_SHIFT, &exclamation, CMD_SHIFT, "1"));
+    assert!(
+        !triggers(CMD_SHIFT, &exclamation, CMD, "1"),
+        "Shift was needed to type `!`, so this is not `Cmd+1`"
+    );
+
+    // AZERTY: `Shift+1` types `1`, which is what the US layout has there without Shift.
+    let one = key("1", KeyCode::Digit1);
+    assert!(triggers(CMD_SHIFT, &one, CMD, "1"));
+
+    // Russian layout: Shift only changes the case of letters, so it is still ignored for them.
+    let ya = key("Я", KeyCode::KeyZ);
+    assert!(triggers(CMD_SHIFT, &ya, CMD, "z"));
+    assert!(triggers(CMD_SHIFT, &ya, CMD_SHIFT, "z"));
 }
 
 #[test]
@@ -202,4 +237,122 @@ fn numpad_shortcuts_follow_num_lock() {
     .with_location(KeyLocation::Numpad);
     assert!(numpad_end.matches_shortcut_key(&ShortcutKey::named(NamedKey::End)));
     assert!(!triggers(CMD, &numpad_end, CMD, "1"));
+}
+
+#[test]
+fn matches_shortcut_rejects_extra_modifiers() {
+    fn pressed(modifiers: Modifiers, key: FullKey) -> KeyEvent {
+        KeyEvent {
+            key,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }
+    }
+    fn shortcut(modifiers: Modifiers, key: &str) -> KeyboardShortcut {
+        KeyboardShortcut::new(modifiers, ShortcutKey::new(Key::Character(key.into())))
+    }
+
+    let s = key("S", KeyCode::KeyS).with_unmodified(Key::character("s"));
+    let cmd_shift_s = pressed(CMD_SHIFT, s.clone());
+    assert!(cmd_shift_s.matches_shortcut(&shortcut(CMD_SHIFT, "s")));
+    assert!(!cmd_shift_s.matches_shortcut(&shortcut(CMD, "s")));
+    assert!(cmd_shift_s.matches_shortcut_logically(&shortcut(CMD, "s")));
+
+    let cmd_alt_s = pressed(CMD | Modifiers::ALT, s.clone());
+    assert!(!cmd_alt_s.matches_shortcut(&shortcut(CMD, "s")));
+    assert!(cmd_alt_s.matches_shortcut_logically(&shortcut(CMD, "s")));
+
+    assert!(!pressed(CMD, s).matches_shortcut(&shortcut(CMD_SHIFT, "s")));
+
+    // US layout: Shift is needed to type `+`, so it is not an extra modifier for `Cmd` + `"+"`.
+    let plus = key("+", KeyCode::Equal).with_unmodified(Key::character("="));
+    let cmd_plus = pressed(CMD_SHIFT, plus);
+    assert!(cmd_plus.matches_shortcut(&shortcut(CMD, "+")));
+    assert!(cmd_plus.matches_shortcut(&shortcut(CMD_SHIFT, "=")));
+    assert!(!cmd_plus.matches_shortcut(&shortcut(CMD, "=")));
+
+    // The same without an unmodified key (web, mobile).
+    let cmd_plus = pressed(CMD_SHIFT, key("+", KeyCode::Equal));
+    assert!(cmd_plus.matches_shortcut(&shortcut(CMD, "+")));
+    assert!(cmd_plus.matches_shortcut(&shortcut(CMD_SHIFT, "=")));
+    assert!(!cmd_plus.matches_shortcut(&shortcut(CMD, "=")));
+
+    let arrow_left = KeyboardShortcut::new(Modifiers::NONE, NamedKey::ArrowLeft.into());
+    assert!(pressed(Modifiers::NONE, NamedKey::ArrowLeft.into()).matches_shortcut(&arrow_left));
+    assert!(!pressed(Modifiers::SHIFT, NamedKey::ArrowLeft.into()).matches_shortcut(&arrow_left));
+    assert!(!pressed(Modifiers::ALT, NamedKey::ArrowLeft.into()).matches_shortcut(&arrow_left));
+}
+
+#[test]
+fn logical_keys_are_case_sensitive_but_shortcut_keys_are_not() {
+    let mut harness = key_event_recorder();
+
+    // `Shift+A`, or `A` with Caps Lock on.
+    harness.key_down(key("A", KeyCode::KeyA));
+    harness.run();
+
+    harness.ctx.input(|i| {
+        assert!(!i.key_down(Key::character("a")));
+        assert!(i.key_down(Key::character("A")));
+        assert!(i.key_down(ShortcutKey::simple("a")));
+        assert!(i.key_down(PhysicalKey::Code(KeyCode::KeyA)));
+    });
+}
+
+#[test]
+fn text_edit_arrow_keys_move_and_select() {
+    let mut harness = focused_text_edit("hello");
+
+    // With a selection, a plain arrow key only collapses it.
+    harness.key_press_modifiers(CMD, key("a", KeyCode::KeyA));
+    harness.key_press(NamedKey::ArrowLeft);
+    type_text(&mut harness, "1");
+    assert_eq!(harness.state(), "1hello");
+
+    // Without a selection, it moves the cursor.
+    harness.key_press(NamedKey::ArrowRight);
+    type_text(&mut harness, "2");
+    assert_eq!(harness.state(), "1h2ello");
+
+    harness.key_press(NamedKey::ArrowLeft);
+    harness.key_press(NamedKey::ArrowLeft);
+    type_text(&mut harness, "3");
+    assert_eq!(harness.state(), "13h2ello");
+
+    // Shift extends the selection, here over "h2".
+    harness.key_press_modifiers(Modifiers::SHIFT, NamedKey::ArrowRight);
+    harness.key_press_modifiers(Modifiers::SHIFT, NamedKey::ArrowRight);
+    type_text(&mut harness, "4");
+    assert_eq!(harness.state(), "134ello");
+
+    // Select "4" backwards, then collapse to the right end of the selection.
+    harness.key_press_modifiers(Modifiers::SHIFT, NamedKey::ArrowLeft);
+    harness.key_press(NamedKey::ArrowRight);
+    type_text(&mut harness, "5");
+    assert_eq!(harness.state(), "1345ello");
+
+    // Ctrl moves by word.
+    harness.key_press_modifiers(Modifiers::CTRL, NamedKey::ArrowRight);
+    type_text(&mut harness, "6");
+    assert_eq!(harness.state(), "1345ello6");
+}
+
+#[test]
+fn text_edit_mac_ctrl_shortcuts_move_without_selecting() {
+    let mut harness = focused_text_edit("hello");
+    harness.ctx.set_os(OperatingSystem::Mac);
+
+    harness.key_press_modifiers(CMD, key("a", KeyCode::KeyA));
+    harness.key_press(NamedKey::ArrowRight);
+
+    // `Ctrl+A` moves to the start of the row.
+    harness.key_press_modifiers(Modifiers::CTRL, key("a", KeyCode::KeyA));
+    type_text(&mut harness, "1");
+    assert_eq!(harness.state(), "1hello");
+
+    // `Ctrl+E` moves to the end of the row.
+    harness.key_press_modifiers(Modifiers::CTRL, key("e", KeyCode::KeyE));
+    type_text(&mut harness, "2");
+    assert_eq!(harness.state(), "1hello2");
 }
