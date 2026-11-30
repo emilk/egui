@@ -42,23 +42,20 @@ pub struct TableStyle {
 }
 
 impl Default for TableStyle {
-    /// Same as [`Self::DEFAULT`].
+    /// Striped.
     fn default() -> Self {
-        Self::DEFAULT
+        Self {
+            striped: true,
+            stripe_fill: None,
+            header_fill: Color32::TRANSPARENT,
+            hovered_row_fill: None,
+            selected_row_fill: None,
+            cell_margin: Margin::symmetric(4, 2),
+        }
     }
 }
 
 impl TableStyle {
-    /// The default of [`crate::style::Visuals::table`]: striped.
-    pub const DEFAULT: Self = Self {
-        striped: true,
-        stripe_fill: None,
-        header_fill: Color32::TRANSPARENT,
-        hovered_row_fill: None,
-        selected_row_fill: None,
-        cell_margin: Margin::symmetric(4, 2),
-    };
-
     /// Show an editor for the style, e.g. to try out different looks.
     ///
     /// The fields that fall back to other colors show those colors while unset.

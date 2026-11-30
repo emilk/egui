@@ -11,7 +11,7 @@ use super::table_style::optional_ui;
 ///
 /// Use the accessors on [`crate::style::Visuals`], like [`crate::style::Visuals::grid_stripe_fill`],
 /// to read the fields that fall back to other colors.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "serde", serde(default))]
 pub struct GridStyle {
@@ -26,20 +26,7 @@ pub struct GridStyle {
     pub stripe_fill: Option<Color32>,
 }
 
-impl Default for GridStyle {
-    /// Same as [`Self::DEFAULT`].
-    fn default() -> Self {
-        Self::DEFAULT
-    }
-}
-
 impl GridStyle {
-    /// The default of [`crate::style::Visuals::grid`]: no stripes.
-    pub const DEFAULT: Self = Self {
-        striped: false,
-        stripe_fill: None,
-    };
-
     /// Show an editor for the style, e.g. to try out different looks.
     pub fn ui(&mut self, ui: &mut Ui) {
         let Self {

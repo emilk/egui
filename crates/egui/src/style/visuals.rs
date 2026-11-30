@@ -356,8 +356,8 @@ impl Visuals {
 
             text_cursor: Default::default(),
 
-            grid: GridStyle::DEFAULT,
-            table: TableStyle::DEFAULT,
+            grid: GridStyle::default(),
+            table: TableStyle::default(),
 
             clip_rect_margin: 0.0,
             button_frame: true,
