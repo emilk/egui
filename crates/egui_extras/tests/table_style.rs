@@ -26,6 +26,7 @@ fn styled_table() {
 
 fn table_ui(ui: &mut egui::Ui) {
     TableBuilder::new(ui)
+        .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
         .columns(Column::auto(), 3)
         .vscroll(false)
         .header(20.0, |mut header| {
