@@ -318,7 +318,7 @@ impl<'a> TableBuilder<'a> {
 
     /// Give odd rows a striped background, for improved readability.
     ///
-    /// The header counts as row 0, so with a header the first body row is striped.
+    /// The header counts as row 0 here, so with a header the first body row is striped.
     ///
     /// Default is whatever is in [`egui::style::TableStyle::striped`].
     #[inline]
