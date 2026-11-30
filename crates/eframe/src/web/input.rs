@@ -171,16 +171,11 @@ pub fn text_from_keyboard_event(event: &web_sys::KeyboardEvent) -> Option<String
 /// string into a logical key.
 ///
 /// Named keys use their W3C names (`"Enter"`, `"ArrowLeft"`, `"Dead"`, `"Unidentified"`, …).
-/// Other values are lowercased, but this cannot recover the unmodified logical key:
-/// for example, `Shift+1` remains `"!"` on a US layout.
+/// Other values are kept as-is, including the effect of modifiers:
+/// for example, `Shift+1` is `"!"` and `Shift+A` is `"A"` on a US layout.
 /// Returns `None` only for an empty string.
 pub fn translate_key(key: &str) -> Option<egui::Key> {
-    match key.parse::<egui::Key>().ok()? {
-        egui::Key::Character(c) if c.chars().any(char::is_uppercase) => {
-            Some(egui::Key::Character(c.to_lowercase().into()))
-        }
-        key => Some(key),
-    }
+    key.parse().ok()
 }
 
 /// Translate a [`KeyboardEvent.code`](https://developer.mozilla.org/en-US/docs/Web/API/KeyboardEvent/code)
