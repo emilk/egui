@@ -2688,16 +2688,48 @@ impl Ui {
         }
         .with_main_wrap(main_wrap);
 
-        let initial_size = vec2(
-            self.available_size_before_wrap().x,
-            self.spacing().interact_size.y, // Assume there will be something interactive on the horizontal layout
-        );
+        // Assume there will be something interactive on the horizontal layout:
+        let min_height = self.spacing().interact_size.y;
+        let width = self.available_size_before_wrap().x;
 
         if main_wrap {
-            self.allocate_growing_ui_dyn(initial_size, layout, add_contents)
-        } else {
-            self.allocate_ui_with_layout_dyn(initial_size, layout, add_contents)
+            return self.allocate_growing_ui_dyn(vec2(width, min_height), layout, add_contents);
         }
+
+        // Each widget is centered in the height of the row at the time it is added.
+        // A taller widget added later grows the row, but cannot move the widgets before it.
+        // So we start the row with the height its widgets needed in the previous pass.
+        let (_, row_id) = self.next_child_ids(None);
+        let row_height = self
+            .ctx()
+            .prev_pass_state(|pass| pass.horizontal_row_heights.get(&row_id).copied())
+            .unwrap_or(min_height)
+            .at_least(min_height);
+        let InnerResponse {
+            inner: (inner, needed_height),
+            response,
+        } = self.allocate_ui_with_layout_dyn(
+            vec2(width, row_height),
+            layout,
+            Box::new(|ui| {
+                debug_assert_eq!(ui.unique_id, row_id, "Mismatched row id");
+                let inner = add_contents(ui);
+                let needed_height = ui.placer.max_widget_size().y.at_least(min_height);
+                (inner, needed_height)
+            }),
+        );
+
+        if min_height < needed_height {
+            self.ctx().pass_state_mut(|pass| {
+                pass.horizontal_row_heights.insert(row_id, needed_height);
+            });
+        }
+        if needed_height != row_height {
+            self.ctx()
+                .request_discard("ui.horizontal changed height, so its widgets may be off-center");
+        }
+
+        InnerResponse::new(inner, response)
     }
 
     /// Start a ui with vertical layout.
