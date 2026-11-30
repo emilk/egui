@@ -18,12 +18,12 @@ use crate::{Grid, Margin, Ui, ecolor::Color32};
 #[cfg_attr(feature = "serde", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "serde", serde(default))]
 pub struct TableStyle {
-    /// Give every other row the [`Self::stripe_fill`] background?
+    /// Give odd rows the [`Self::stripe_fill`] background?
     ///
     /// Can be overridden per grid and table.
     pub striped: bool,
 
-    /// Background of every other row in a striped table.
+    /// Background of odd rows in a striped grid or table.
     ///
     /// Defaults to [`crate::style::Visuals::faint_bg_color`].
     pub stripe_fill: Option<Color32>,

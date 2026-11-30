@@ -407,7 +407,7 @@ impl Grid {
         self
     }
 
-    /// If `true`, add a subtle background color to every other row.
+    /// If `true`, add a subtle background color to odd rows.
     ///
     /// This can make a table easier to read.
     /// Default is [`crate::style::TableStyle::striped`] of [`crate::style::Visuals::grid`].
