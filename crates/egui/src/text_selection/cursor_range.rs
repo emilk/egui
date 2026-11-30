@@ -1,6 +1,9 @@
 use epaint::{Galley, text::CharIndex, text::cursor::CCursor};
 
-use crate::{Event, Id, Key, Modifiers, NamedKey, data::ShortcutKey, os::OperatingSystem};
+use crate::{
+    Event, Id, Key, KeyEvent, KeyboardShortcut, Modifiers, NamedKey, data::ShortcutKey,
+    os::OperatingSystem,
+};
 
 use super::text_cursor_state::{ccursor_next_word, ccursor_previous_word, slice_char_range};
 
@@ -111,69 +114,36 @@ impl CCursorRange {
     /// Check for key presses that are moving the cursor.
     ///
     /// Returns `true` if we did mutate `self`.
-    pub fn on_key_press(
-        &mut self,
-        os: OperatingSystem,
-        galley: &Galley,
-        modifiers: &Modifiers,
-        shortcut_key: &ShortcutKey,
-    ) -> bool {
-        match shortcut_key.as_ref() {
-            Key::Character("a") if modifiers.command => {
-                *self = Self::select_all(galley);
-                true
-            }
-
-            shortcut_key @ Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight)
-                if modifiers.is_none() && !self.is_empty() =>
-            {
-                if shortcut_key == NamedKey::ArrowLeft {
-                    *self = Self::one(self.sorted_cursors()[0]);
-                } else {
-                    *self = Self::one(self.sorted_cursors()[1]);
-                }
-                true
-            }
-
-            Key::Named(
-                NamedKey::ArrowLeft
-                | NamedKey::ArrowRight
-                | NamedKey::ArrowUp
-                | NamedKey::ArrowDown
-                | NamedKey::Home
-                | NamedKey::End,
-            ) => {
-                move_single_cursor(
-                    os,
-                    &mut self.primary,
-                    &mut self.h_pos,
-                    galley,
-                    shortcut_key,
-                    modifiers,
-                );
-                if !modifiers.shift {
-                    self.secondary = self.primary;
-                }
-                true
-            }
-
-            Key::Character("p" | "n" | "b" | "f" | "a" | "e")
-                if os == OperatingSystem::Mac && modifiers.ctrl && !modifiers.shift =>
-            {
-                move_single_cursor(
-                    os,
-                    &mut self.primary,
-                    &mut self.h_pos,
-                    galley,
-                    shortcut_key,
-                    modifiers,
-                );
-                self.secondary = self.primary;
-                true
-            }
-
-            _ => false,
+    pub fn on_key_press(&mut self, os: OperatingSystem, galley: &Galley, event: &KeyEvent) -> bool {
+        // Extra Shift or Alt is ignored here.
+        if event.matches_shortcut_logically(&KeyboardShortcut::new(
+            Modifiers::COMMAND,
+            ShortcutKey::simple("a"),
+        )) {
+            *self = Self::select_all(galley);
+            return true;
         }
+
+        if event.modifiers.is_none() && !self.is_empty() {
+            // A plain arrow key collapses the selection to one of its ends.
+            let [min, max] = self.sorted_cursors();
+            if event.matches_shortcut(&KeyboardShortcut::new(
+                Modifiers::NONE,
+                NamedKey::ArrowLeft.into(),
+            )) {
+                *self = Self::one(min);
+                return true;
+            }
+            if event.matches_shortcut(&KeyboardShortcut::new(
+                Modifiers::NONE,
+                NamedKey::ArrowRight.into(),
+            )) {
+                *self = Self::one(max);
+                return true;
+            }
+        }
+
+        self.check_and_move_cursors(os, galley, event)
     }
 
     /// Check for events that modify the cursor range.
@@ -187,12 +157,9 @@ impl CCursorRange {
         _widget_id: Id,
     ) -> bool {
         match event {
-            Event::Key(crate::KeyEvent {
-                modifiers,
-                key,
-                pressed: true,
-                ..
-            }) => self.on_key_press(os, galley, modifiers, &key.shortcut_key()),
+            Event::Key(event @ crate::KeyEvent { pressed: true, .. }) => {
+                self.on_key_press(os, galley, event)
+            }
 
             Event::AccessKitActionRequest(accesskit::ActionRequest {
                 action: accesskit::Action::SetTextSelection,
@@ -221,6 +188,122 @@ impl CCursorRange {
 
             _ => false,
         }
+    }
+
+    /// Try to move the text cursor(s) based on keyboard. Returns `false` if no keyboard shortcut matched.
+    fn check_and_move_cursors(
+        &mut self,
+        os: OperatingSystem,
+        galley: &Galley,
+        event: &KeyEvent,
+    ) -> bool {
+        let shortcut_key = event.key.shortcut_key();
+
+        if os == OperatingSystem::Mac && event.modifiers.ctrl && !event.modifiers.shift {
+            let is_cursor_key = matches!(
+                *shortcut_key,
+                Key::Named(
+                    NamedKey::ArrowLeft
+                        | NamedKey::ArrowRight
+                        | NamedKey::ArrowUp
+                        | NamedKey::ArrowDown
+                        | NamedKey::Home
+                        | NamedKey::End
+                )
+            );
+            if is_cursor_key {
+                // These only deselect here, without moving the cursor.
+                self.secondary = self.primary;
+                return true;
+            }
+
+            let is = |c: &'static str| event.key.matches_shortcut_key(&ShortcutKey::simple(c));
+            let (new_cursor, new_h_pos) = if is("a") {
+                (galley.cursor_begin_of_row(&self.primary), None)
+            } else if is("e") {
+                (galley.cursor_end_of_row(&self.primary), None)
+            } else if is("p") {
+                galley.cursor_up_one_row(&self.primary, self.h_pos)
+            } else if is("n") {
+                galley.cursor_down_one_row(&self.primary, self.h_pos)
+            } else if is("b") {
+                (galley.cursor_left_one_character(&self.primary), None)
+            } else if is("f") {
+                (galley.cursor_right_one_character(&self.primary), None)
+            } else {
+                return false;
+            };
+
+            self.primary = new_cursor;
+            self.secondary = new_cursor;
+            self.h_pos = new_h_pos;
+            return true;
+        }
+
+        let (new_cursor, new_h_pos) = match &*shortcut_key {
+            Key::Named(NamedKey::ArrowLeft) => {
+                if event.modifiers.alt || event.modifiers.ctrl {
+                    // alt on mac, ctrl on windows
+                    (ccursor_previous_word(galley, self.primary), None)
+                } else if event.modifiers.mac_cmd {
+                    (galley.cursor_begin_of_row(&self.primary), None)
+                } else {
+                    (galley.cursor_left_one_character(&self.primary), None)
+                }
+            }
+            Key::Named(NamedKey::ArrowRight) => {
+                if event.modifiers.alt || event.modifiers.ctrl {
+                    // alt on mac, ctrl on windows
+                    (ccursor_next_word(galley, self.primary), None)
+                } else if event.modifiers.mac_cmd {
+                    (galley.cursor_end_of_row(&self.primary), None)
+                } else {
+                    (galley.cursor_right_one_character(&self.primary), None)
+                }
+            }
+            Key::Named(NamedKey::ArrowUp) => {
+                if event.modifiers.command {
+                    // mac and windows behavior
+                    (galley.begin(), None)
+                } else {
+                    galley.cursor_up_one_row(&self.primary, self.h_pos)
+                }
+            }
+            Key::Named(NamedKey::ArrowDown) => {
+                if event.modifiers.command {
+                    // mac and windows behavior
+                    (galley.end(), None)
+                } else {
+                    galley.cursor_down_one_row(&self.primary, self.h_pos)
+                }
+            }
+
+            Key::Named(NamedKey::Home) => {
+                if event.modifiers.ctrl {
+                    // windows behavior
+                    (galley.begin(), None)
+                } else {
+                    (galley.cursor_begin_of_row(&self.primary), None)
+                }
+            }
+            Key::Named(NamedKey::End) => {
+                if event.modifiers.ctrl {
+                    // windows behavior
+                    (galley.end(), None)
+                } else {
+                    (galley.cursor_end_of_row(&self.primary), None)
+                }
+            }
+
+            _ => return false,
+        };
+
+        self.primary = new_cursor;
+        if !event.modifiers.shift {
+            self.secondary = new_cursor;
+        }
+        self.h_pos = new_h_pos;
+        true
     }
 }
 
@@ -261,94 +344,3 @@ fn ccursor_from_accesskit_text_position(
 }
 
 // ----------------------------------------------------------------------------
-
-/// Move a text cursor based on keyboard
-fn move_single_cursor(
-    os: OperatingSystem,
-    cursor: &mut CCursor,
-    h_pos: &mut Option<f32>,
-    galley: &Galley,
-    key: &ShortcutKey,
-    modifiers: &Modifiers,
-) {
-    let (new_cursor, new_h_pos) =
-        if os == OperatingSystem::Mac && modifiers.ctrl && !modifiers.shift {
-            let is = |c: &'static str| *key == ShortcutKey::simple(c);
-            if is("a") {
-                (galley.cursor_begin_of_row(cursor), None)
-            } else if is("e") {
-                (galley.cursor_end_of_row(cursor), None)
-            } else if is("p") {
-                galley.cursor_up_one_row(cursor, *h_pos)
-            } else if is("n") {
-                galley.cursor_down_one_row(cursor, *h_pos)
-            } else if is("b") {
-                (galley.cursor_left_one_character(cursor), None)
-            } else if is("f") {
-                (galley.cursor_right_one_character(cursor), None)
-            } else {
-                return;
-            }
-        } else {
-            match &**key {
-                Key::Named(NamedKey::ArrowLeft) => {
-                    if modifiers.alt || modifiers.ctrl {
-                        // alt on mac, ctrl on windows
-                        (ccursor_previous_word(galley, *cursor), None)
-                    } else if modifiers.mac_cmd {
-                        (galley.cursor_begin_of_row(cursor), None)
-                    } else {
-                        (galley.cursor_left_one_character(cursor), None)
-                    }
-                }
-                Key::Named(NamedKey::ArrowRight) => {
-                    if modifiers.alt || modifiers.ctrl {
-                        // alt on mac, ctrl on windows
-                        (ccursor_next_word(galley, *cursor), None)
-                    } else if modifiers.mac_cmd {
-                        (galley.cursor_end_of_row(cursor), None)
-                    } else {
-                        (galley.cursor_right_one_character(cursor), None)
-                    }
-                }
-                Key::Named(NamedKey::ArrowUp) => {
-                    if modifiers.command {
-                        // mac and windows behavior
-                        (galley.begin(), None)
-                    } else {
-                        galley.cursor_up_one_row(cursor, *h_pos)
-                    }
-                }
-                Key::Named(NamedKey::ArrowDown) => {
-                    if modifiers.command {
-                        // mac and windows behavior
-                        (galley.end(), None)
-                    } else {
-                        galley.cursor_down_one_row(cursor, *h_pos)
-                    }
-                }
-
-                Key::Named(NamedKey::Home) => {
-                    if modifiers.ctrl {
-                        // windows behavior
-                        (galley.begin(), None)
-                    } else {
-                        (galley.cursor_begin_of_row(cursor), None)
-                    }
-                }
-                Key::Named(NamedKey::End) => {
-                    if modifiers.ctrl {
-                        // windows behavior
-                        (galley.end(), None)
-                    } else {
-                        (galley.cursor_end_of_row(cursor), None)
-                    }
-                }
-
-                _ => unreachable!(),
-            }
-        };
-
-    *cursor = new_cursor;
-    *h_pos = new_h_pos;
-}
