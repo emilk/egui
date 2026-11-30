@@ -57,3 +57,30 @@ fn pressed_resize_line_is_active() {
     let pixel = image.get_pixel(pixel_pos.x as u32, pixel_pos.y as u32);
     assert_eq!(pixel.0, ACTIVE.to_array());
 }
+
+#[test]
+fn last_resize_line_follows_the_outline_without_edge_margins() {
+    let ctx = egui::Context::default();
+    let mut cell = egui::Rect::NOTHING;
+    let resize_stroke = Stroke::new(1.0, Color32::GREEN);
+    let output = ctx.run_ui(Default::default(), |ui| {
+        ui.visuals_mut().table.resize_stroke = Some(resize_stroke);
+        ui.visuals_mut().table.outer_stroke = Stroke::new(2.0, Color32::RED);
+        TableBuilder::new(ui)
+            .cell_margin(egui::Margin::same(6))
+            .edge_margin(false)
+            .column(Column::initial(50.0).resizable(true))
+            .vscroll(false)
+            .body(|mut body| {
+                body.row(20.0, |mut row| {
+                    row.col(|ui| cell = ui.max_rect());
+                });
+            });
+    });
+    let line = output.shapes.iter().find_map(|s| match s.shape {
+        egui::Shape::LineSegment { points, stroke } if stroke == resize_stroke => Some(points),
+        _ => None,
+    });
+    output.drop_without_applying_deltas();
+    assert_eq!(line, Some([cell.right_top(), cell.right_bottom()]));
+}

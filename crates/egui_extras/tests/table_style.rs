@@ -265,3 +265,53 @@ fn lines_are_between_rows_and_cells() {
     assert_eq!(row_rects[1].size(), row_rects[0].size());
     assert_eq!(row_rects[1].top() - row_rects[0].bottom(), 3.0);
 }
+
+#[test]
+fn heterogeneous_row_line_at_top_of_viewport() {
+    let stroke = Stroke::new(4.0, Color32::RED);
+    let mut harness = Harness::builder()
+        .with_size(vec2(100.0, 60.0))
+        .build_ui(move |ui| {
+            ui.visuals_mut().table.row_stroke = stroke;
+            TableBuilder::new(ui)
+                .cell_margin(Margin::ZERO)
+                .column(Column::exact(50.0))
+                .vertical_scroll_offset(22.0) // Halfway through the first separator.
+                .body(|body| {
+                    body.heterogeneous_rows([20.0, 30.0, 40.0, 50.0].into_iter(), |mut row| {
+                        row.col(|_| {});
+                    });
+                });
+        });
+    harness.run();
+    assert!(harness.output().shapes.iter().any(|s| matches!(s.shape,
+        egui::Shape::LineSegment { points, stroke: line } if line == stroke && points[0].y == s.clip_rect.top()
+    )));
+}
+
+/// A transparent separator still reserves its width.
+#[test]
+fn transparent_separator_reserves_space_without_painting() {
+    let stroke = Stroke::new(5.0, Color32::TRANSPARENT);
+    let mut gap = 0.0;
+    let output = egui::Context::default().run_ui(Default::default(), |ui| {
+        ui.visuals_mut().table.column_stroke = stroke;
+        TableBuilder::new(ui)
+            .columns(Column::exact(20.0), 2)
+            .cell_margin(Margin::ZERO)
+            .vscroll(false)
+            .body(|mut body| {
+                body.row(10.0, |mut row| {
+                    let mut left = egui::Rect::NOTHING;
+                    row.col(|ui| left = ui.max_rect());
+                    row.col(|ui| gap = ui.max_rect().left() - left.right());
+                });
+            });
+    });
+    let painted = output.shapes.iter().any(
+        |s| matches!(s.shape, egui::Shape::LineSegment { stroke: line, .. } if line == stroke),
+    );
+    output.drop_without_applying_deltas();
+    assert_eq!(gap, stroke.width);
+    assert!(!painted);
+}
