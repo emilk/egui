@@ -120,7 +120,10 @@ pub struct Visuals {
     /// A [`crate::Grid`] only uses [`TableStyle::striped`] and [`TableStyle::stripe_fill`].
     pub grid: TableStyle,
 
-    /// How tables look, e.g. `egui_extras::Table`.
+    /// How tables look.
+    ///
+    /// Used by [`egui_extras::Table`](https://docs.rs/egui_extras/latest/egui_extras/struct.Table.html)
+    /// and [`egui_table::Table`](https://docs.rs/egui_table/latest/egui_table/struct.Table.html).
     ///
     /// For [`crate::Grid`], see [`Self::grid`].
     pub table: TableStyle,
