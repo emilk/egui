@@ -446,7 +446,8 @@ impl Grid {
 
     /// Set the spacing between the contents of neighboring cells.
     ///
-    /// This sets [`Self::cell_margin`] to half of `spacing` on each side.
+    /// This sets [`Self::cell_margin`] to half of `spacing` on each side,
+    /// so whichever of the two you call last wins.
     ///
     /// Default: [`crate::style::Spacing::item_spacing`].
     #[inline]
@@ -455,6 +456,9 @@ impl Grid {
     }
 
     /// Set the space around the contents of each cell.
+    ///
+    /// This replaces any earlier [`Self::spacing`], and vice versa:
+    /// whichever of the two you call last wins.
     ///
     /// Default: half of [`crate::style::Spacing::item_spacing`] on each side.
     #[inline]
