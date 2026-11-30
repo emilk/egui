@@ -4,7 +4,7 @@ use egui::accesskit::Role;
 use egui::load::SizedTexture;
 use egui::{
     Align, AtomExt as _, Button, Color32, ColorImage, Direction, DragValue, Event, Grid,
-    IntoAtoms as _, Layout, PointerButton, RangeSlider, Response, RichText, Slider, Stroke,
+    IntoAtoms as _, Layout, Margin, PointerButton, RangeSlider, Response, RichText, Slider, Stroke,
     StrokeKind, TextEdit, TextWrapMode, TextureHandle, TextureOptions, Ui, UiBuilder, Vec2,
     Widget as _, WidgetAtom, include_image,
 };
@@ -254,8 +254,14 @@ fn test_widget_layout(
                     TextWrapMode::Truncate,
                     TextWrapMode::Wrap,
                 ];
+                let column_spacing = (test_size.x * 0.5) as i8;
                 Grid::new("wrapping")
-                    .cell_margin(Vec2::new(test_size.x * 0.25, 2.0))
+                    .cell_margin(Margin {
+                        left: column_spacing / 2,
+                        right: column_spacing - column_spacing / 2,
+                        top: 2,
+                        bottom: 2,
+                    })
                     .show(ui, |ui| {
                         for mode in &modes {
                             ui.label(format!("{mode:?}"));
