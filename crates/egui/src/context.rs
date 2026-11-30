@@ -5020,11 +5020,7 @@ fn flatten_labelled_by(nodes: &mut [(accesskit::NodeId, accesskit::Node)]) {
     let mut flattened: Vec<(usize, Vec<accesskit::NodeId>)> = Vec::new();
 
     for (i, (id, node)) in nodes.iter().enumerate() {
-        let has_chain = node
-            .labelled_by()
-            .iter()
-            .any(|target| get(target).is_some_and(is_link));
-        if !has_chain {
+        if node.labelled_by().is_empty() {
             continue;
         }
 
@@ -5040,7 +5036,17 @@ fn flatten_labelled_by(nodes: &mut [(accesskit::NodeId, accesskit::Node)]) {
                 Some(link) if is_link(link) => {
                     stack.extend(link.labelled_by().iter().rev().copied());
                 }
-                _ => resolved.push(target),
+                Some(_) => resolved.push(target),
+                None => {
+                    // Dangling reference: the labelled-by target has no node in this
+                    // tree update (e.g. it was removed this pass, or `labelled_by` was
+                    // handed an arbitrary id that names no widget). Dropping it here
+                    // avoids a panic in the screen-reader consumer, which follows
+                    // `labelled_by` and unwraps the missing node. See issue #3647.
+                    log::warn!(
+                        "Ignoring `labelled_by` reference to a widget with no accessibility node this pass"
+                    );
+                }
             }
         }
         flattened.push((i, resolved));
@@ -5493,5 +5499,59 @@ mod test {
         let content_rect = content_rect_after_pass(&ctx, crate::vec2(123.0, 45.0));
 
         assert_eq!(content_rect.size(), crate::vec2(800.0, 600.0));
+    }
+
+    /// Regression test for #3647: a `labelled_by` reference to an id that has no
+    /// accessibility node in this pass (e.g. the labelled widget was removed
+    /// between passes) must be dropped with a warning, not panic in the
+    /// screen-reader consumer that unwraps the missing node.
+    #[test]
+    fn flatten_labelled_by_drops_dangling_reference() {
+        use accesskit::{Node, NodeId, Role};
+
+        let labelled_id = NodeId::from(1u64);
+        let missing_id = NodeId::from(2u64); // No node with this id in `nodes`.
+
+        // A text-less number field that is labelled by a widget which no longer
+        // has an accessibility node this pass.
+        let mut number_field = Node::new(Role::NumberInput);
+        number_field.set_labelled_by(vec![missing_id]);
+
+        let mut nodes = vec![(labelled_id, number_field)];
+
+        // Must not panic even though `missing_id` names no node.
+        super::flatten_labelled_by(&mut nodes);
+
+        // The dangling reference was dropped, leaving the field unlabelled.
+        assert!(nodes[0].1.labelled_by().is_empty());
+    }
+
+    /// Regression test for #3647: a `labelled_by` chain that resolves to a real
+    /// labelled node must still be flattened to point at that node directly.
+    #[test]
+    fn flatten_labelled_by_resolves_chain_to_real_label() {
+        use accesskit::{Node, NodeId, Role};
+
+        let link_id = NodeId::from(1u64);
+        let label_id = NodeId::from(2u64);
+        let field_id = NodeId::from(3u64);
+
+        // `link` has no name of its own, only a `labelled_by` to `label`.
+        let mut link = Node::new(Role::GenericContainer);
+        link.set_labelled_by(vec![label_id]);
+
+        // `label` carries the actual name.
+        let mut label = Node::new(Role::Label);
+        label.set_value("Volume");
+
+        // `field` is labelled by `link`, so it should resolve through to `label`.
+        let mut field = Node::new(Role::NumberInput);
+        field.set_labelled_by(vec![link_id]);
+
+        let mut nodes = vec![(link_id, link), (label_id, label), (field_id, field)];
+
+        super::flatten_labelled_by(&mut nodes);
+
+        assert_eq!(nodes[2].1.labelled_by(), &[label_id]);
     }
 }
