@@ -14,7 +14,7 @@ impl KeyVariant {
             Self::Logical(logical) => *logical == key.logical,
             Self::Physical(a) if let Some(b) = &key.physical => a == b,
             Self::Physical(_) => false,
-            Self::Shortcut(shortcut) => *shortcut == key.shortcut_key(),
+            Self::Shortcut(shortcut) => key.matches_shortcut_key(shortcut),
         }
     }
 }

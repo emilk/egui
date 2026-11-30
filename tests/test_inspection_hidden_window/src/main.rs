@@ -187,7 +187,7 @@ impl eframe::App for App {
             );
 
             ui.add_space(8.0);
-            let pressed_m = ui.input(|i| i.key_pressed(egui::Key::character("m")));
+            let pressed_m = ui.input(|i| i.key_pressed(egui::ShortcutKey::simple("m")));
             if ui
                 .button(format!("Minimize for {HIDE_SECONDS} s (or press M)"))
                 .clicked()

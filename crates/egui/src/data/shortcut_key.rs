@@ -2,15 +2,15 @@ use core::ops::{Deref, DerefMut};
 
 use smol_str::StrExt as _;
 
-use crate::{Key, NamedKey, PhysicalKey, data::FullKey};
+use crate::{Key, KeyEvent, Modifiers, NamedKey, PhysicalKey, data::FullKey};
 
 /// A key used to match keyboard shortcuts.
 ///
-/// [`FullKey::shortcut_key`] and [`Key::shortcut_key`] use the logical key for named keys
-/// and ASCII characters, or the physical key's US QWERTY equivalent for other characters
-/// when available. Character values are lowercased.
-///
-/// Platform differences in logical keys can affect shortcut matching; see [`Key`].
+/// Character values are lowercased. A shortcut can match the logical key, the
+/// unmodified key, or, for some keys, the US QWERTY key at the same position.
+/// For example, `Shift+=` on a US layout can match `"+"` or `"="`.
+/// See [`KeyEvent::matches_shortcut`] for the matching rules and [`Key`] for
+/// platform differences.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Deserialize, serde::Serialize))]
 #[repr(transparent)]
@@ -66,29 +66,94 @@ impl ShortcutKeyExt for NamedKey {
 }
 
 impl FullKey {
-    /// The key to use when matching keyboard shortcuts.
+    /// The key to use for layout-independent shortcut matching.
     ///
-    /// See [`Key::shortcut_key`] for more detail.
+    /// Uses [`Key::shortcut_key`] on [`Self::unmodified`] if known, or
+    /// [`Self::logical`] otherwise. See [`Self::matches_shortcut_key`] for other matches.
     pub fn shortcut_key(&self) -> ShortcutKey {
-        self.logical.shortcut_key(self.physical)
+        self.unmodified
+            .as_ref()
+            .unwrap_or(&self.logical)
+            .shortcut_key(self.physical)
+    }
+
+    /// Whether `shortcut_key` matches this key, ignoring modifiers.
+    ///
+    /// Matches any of:
+    /// - [`Self::logical`], e.g. `"+"` for `Shift+=` on a US layout.
+    /// - [`Self::unmodified`], e.g. `"="` for `Shift+=`.
+    /// - [`Self::shortcut_key`], e.g. `";"` for `"ö"` on a German layout.
+    ///
+    /// Use [`KeyEvent::matches_shortcut`] to also check modifiers.
+    pub fn matches_shortcut_key(&self, shortcut_key: &ShortcutKey) -> bool {
+        ShortcutKey::new(self.logical.clone()) == *shortcut_key
+            || self.is_unmodified_key(shortcut_key)
+    }
+
+    fn unmodified_shortcut_key(&self) -> Option<ShortcutKey> {
+        self.unmodified.clone().map(ShortcutKey::new)
+    }
+
+    /// Whether `shortcut_key` matches the unmodified key or its US-layout equivalent.
+    fn is_unmodified_key(&self, shortcut_key: &ShortcutKey) -> bool {
+        self.unmodified_shortcut_key().as_ref() == Some(shortcut_key)
+            || self.shortcut_key() == *shortcut_key
+    }
+}
+
+impl KeyEvent {
+    /// Whether this event matches a shortcut's modifiers and key.
+    ///
+    /// [`Modifiers::matches_logically`] ignores extra Shift and Alt modifiers.
+    /// See [`FullKey::matches_shortcut_key`] for key matching.
+    ///
+    /// Exception: if Shift changed the key (see [`FullKey::unmodified`]), a shortcut
+    /// naming the unmodified key must include Shift. For example, `Cmd+Shift+=`
+    /// on a US layout matches `Cmd` + `"+"` and `Cmd+Shift` + `"="`, but not `Cmd` + `"="`.
+    pub fn matches_shortcut(&self, modifiers: Modifiers, shortcut_key: &ShortcutKey) -> bool {
+        if !self.modifiers.matches_logically(modifiers) {
+            return false;
+        }
+
+        let logical = ShortcutKey::new(self.key.logical.clone());
+        if logical == *shortcut_key {
+            return true;
+        }
+
+        // Shift only changes the case of letters, which `ShortcutKey` ignores.
+        let shift_changed_key = self.modifiers.shift
+            && self
+                .key
+                .unmodified_shortcut_key()
+                .is_some_and(|unmodified| unmodified != logical);
+        if shift_changed_key && !modifiers.shift {
+            return false;
+        }
+
+        self.key.is_unmodified_key(shortcut_key)
     }
 }
 
 impl Key {
-    /// The key to use when matching keyboard shortcuts.
+    /// The layout-independent key to use when matching keyboard shortcuts.
     ///
     /// Named keys and ASCII characters use the logical key (`self`),
     /// so shortcuts follow the user's layout (e.g. `Cmd+Z` on AZERTY or Dvorak).
     ///
-    /// Non-ASCII characters (e.g. `"я"` on a Russian layout) use the character the physical key
-    /// produces on a US layout instead (see [`PhysicalKey::us_layout_character`]),
-    /// so that `Ctrl+Z` works on non-Latin layouts too.
-    /// If no US-layout character is available for the physical key, the logical key is used.
-    /// The result is lowercased. On the web, modifiers can affect the logical key and therefore
-    /// shortcut matching; see [`Key`].
+    /// The following keys use the character the physical key produces on a US layout instead
+    /// (see [`PhysicalKey::us_layout_character`]), if there is one:
+    /// - Non-ASCII characters (e.g. `"я"` on a Russian layout),
+    ///   so that `Ctrl+Z` works on non-Latin layouts too.
+    /// - Other characters on the digit keys (e.g. `"&"` on AZERTY, where `1` needs Shift),
+    ///   so that `Ctrl+1` works without Shift.
+    /// - [`NamedKey::Dead`] and [`NamedKey::Unidentified`]
+    ///   (e.g. the `` ` `` key on a US International layout).
+    ///
+    /// The result is lowercased. Modifiers can affect the logical key (see [`Key`]),
+    /// which is why [`FullKey::shortcut_key`] prefers [`FullKey::unmodified`].
     ///
     /// ```
-    /// # use egui::{Key, KeyCode, PhysicalKey, ShortcutKey};
+    /// # use egui::{Key, KeyCode, NamedKey, PhysicalKey, ShortcutKey};
     /// let physical_key = Some(PhysicalKey::Code(KeyCode::KeyZ));
     /// assert_eq!(Key::character("я").shortcut_key(physical_key), ShortcutKey::simple("z"));
     /// assert_eq!(Key::character("Z").shortcut_key(physical_key), ShortcutKey::simple("z"));
@@ -96,19 +161,31 @@ impl Key {
     /// // AZERTY: the physical `KeyW` key types "z", so this is `Cmd+Z`.
     /// let physical_key = Some(PhysicalKey::Code(KeyCode::KeyW));
     /// assert_eq!(Key::character("z").shortcut_key(physical_key), ShortcutKey::simple("z"));
+    ///
+    /// // AZERTY: the physical `Digit1` key types "&".
+    /// let physical_key = Some(PhysicalKey::Code(KeyCode::Digit1));
+    /// assert_eq!(Key::character("&").shortcut_key(physical_key), ShortcutKey::simple("1"));
+    ///
+    /// let physical_key = Some(PhysicalKey::Code(KeyCode::Backquote));
+    /// assert_eq!(Key::Named(NamedKey::Dead).shortcut_key(physical_key), ShortcutKey::simple("`"));
     /// ```
     pub fn shortcut_key(&self, physical_key: Option<PhysicalKey>) -> ShortcutKey {
-        match self {
-            Self::Character(character)
-                if !character.is_ascii()
-                    && let Some(us_character) =
-                        physical_key.and_then(PhysicalKey::us_layout_character) =>
-            {
+        if let Some(us_character) = physical_key.and_then(PhysicalKey::us_layout_character) {
+            let is_digit = |s: &str| matches!(s.as_bytes(), [b] if b.is_ascii_digit());
+            let use_us_layout = match self {
+                Self::Character(character) => {
+                    !character.is_ascii() || (is_digit(us_character) && !is_digit(character))
+                }
+                Self::Named(named_key) => {
+                    matches!(named_key, NamedKey::Dead | NamedKey::Unidentified)
+                }
+            };
+            if use_us_layout {
                 // Safe to directly construct, since us_layout_character always returns lowercase.
-                ShortcutKey(Self::character(us_character))
+                return ShortcutKey(Self::character(us_character));
             }
-            key => ShortcutKey::new(key.clone()),
         }
+        ShortcutKey::new(self.clone())
     }
 }
 

@@ -1102,8 +1102,7 @@ impl State {
             // layout. (This value is `KeyCode::KeyW` for the Z key on an AZERTY layout.)
             physical_key,
 
-            // Keypad keys retain their modifier-sensitive meaning (notably Num Lock).
-            // Other keys use `logical_key_without_modifiers`.
+            // The key with modifiers applied, e.g. `+` for `Shift+=` on a US layout.
             logical_key: winit_logical_key,
 
             text,
@@ -1119,9 +1118,9 @@ impl State {
 
         let physical_key = physical_key_from_winit(*physical_key);
 
-        let logical_key = key_from_winit_location(*location, winit_logical_key, || {
-            logical_key_without_modifiers(event)
-        });
+        let logical_key = key_from_winit_key(winit_logical_key);
+        let unmodified_key =
+            unmodified_key_from_winit(*location, || logical_key_without_modifiers(event));
 
         // Helpful logging to enable when adding new key support
         log::trace!(
@@ -1132,7 +1131,11 @@ impl State {
             physical_key
         );
 
-        let key = egui::FullKey::new(logical_key, physical_key);
+        let key = egui::FullKey {
+            logical: logical_key,
+            unmodified: unmodified_key,
+            physical: physical_key,
+        };
         if key.is_identified() {
             if pressed && self.clipboard_shortcuts {
                 // On non-Latin layouts, clipboard shortcuts use the physical keys
@@ -1591,51 +1594,37 @@ fn translate_mouse_button(button: winit::event::MouseButton) -> Option<egui::Poi
     }
 }
 
-/// Keep Num Lock's effect on keypad keys, but ignore modifiers for other keys.
-fn key_from_winit_location(
+/// The logical key without modifiers, if the platform reports it.
+///
+/// Returns `None` for keypad keys to preserve Num Lock: ignoring it could turn
+/// `1` into `End` and incorrectly match a shortcut.
+fn unmodified_key_from_winit(
     location: winit::keyboard::KeyLocation,
-    logical: &winit::keyboard::Key,
-    without_modifiers: impl FnOnce() -> winit::keyboard::Key,
-) -> egui::Key {
+    without_modifiers: impl FnOnce() -> Option<winit::keyboard::Key>,
+) -> Option<egui::Key> {
     if location == winit::keyboard::KeyLocation::Numpad {
-        key_from_winit_key(logical)
+        None
     } else {
-        key_from_winit_key(&without_modifiers())
+        without_modifiers().as_ref().map(key_from_winit_key)
     }
 }
 
 #[test]
-fn numpad_key_preserves_num_lock() {
+fn numpad_keys_have_no_unmodified_key() {
     use winit::keyboard::{Key, KeyLocation, NamedKey};
 
-    for (character, navigation) in [("1", NamedKey::End), (".", NamedKey::Delete)] {
-        let numeric = Key::Character(character.into());
-        let navigation = Key::Named(navigation);
-        assert_eq!(
-            key_from_winit_location(KeyLocation::Numpad, &numeric, || navigation.clone()),
-            egui::Key::character(character)
-        );
-        assert_eq!(
-            key_from_winit_location(KeyLocation::Numpad, &navigation, || navigation.clone()),
-            key_from_winit_key(&navigation)
-        );
-    }
-
+    let end = || Some(Key::Named(NamedKey::End));
+    assert_eq!(unmodified_key_from_winit(KeyLocation::Numpad, end), None);
     assert_eq!(
-        key_from_winit_location(KeyLocation::Standard, &Key::Character("!".into()), || {
-            Key::Character("1".into())
-        }),
-        egui::Key::character("1")
+        unmodified_key_from_winit(KeyLocation::Standard, end),
+        Some(egui::Key::Named(egui::NamedKey::End))
     );
 }
 
-/// The logical key of `event` without modifiers on platforms that provide it.
+/// The logical key without modifiers, if the platform provides it.
 ///
-/// For example, on a US layout `Shift+A` is `"a"` and `Shift+1` is `"1"`.
-/// The resulting text, which depends on modifiers, is sent separately as [`egui::Event::Text`].
-///
-/// On platforms without `key_without_modifiers` (including Android, iOS, and web),
-/// this falls back to [`winit::event::KeyEvent::logical_key`], which may include modifier effects.
+/// On a US layout, `Shift+A` is `"a"` and `Shift+1` is `"1"`.
+/// Returns `None` without `key_without_modifiers`, including on Android and iOS.
 #[cfg(any(
     target_os = "windows",
     target_os = "macos",
@@ -1652,9 +1641,13 @@ fn numpad_key_preserves_num_lock() {
         ))
     )
 ))]
-fn logical_key_without_modifiers(event: &winit::event::KeyEvent) -> winit::keyboard::Key {
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "returns `None` on platforms without `key_without_modifiers`"
+)]
+fn logical_key_without_modifiers(event: &winit::event::KeyEvent) -> Option<winit::keyboard::Key> {
     use winit::platform::modifier_supplement::KeyEventExtModifierSupplement as _;
-    event.key_without_modifiers()
+    Some(event.key_without_modifiers())
 }
 
 /// `winit::platform::modifier_supplement` is unavailable on this target/feature set.
@@ -1674,8 +1667,8 @@ fn logical_key_without_modifiers(event: &winit::event::KeyEvent) -> winit::keybo
         ))
     )
 )))]
-fn logical_key_without_modifiers(event: &winit::event::KeyEvent) -> winit::keyboard::Key {
-    event.logical_key.clone()
+fn logical_key_without_modifiers(_event: &winit::event::KeyEvent) -> Option<winit::keyboard::Key> {
+    None
 }
 
 /// Keys egui can't represent become [`egui::NamedKey::Unidentified`].

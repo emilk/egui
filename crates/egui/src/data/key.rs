@@ -5,17 +5,17 @@ use smol_str::SmolStr;
 
 /// A logical keyboard key.
 ///
-/// Character keys depend on the integration and platform:
+/// Character keys include modifiers: on a US layout, `Shift+A` reports `"A"`
+/// and `Shift+1` reports `"!"`. To match regardless of Shift or Caps Lock, use
+/// [`crate::ShortcutKey`] or [`crate::PhysicalKey`].
 ///
-/// - On supported desktop platforms, `egui-winit` reports the logical key without modifiers.
-///   For example, `Shift+A` reports `"a"` and `Shift+1` reports `"1"` on a US layout.
-/// - `eframe` on the web uses [`KeyboardEvent.key`](https://developer.mozilla.org/en-US/docs/Web/API/KeyboardEvent/key).
-///   Browsers do not generally provide the logical key without modifiers. Character values are
-///   lowercased, so `Shift+A` reports `"a"`, but `Shift+1` reports `"!"` on a US layout,
-///   and `Option+A` on macOS reports `"å"`.
-/// - Other integrations and platforms may report different values, including modifier effects.
+/// - On supported desktop platforms, `egui-winit` also reports the unmodified key
+///   (`"a"` and `"1"`) as [`crate::FullKey::unmodified`].
+/// - On the web, `eframe` uses [`KeyboardEvent.key`](https://developer.mozilla.org/en-US/docs/Web/API/KeyboardEvent/key).
+///   Browsers generally do not provide the unmodified key.
+/// - Other integrations and platforms may report different values.
 ///
-/// This affects logical key queries and shortcuts; lowercasing cannot undo every modifier.
+/// See [`crate::KeyEvent::matches_shortcut`] for shortcut matching.
 /// The text produced by a key press is sent separately as [`crate::Event::Text`].
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Deserialize, serde::Serialize))]

@@ -417,7 +417,7 @@ impl InputState {
                         }
                     } else if let Some(held) = held {
                         // Report the release with the key as it was pressed,
-                        // in case the logical key changed in between (e.g. `Shift` was pressed on web).
+                        // in case the logical key changed in between (e.g. `Shift` was pressed).
                         *key = keys_down.remove(held);
                     }
                 }
@@ -715,7 +715,7 @@ impl InputState {
     /// The key variant determines how each press is matched:
     /// - [`KeyVariant::Logical`] compares logical keys exactly, including character case.
     /// - [`KeyVariant::Physical`] compares physical keys when available.
-    /// - [`KeyVariant::Shortcut`] compares against the event's [`FullKey::shortcut_key`].
+    /// - [`KeyVariant::Shortcut`] uses [`KeyEvent::matches_shortcut`].
     ///
     /// Logical keys may depend on modifiers and platform; see [`crate::Key`].
     ///
@@ -734,12 +734,14 @@ impl InputState {
 
         self.events.retain(|event| {
             let is_match = match event {
-                Event::Key(KeyEvent {
-                    key: ev_key,
-                    modifiers: ev_mods,
-                    pressed: true,
-                    ..
-                }) => ev_mods.matches_logically(modifiers) && key.equivalent(ev_key),
+                Event::Key(event @ KeyEvent { pressed: true, .. }) => match &key {
+                    KeyVariant::Shortcut(shortcut_key) => {
+                        event.matches_shortcut(modifiers, shortcut_key)
+                    }
+                    key => {
+                        event.modifiers.matches_logically(modifiers) && key.equivalent(&event.key)
+                    }
+                },
                 _ => false,
             };
 
@@ -769,6 +771,7 @@ impl InputState {
     /// Check if the given shortcut has been pressed.
     ///
     /// If so, `true` is returned and the key pressed is consumed, so that this will only return `true` once.
+    /// See [`KeyEvent::matches_shortcut`] for matching rules.
     ///
     /// This uses [`Modifiers::matches_logically`] to match modifiers,
     /// meaning extra Shift and Alt modifiers are ignored.

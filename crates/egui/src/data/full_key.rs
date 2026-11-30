@@ -9,12 +9,20 @@ pub struct FullKey {
     /// The logical key, heeding the active keymap -- for instance, if the user has a Dvorak
     /// keyboard layout, it will be taken into account.
     ///
-    /// Character keys may also depend on modifiers, depending on the platform and integration.
+    /// Includes modifiers: on a US layout, `Shift+1` is `"!"` and `Shift+A` is `"A"`.
     /// See [`Key`] for details.
     ///
     /// [`NamedKey::Unidentified`] if the integration couldn't determine the logical key
     /// (but it may still know the [`Self::physical`] key).
     pub logical: Key,
+
+    /// The logical key without modifiers, if known.
+    ///
+    /// For example, `Shift+=` on a US layout has logical key `"+"` and unmodified key `"="`.
+    /// Shortcuts can match either; see [`crate::KeyEvent::matches_shortcut`].
+    ///
+    /// `None` on platforms that only report the modified key, such as the web.
+    pub unmodified: Option<Key>,
 
     /// The physical key, corresponding to the actual position on the keyboard.
     ///
@@ -27,7 +35,17 @@ pub struct FullKey {
 impl FullKey {
     #[inline]
     pub fn new(logical: Key, physical: Option<PhysicalKey>) -> Self {
-        Self { logical, physical }
+        Self {
+            logical,
+            unmodified: None,
+            physical,
+        }
+    }
+
+    #[inline]
+    pub fn with_unmodified(mut self, unmodified: Key) -> Self {
+        self.unmodified = Some(unmodified);
+        self
     }
 
     #[inline]
@@ -47,15 +65,22 @@ impl FullKey {
 
     /// Whether these keys refer to the same keyboard key.
     ///
-    /// Compares physical keys if both are known; otherwise compares logical keys.
-    /// egui uses this to pair releases with presses when the logical key changes in between,
-    /// for example when Shift changes a number key into a symbol on the web.
-    /// If a physical key is unavailable and the logical key changes, the pair cannot be matched.
+    /// Compares physical keys if both are known; otherwise compares logical keys,
+    /// ignoring letter case. egui uses this to pair releases with presses when the
+    /// logical key changes, for example when Shift changes a number into a symbol.
+    /// Without a physical key, changes other than letter case cannot be matched.
     #[inline]
     pub fn is_same_key(&self, other: &Self) -> bool {
         match (self.physical, other.physical) {
             (Some(a), Some(b)) => a == b,
-            _ => self.logical == other.logical,
+            _ => match (&self.logical, &other.logical) {
+                // Shift and Caps Lock change the case of a letter key, but not which key it is.
+                (Key::Character(a), Key::Character(b)) => a
+                    .chars()
+                    .flat_map(char::to_lowercase)
+                    .eq(b.chars().flat_map(char::to_lowercase)),
+                (a, b) => a == b,
+            },
         }
     }
 }
@@ -74,10 +99,7 @@ impl PartialEq<NamedKey> for FullKey {
 
 impl From<Key> for FullKey {
     fn from(logical: Key) -> Self {
-        Self {
-            logical,
-            physical: None,
-        }
+        Self::new(logical, None)
     }
 }
 
