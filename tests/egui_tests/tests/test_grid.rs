@@ -77,7 +77,7 @@ fn grid_stripes_stay_inside_the_grid() {
     for _ in 0..2 {
         let output = ctx.run_ui(Default::default(), |ui| {
             grid_rect = egui::Grid::new("grid")
-                .with_row_color(|_row, style| Some(style.visuals.table_stripe_fill()))
+                .with_row_color(|_row, style| Some(style.visuals.grid_stripe_fill()))
                 .show(ui, |ui| {
                     for _ in 0..3 {
                         ui.label("a");
@@ -92,7 +92,7 @@ fn grid_stripes_stay_inside_the_grid() {
         output.drop_without_applying_deltas();
     }
 
-    let stripe_fill = ctx.global_style().visuals.table_stripe_fill();
+    let stripe_fill = ctx.global_style().visuals.grid_stripe_fill();
     let stripes: Vec<egui::Rect> = shapes
         .iter()
         .filter_map(|clipped| match &clipped.shape {
