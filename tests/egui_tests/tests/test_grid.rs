@@ -68,47 +68,6 @@ fn grid_edge_margin() {
     assert_eq!(size(Some(egui::Vec2b::TRUE)), cells + inner + margin);
 }
 
-/// The row colors don't cover the cell margins that stick out of the grid.
-#[test]
-fn grid_stripes_stay_inside_the_grid() {
-    let ctx = egui::Context::default();
-    let mut grid_rect = egui::Rect::NOTHING;
-    let mut shapes = vec![];
-    for _ in 0..2 {
-        let output = ctx.run_ui(Default::default(), |ui| {
-            grid_rect = egui::Grid::new("grid")
-                .with_row_color(|_row, style| Some(style.visuals.grid_stripe_fill()))
-                .show(ui, |ui| {
-                    for _ in 0..3 {
-                        ui.label("a");
-                        ui.label("b");
-                        ui.end_row();
-                    }
-                })
-                .response
-                .rect;
-        });
-        shapes = output.shapes.clone();
-        output.drop_without_applying_deltas();
-    }
-
-    let stripe_fill = ctx.global_style().visuals.grid_stripe_fill();
-    let stripes: Vec<egui::Rect> = shapes
-        .iter()
-        .filter_map(|clipped| match &clipped.shape {
-            egui::Shape::Rect(rect) if rect.fill == stripe_fill => Some(rect.rect),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(stripes.len(), 3);
-    for stripe in stripes {
-        assert!(
-            grid_rect.contains_rect(stripe),
-            "{stripe:?} sticks out of {grid_rect:?}"
-        );
-    }
-}
-
 /// The deprecated `Grid::spacing` keeps the total space between cells, also when it is odd.
 #[test]
 #[expect(deprecated)]

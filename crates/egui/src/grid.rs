@@ -92,12 +92,6 @@ pub(crate) struct GridLayout {
     /// Space around the contents of each cell.
     cell_margin: Margin,
 
-    /// The margins of the edge cells that stick out of the grid, from [`Grid::edge_margin`].
-    outside: Margin,
-
-    /// The first row, from [`Grid::start_row`].
-    start_row: usize,
-
     /// The minimum size of the contents of a cell, excluding the cell margin.
     min_cell_size: Vec2,
 
@@ -142,8 +136,6 @@ impl GridLayout {
 
             num_columns: None,
             cell_margin: ui.visuals().grid.cell_margin,
-            outside: Margin::ZERO,
-            start_row: 0,
             min_cell_size: ui.spacing().interact_size,
             max_cell_size: Vec2::INFINITY,
             color_picker: None,
@@ -291,22 +283,16 @@ impl GridLayout {
         let Some(height) = self.prev_state.row_height(self.row) else {
             return;
         };
-        // Paint background for coming row:
+        // Paint background for coming row.
+        // It covers the contents of the cells, half the space to the neighboring rows,
+        // and a bit more on the sides. This may stick out of the grid.
         let margin = self.cell_margin.sum();
         let outer_size = Vec2::new(self.prev_state.outer_width(margin.x), height + margin.y);
+        let content_rect = Rect::from_min_size(cursor.min, outer_size) - self.cell_margin;
+        let rect = content_rect.expand2(0.5 * margin.y * Vec2::Y);
+        let rect = rect.expand2(2.0 * Vec2::X); // HACK: just looks better with some spacing on the sides
 
-        // With `edge_margin` off, the outer margins of the edge cells stick out of the grid.
-        // Don't paint those. (With `edge_margin` on, `outside` is zero.)
-        let mut outside = self.outside;
-        if self.row != self.start_row {
-            outside.top = 0;
-        }
-        if self.row + 1 != self.prev_state.row_heights.len() {
-            outside.bottom = 0;
-        }
-        let rect = Rect::from_min_size(cursor.min, outer_size) - outside;
-
-        painter.rect_filled(rect, 0.0, row_color);
+        painter.rect_filled(rect, 2.0, row_color);
     }
 
     pub(crate) fn end_row(&mut self, cursor: &mut Rect, painter: &Painter) {
@@ -562,8 +548,6 @@ impl Grid {
                         min_cell_size: vec2(min_col_width, min_row_height),
                         max_cell_size,
                         cell_margin,
-                        outside,
-                        start_row,
                         row: start_row,
                         ..GridLayout::new(ui, id, prev_state)
                     };
