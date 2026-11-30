@@ -316,7 +316,7 @@ impl<'a> TableBuilder<'a> {
         self
     }
 
-    /// Enable striped row background for improved readability.
+    /// Give odd rows a striped background, for improved readability.
     ///
     /// Default is whatever is in [`egui::style::TableStyle::striped`].
     #[inline]
