@@ -55,7 +55,7 @@ fn grid_edge_margin() {
         size
     };
 
-    let margin = egui::style::TableStyle::default().cell_margin.sum();
+    let margin = egui::style::TableStyle::GRID.cell_margin.sum();
     let cells = egui::vec2(60.0, 10.0);
     let inner = egui::vec2(margin.x, 0.0); // Between the two columns
     let default = size(None);
