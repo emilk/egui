@@ -952,8 +952,6 @@ impl Table<'_> {
             }
         });
 
-        let bottom = ui.min_rect().bottom();
-
         // The column widths are inner widths: add the cell margins and the lines.
         let margin_x = ui.visuals().table.cell_margin.sum().x;
 
@@ -966,9 +964,8 @@ impl Table<'_> {
         let table_rect = Rect::from_x_y_ranges(
             cursor_position.x..=cursor_position.x + table_width,
             table_top..=body_bottom.at_most(visible_body.bottom()),
-        );
-        // Around the space the table takes up, inside the margins that stick out:
-        paint_table_outline(ui, table_rect - outside);
+        ) - outside;
+        paint_table_outline(ui, table_rect);
 
         let mut x = cursor_position.x;
         for (i, column_width) in state.column_widths.iter_mut().enumerate() {
@@ -1012,13 +1009,13 @@ impl Table<'_> {
             } else if column_is_resizable {
                 let resize_id = column_resize_id(state_id, i);
 
-                // In the middle of the gap between this column and the next:
-                let line_x = x + 0.5
-                    * columns
-                        .get(i + 1)
-                        .map_or(0.0, |next| next.separator_left.width());
-                let mut p0 = egui::pos2(line_x, table_top);
-                let mut p1 = egui::pos2(line_x, bottom);
+                let line_x = if let Some(next) = columns.get(i + 1) {
+                    x + 0.5 * next.separator_left.width()
+                } else {
+                    table_rect.right()
+                };
+                let mut p0 = egui::pos2(line_x, table_rect.top());
+                let mut p1 = egui::pos2(line_x, table_rect.bottom());
                 let line_rect = egui::Rect::from_min_max(p0, p1)
                     .expand(ui.style().interaction.resize_grab_radius_side);
 
