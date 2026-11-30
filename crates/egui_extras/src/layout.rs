@@ -61,8 +61,10 @@ impl TableRowPosition {
 pub(crate) enum ColumnSeparator {
     #[default]
     None,
+
     /// Painted for each cell, using the row's column stroke color.
     Fixed(f32),
+
     /// Painted once for the full table height, with interaction feedback.
     Resize(f32),
 }
