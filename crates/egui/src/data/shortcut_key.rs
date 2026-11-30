@@ -2,7 +2,7 @@ use core::ops::{Deref, DerefMut};
 
 use smol_str::StrExt as _;
 
-use crate::{Key, KeyEvent, KeyLocation, Modifiers, NamedKey, PhysicalKey, data::FullKey};
+use crate::{Key, KeyEvent, KeyLocation, KeyboardShortcut, NamedKey, PhysicalKey, data::FullKey};
 
 /// A key used to match keyboard shortcuts.
 ///
@@ -125,13 +125,13 @@ impl KeyEvent {
     /// Exception: if Shift changed the key (see [`FullKey::unmodified`]), a shortcut
     /// naming the unmodified key must include Shift. For example, `Cmd+Shift+=`
     /// on a US layout matches `Cmd` + `"+"` and `Cmd+Shift` + `"="`, but not `Cmd` + `"="`.
-    pub fn matches_shortcut(&self, modifiers: Modifiers, shortcut_key: &ShortcutKey) -> bool {
-        if !self.modifiers.matches_logically(modifiers) {
+    pub fn matches_shortcut(&self, shortcut: &KeyboardShortcut) -> bool {
+        if !self.modifiers.matches_logically(shortcut.modifiers) {
             return false;
         }
 
         let logical = ShortcutKey::new(self.key.logical.clone());
-        if logical == *shortcut_key {
+        if logical == shortcut.shortcut_key {
             return true;
         }
 
@@ -141,11 +141,11 @@ impl KeyEvent {
                 .key
                 .unmodified_shortcut_key()
                 .is_some_and(|unmodified| unmodified != logical);
-        if shift_changed_key && !modifiers.shift {
+        if shift_changed_key && !shortcut.modifiers.shift {
             return false;
         }
 
-        self.key.is_unmodified_key(shortcut_key)
+        self.key.is_unmodified_key(&shortcut.shortcut_key)
     }
 }
 

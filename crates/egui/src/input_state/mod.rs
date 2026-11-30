@@ -735,9 +735,8 @@ impl InputState {
         self.events.retain(|event| {
             let is_match = match event {
                 Event::Key(event @ KeyEvent { pressed: true, .. }) => match &key {
-                    KeyVariant::Shortcut(shortcut_key) => {
-                        event.matches_shortcut(modifiers, shortcut_key)
-                    }
+                    KeyVariant::Shortcut(shortcut_key) => event
+                        .matches_shortcut(&KeyboardShortcut::new(modifiers, shortcut_key.clone())),
                     key => {
                         event.modifiers.matches_logically(modifiers) && key.equivalent(&event.key)
                     }

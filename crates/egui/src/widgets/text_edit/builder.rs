@@ -1329,15 +1329,10 @@ fn events(
                 }
                 Some(CursorMutation::Selection(CCursorRange::one(ccursor)))
             }
-            Event::Key(crate::KeyEvent {
-                key,
-                pressed: true,
-                modifiers,
-                ..
-            }) if return_key.as_ref().is_some_and(|return_key| {
-                key.shortcut_key() == return_key.shortcut_key
-                    && modifiers.matches_logically(return_key.modifiers)
-            }) =>
+            Event::Key(event @ crate::KeyEvent { pressed: true, .. })
+                if return_key
+                    .as_ref()
+                    .is_some_and(|return_key| event.matches_shortcut(return_key)) =>
             {
                 if multiline {
                     let mut ccursor = text.delete_selected(&cursor_range);
@@ -1350,15 +1345,20 @@ fn events(
                 }
             }
 
-            Event::Key(crate::KeyEvent {
-                key,
-                pressed: true,
-                modifiers,
-                ..
-            }) if (modifiers.matches_logically(Modifiers::COMMAND)
-                && key.shortcut_key() == ShortcutKey::simple("y"))
-                || (modifiers.matches_logically(Modifiers::SHIFT | Modifiers::COMMAND)
-                    && key.shortcut_key() == ShortcutKey::simple("z")) =>
+            Event::Key(
+                event @ crate::KeyEvent {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                },
+            ) if event.matches_shortcut(&KeyboardShortcut::new(
+                Modifiers::COMMAND,
+                ShortcutKey::simple("y"),
+            )) || event.matches_shortcut(&KeyboardShortcut::new(
+                Modifiers::COMMAND | Modifiers::SHIFT,
+                ShortcutKey::simple("z"),
+            )) =>
             {
                 if let Some((redo_ccursor_range, redo_txt)) = state
                     .undoer
@@ -1372,13 +1372,17 @@ fn events(
                 }
             }
 
-            Event::Key(crate::KeyEvent {
-                key,
-                pressed: true,
-                modifiers,
-                ..
-            }) if modifiers.matches_logically(Modifiers::COMMAND)
-                && key.shortcut_key() == ShortcutKey::simple("z") =>
+            Event::Key(
+                event @ crate::KeyEvent {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                },
+            ) if event.matches_shortcut(&KeyboardShortcut::new(
+                Modifiers::COMMAND,
+                ShortcutKey::simple("z"),
+            )) =>
             {
                 if let Some((undo_ccursor_range, undo_txt)) = state
                     .undoer
