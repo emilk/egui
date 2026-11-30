@@ -598,6 +598,14 @@ impl<'atom> SizedContainerAtom<'atom> {
 
             match sized.kind {
                 SizedAtomKind::Text(galley) => {
+                    let mut text_pos = item_rect.min;
+                    if galley.size().y < size.y {
+                        text_pos.y = sized
+                            .align
+                            .y()
+                            .align_size_within_range(galley.size().y, item_rect.y_range())
+                            .min;
+                    }
                     if let Some(response) = selection_response {
                         // Route through the label selection machinery, which also
                         // paints the galley. `Stroke::NONE` keeps the rendering
@@ -605,14 +613,13 @@ impl<'atom> SizedContainerAtom<'atom> {
                         LabelSelectionState::label_text_selection(
                             ui,
                             response,
-                            item_rect.min,
+                            text_pos,
                             galley,
                             fallback_text_color,
                             Stroke::NONE,
                         );
                     } else {
-                        ui.painter()
-                            .galley(item_rect.min, galley, fallback_text_color);
+                        ui.painter().galley(text_pos, galley, fallback_text_color);
                     }
                 }
                 SizedAtomKind::Image { image, size: _ } => {
