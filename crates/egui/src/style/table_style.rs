@@ -20,6 +20,8 @@ use crate::{Grid, Margin, Ui, ecolor::Color32};
 pub struct TableStyle {
     /// Give odd rows the [`Self::stripe_fill`] background?
     ///
+    /// The header counts as row 0, so with a header the first body row is striped.
+    ///
     /// Can be overridden per table.
     pub striped: bool,
 

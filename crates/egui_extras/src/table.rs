@@ -318,6 +318,8 @@ impl<'a> TableBuilder<'a> {
 
     /// Give odd rows a striped background, for improved readability.
     ///
+    /// The header counts as row 0, so with a header the first body row is striped.
+    ///
     /// Default is whatever is in [`egui::style::TableStyle::striped`].
     #[inline]
     pub fn striped(mut self, striped: bool) -> Self {
@@ -1097,6 +1099,13 @@ impl<'a> TableBody<'a> {
         self.y_range.min - self.layout.rect.top()
     }
 
+    /// Does the body row with this index get a stripe?
+    ///
+    /// The header counts as a row, so the first body row is striped if there is a header.
+    fn is_striped(striped: bool, has_header: bool, body_row_index: usize) -> bool {
+        striped && (usize::from(has_header) + body_row_index) % 2 == 1
+    }
+
     /// Return a vector containing all column widths for this table body.
     ///
     /// These are inner widths, without the cell margins (see [`TableBuilder`]).
@@ -1127,7 +1136,7 @@ impl<'a> TableBody<'a> {
             col_index: 0,
             position: TableRowPosition::body(self.has_header, self.row_index, false),
             height,
-            striped: self.striped && self.row_index % 2 == 1,
+            striped: Self::is_striped(self.striped, self.has_header, self.row_index),
             hovered: self.hovered_row_index == Some(self.row_index),
             selected: false,
             overline: false,
@@ -1215,7 +1224,11 @@ impl<'a> TableBody<'a> {
                     row_index + 1 == total_rows,
                 ),
                 height: row_inner_height,
-                striped: self.striped && (row_index + self.row_index) % 2 == 1,
+                striped: Self::is_striped(
+                    self.striped,
+                    self.has_header,
+                    row_index + self.row_index,
+                ),
                 hovered: self.hovered_row_index == Some(row_index),
                 selected: false,
                 overline: false,
@@ -1313,7 +1326,11 @@ impl<'a> TableBody<'a> {
                         is_last_row,
                     ),
                     height: row_height,
-                    striped: self.striped && (row_index + self.row_index) % 2 == 1,
+                    striped: Self::is_striped(
+                        self.striped,
+                        self.has_header,
+                        row_index + self.row_index,
+                    ),
                     hovered: self.hovered_row_index == Some(row_index),
                     selected: false,
                     overline: false,
@@ -1343,7 +1360,11 @@ impl<'a> TableBody<'a> {
                     is_last_row,
                 ),
                 height: row_height,
-                striped: self.striped && (row_index + self.row_index) % 2 == 1,
+                striped: Self::is_striped(
+                    self.striped,
+                    self.has_header,
+                    row_index + self.row_index,
+                ),
                 hovered: self.hovered_row_index == Some(row_index),
                 overline: false,
                 selected: false,
