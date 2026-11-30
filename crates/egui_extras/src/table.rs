@@ -531,38 +531,11 @@ impl<'a> TableBuilder<'a> {
     /// The header line ([`egui::style::TableStyle::header_stroke`]) is between the header
     /// and the body.
     pub fn header(self, height: f32, add_header_row: impl FnOnce(TableRow<'_, '_>)) -> Table<'a> {
-        let Self {
-            ui: parent,
-            id_salt,
-            mut columns,
-            striped,
-            resizable,
-            cell_layout,
-            scroll_options,
-            sense,
-            cell_margin,
-            edge_margin,
-        } = self;
-
-        let (mut table_ui, inset, outside) = new_table_ui(parent, cell_margin, edge_margin);
-        let ui = &mut table_ui;
-        let available_width = available_width(ui, &scroll_options);
-
-        let striped = striped.unwrap_or_else(|| ui.visuals().table_striped());
-        resolve_resizable(&mut columns, resizable);
-
-        let state_id = ui.scope_id().with(id_salt);
-
-        auto_size_double_clicked_columns(ui, state_id, &mut columns);
-
-        let (is_sizing_pass, state) = TableState::load(ui, state_id, &columns, available_width);
-
-        let mut max_used_widths = vec![0.0; columns.len()];
-        let line_widths = column_line_widths(ui, &columns);
-        let table_top = ui.cursor().top();
-
-        let mut ui_builder = egui::UiBuilder::new().scope_id(state_id.with("__header"));
-        if is_sizing_pass {
+        let mut table = self.into_table();
+        table.has_header = true;
+        let ui = &mut table.ui;
+        let mut ui_builder = egui::UiBuilder::new().scope_id(table.state_id.with("__header"));
+        if table.is_sizing_pass {
             ui_builder = ui_builder.sizing_pass();
         }
         // Tables ignore `item_spacing`: the only gap between the header and the body
@@ -570,14 +543,15 @@ impl<'a> TableBuilder<'a> {
         let item_spacing = core::mem::take(&mut ui.spacing_mut().item_spacing);
         ui.scope_builder(ui_builder, |ui| {
             ui.spacing_mut().item_spacing = item_spacing; // for the cell contents
-            let mut layout = StripLayout::new_table_row(ui, cell_layout, sense, outside);
+            let mut layout =
+                StripLayout::new_table_row(ui, table.cell_layout, table.sense, table.outside);
             let mut response: Option<Response> = None;
             add_header_row(TableRow {
                 layout: &mut layout,
-                columns: &columns,
-                line_widths: &line_widths,
-                widths: &state.column_widths,
-                max_used_widths: &mut max_used_widths,
+                columns: &table.columns,
+                line_widths: &table.line_widths,
+                widths: &table.state.column_widths,
+                max_used_widths: &mut table.max_used_widths,
                 row_index: 0,
                 col_index: 0,
                 position: TableRowPosition {
@@ -597,25 +571,7 @@ impl<'a> TableBuilder<'a> {
         });
         ui.spacing_mut().item_spacing = item_spacing;
 
-        Table {
-            parent,
-            ui: table_ui,
-            inset,
-            outside,
-            has_header: true,
-            table_top,
-            state_id,
-            columns,
-            line_widths,
-            available_width,
-            state,
-            max_used_widths,
-            is_sizing_pass,
-            striped,
-            cell_layout,
-            scroll_options,
-            sense,
-        }
+        table
     }
 
     /// Create table body without a header row
@@ -623,6 +579,10 @@ impl<'a> TableBuilder<'a> {
     where
         F: for<'b> FnOnce(TableBody<'b>),
     {
+        self.into_table().body(add_body_contents)
+    }
+
+    fn into_table(self) -> Table<'a> {
         let Self {
             ui: parent,
             id_salt,
@@ -672,7 +632,6 @@ impl<'a> TableBuilder<'a> {
             scroll_options,
             sense,
         }
-        .body(add_body_contents)
     }
 }
 
