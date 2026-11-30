@@ -115,7 +115,14 @@ pub struct Visuals {
     /// How the text cursor acts.
     pub text_cursor: TextCursorStyle,
 
-    /// How tables look, e.g. [`crate::Grid`] and `egui_extras::Table`.
+    /// How a [`crate::Grid`] looks.
+    ///
+    /// A [`crate::Grid`] only uses [`TableStyle::striped`] and [`TableStyle::stripe_fill`].
+    pub grid: TableStyle,
+
+    /// How tables look, e.g. `egui_extras::Table`.
+    ///
+    /// For [`crate::Grid`], see [`Self::grid`].
     pub table: TableStyle,
 
     /// Unused. Kept only for backwards compatibility.
@@ -135,11 +142,11 @@ pub struct Visuals {
     /// Draw a vertical line left of indented region, in e.g. [`crate::CollapsingHeader`].
     pub indent_has_left_vline: bool,
 
-    /// Whether or not Grids and Tables should be striped by default
-    /// (have alternating rows differently colored).
+    /// Stripe all grids and tables.
     ///
-    /// Tables are striped if either this or [`TableStyle::striped`] is set.
-    #[deprecated = "Use `Visuals::table` and `TableStyle::striped` instead"]
+    /// Grids and tables are striped if this is set,
+    /// regardless of [`TableStyle::striped`] in [`Self::grid`] and [`Self::table`].
+    #[deprecated = "Use `TableStyle::striped` in `Visuals::grid` and `Visuals::table` instead"]
     pub striped: bool,
 
     /// Show trailing color behind the circle of a [`Slider`]. Default is OFF.
@@ -196,15 +203,28 @@ impl Visuals {
         self.text_edit_bg_color.unwrap_or(self.extreme_bg_color)
     }
 
-    /// Should grids and tables be striped by default?
+    /// Should a [`crate::Grid`] be striped by default?
     ///
-    /// True if [`TableStyle::striped`] or the deprecated [`Self::striped`] is set.
+    /// True if [`TableStyle::striped`] of [`Self::grid`] or the deprecated [`Self::striped`] is set.
+    #[expect(deprecated)]
+    pub fn grid_striped(&self) -> bool {
+        self.grid.striped || self.striped
+    }
+
+    /// [`TableStyle::stripe_fill`] of [`Self::grid`], or its default.
+    pub fn grid_stripe_fill(&self) -> Color32 {
+        self.grid.stripe_fill.unwrap_or(self.faint_bg_color)
+    }
+
+    /// Should tables be striped by default?
+    ///
+    /// True if [`TableStyle::striped`] of [`Self::table`] or the deprecated [`Self::striped`] is set.
     #[expect(deprecated)]
     pub fn table_striped(&self) -> bool {
         self.table.striped || self.striped
     }
 
-    /// [`TableStyle::stripe_fill`], or its default.
+    /// [`TableStyle::stripe_fill`] of [`Self::table`], or its default.
     pub fn table_stripe_fill(&self) -> Color32 {
         self.table.stripe_fill.unwrap_or(self.faint_bg_color)
     }
@@ -333,7 +353,8 @@ impl Visuals {
 
             text_cursor: Default::default(),
 
-            table: TableStyle::default(),
+            grid: TableStyle::GRID,
+            table: TableStyle::TABLE,
 
             clip_rect_margin: 0.0,
             button_frame: true,
@@ -481,6 +502,7 @@ impl Visuals {
 
             text_cursor,
 
+            grid,
             table,
 
             clip_rect_margin: _,
@@ -607,6 +629,10 @@ impl Visuals {
 
         ui.collapsing("Text cursor", |ui| {
             text_cursor.ui(ui);
+        });
+
+        ui.collapsing("Grids", |ui| {
+            grid.grid_ui(ui);
         });
 
         ui.collapsing("Tables", |ui| {
