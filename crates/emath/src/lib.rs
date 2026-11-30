@@ -205,7 +205,21 @@ where
 }
 
 /// Round a value to the given number of decimal places.
+///
+/// The number of decimal places is capped at [`MAX_DECIMAL_PLACES`]: rounding an
+/// `f64` to more decimal places than that is a no-op (an `f64` only has ~15–17
+/// significant decimal digits), and the `format!` machinery below panics if the
+/// requested precision is too large. This makes the function total instead of
+/// panicking on huge `decimal_places` (e.g. `usize::MAX`).
 pub fn round_to_decimals(value: f64, decimal_places: usize) -> f64 {
+    const MAX_DECIMAL_PLACES: usize = 1000;
+
+    if decimal_places > MAX_DECIMAL_PLACES {
+        // Rounding to this many places cannot change an `f64`, and asking
+        // `format!` for such a large precision would panic.
+        return value;
+    }
+
     // This is a stupid way of doing this, but stupid works.
     format!("{value:.decimal_places$}").parse().unwrap_or(value)
 }
@@ -309,6 +323,21 @@ fn test_almost_equal() {
             }
         }
     }
+}
+
+#[test]
+fn test_round_to_decimals() {
+    // Normal rounding still works:
+    assert_eq!(round_to_decimals(1.23456, 2), 1.23);
+    assert_eq!(round_to_decimals(1.0, 0), 1.0);
+
+    // Large `decimal_places` must not panic (regression test for #8739):
+    // `format!` panics with "Formatting argument out of range" when the
+    // requested precision is >= 65536, so `round_to_decimals(_, usize::MAX)`
+    // used to panic. It should now be a no-op instead.
+    assert_eq!(round_to_decimals(0.0, usize::MAX), 0.0);
+    assert_eq!(round_to_decimals(1.5, usize::MAX), 1.5);
+    assert_eq!(round_to_decimals(1.5, 65536), 1.5);
 }
 
 #[test]
