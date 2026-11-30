@@ -117,7 +117,7 @@ pub struct Visuals {
 
     /// How a [`crate::Grid`] looks.
     ///
-    /// A [`crate::Grid`] only uses [`TableStyle::striped`] and [`TableStyle::stripe_fill`].
+    /// A [`crate::Grid`] only uses [`TableStyle::striped`], [`TableStyle::stripe_fill`], and [`TableStyle::cell_margin`].
     pub grid: TableStyle,
 
     /// How tables look.
@@ -645,7 +645,7 @@ impl Visuals {
         ui.collapsing("Window", |ui| {
             Grid::new("window")
                 .num_columns(2)
-                .spacing([12.0, 8.0])
+                .cell_margin([6, 4])
                 .striped(true)
                 .show(ui, |ui| {
                     ui.label("Fill");
@@ -671,7 +671,7 @@ impl Visuals {
         ui.collapsing("Menus and popups", |ui| {
             Grid::new("menus_and_popups")
                 .num_columns(2)
-                .spacing([12.0, 8.0])
+                .cell_margin([6, 4])
                 .striped(true)
                 .show(ui, |ui| {
                     ui.label("Corner radius");

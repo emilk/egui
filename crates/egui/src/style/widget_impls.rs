@@ -209,7 +209,7 @@ impl Widget for &mut crate::Frame {
 
         crate::Grid::new("frame")
             .num_columns(2)
-            .spacing([12.0, 8.0])
+            .cell_margin([6, 4])
             .striped(true)
             .show(ui, |ui| {
                 ui.label("Inner margin");
