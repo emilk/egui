@@ -11,12 +11,47 @@ use std::sync::Arc;
 
 struct SurfaceState {
     surface: wgpu::Surface<'static>,
+    transparent: bool,
     alpha_mode: wgpu::CompositeAlphaMode,
     width: u32,
     height: u32,
     resizing: bool,
+
+    /// See [`Painter::set_present_with_transaction`].
+    present_with_transaction: bool,
+
     needs_reconfigure: bool,
     needs_recreate: bool,
+}
+
+impl SurfaceState {
+    /// Makes a Metal surface present in the current Core Animation transaction, or not.
+    ///
+    /// Does nothing for other surfaces.
+    fn update_present_with_transaction(&self) {
+        cfg_select! {
+            all(target_os = "macos", feature = "macos-window-resize-jitter-fix") => {
+                // Resizing is a bit tricky on macOS.
+                // It requires enabling ["present_with_transaction"](https://developer.apple.com/documentation/quartzcore/cametallayer/presentswithtransaction)
+                // flag to avoid jittering during the resize. Even though resize jittering on macOS
+                // is common across rendering backends, the solution for wgpu/metal is known.
+                //
+                // See https://github.com/emilk/egui/issues/903
+                // SAFETY: `as_hal::<Metal>()` returns `None` unless this surface is backed by
+                // wgpu's Metal backend.
+                if let Some(hal_surface) = unsafe { self.surface.as_hal::<wgpu::hal::api::Metal>() }
+                {
+                    hal_surface
+                        .render_layer()
+                        .lock()
+                        .setPresentsWithTransaction(self.resizing || self.present_with_transaction);
+                }
+            }
+            _ => {
+                _ = self;
+            }
+        }
+    }
 }
 
 /// Everything you need to paint egui with [`wgpu`] on [`winit`].
@@ -107,6 +142,93 @@ impl Painter {
         }
     }
 
+    /// Makes the surface of `viewport_id` keep its alpha, or makes it opaque again.
+    ///
+    /// A surface that keeps its alpha shows what is behind it where egui paints nothing or
+    /// clears it. That is the window's background, or a view below egui's surface,
+    /// e.g. an [`egui::EmbeddedView`] with [`egui::EmbeddedViewPlacement::Below`].
+    ///
+    /// Each surface starts out with the `support_transparent_backbuffer` passed to [`Self::new`].
+    /// Call this after [`Self::set_window`] for the viewport, since it does nothing for a
+    /// viewport that has no surface yet.
+    ///
+    /// The surface is reconfigured before the next paint.
+    ///
+    /// This is cheap to call every frame.
+    pub fn set_transparent(&mut self, viewport_id: ViewportId, transparent: bool) {
+        let Some(render_state) = &self.render_state else {
+            return;
+        };
+        let Some(surface) = self.surfaces.get_mut(&viewport_id) else {
+            return;
+        };
+        if surface.transparent == transparent {
+            return;
+        }
+
+        surface.transparent = transparent;
+        surface.alpha_mode = Self::alpha_mode(&surface.surface, render_state, transparent);
+        surface.needs_reconfigure = true;
+    }
+
+    /// Presents the frames of `viewport_id` together with the changes to the native views of
+    /// its window, or stops doing so.
+    ///
+    /// Use this when a native view must move in step with what egui paints, e.g. an
+    /// [`egui::EmbeddedView`]. Otherwise the frame can appear after the view has moved.
+    ///
+    /// On macOS with Metal, this sets
+    /// [`presentsWithTransaction`](https://developer.apple.com/documentation/quartzcore/cametallayer/presentswithtransaction),
+    /// and requires the `macos-window-resize-jitter-fix` feature. It adds a frame of latency.
+    /// It does nothing on other platforms.
+    ///
+    /// Call this after [`Self::set_window`] for the viewport, since it does nothing for a
+    /// viewport that has no surface yet.
+    ///
+    /// The surface is reconfigured before the next paint.
+    ///
+    /// This is cheap to call every frame.
+    pub fn set_present_with_transaction(
+        &mut self,
+        viewport_id: ViewportId,
+        present_with_transaction: bool,
+    ) {
+        let Some(surface) = self.surfaces.get_mut(&viewport_id) else {
+            return;
+        };
+        if surface.present_with_transaction == present_with_transaction {
+            return;
+        }
+
+        surface.present_with_transaction = present_with_transaction;
+        surface.update_present_with_transaction();
+        surface.needs_reconfigure = true;
+    }
+
+    /// The alpha mode for `surface`. If `transparent`, it is one that keeps the alpha, if the
+    /// surface supports one.
+    fn alpha_mode(
+        surface: &wgpu::Surface<'static>,
+        render_state: &RenderState,
+        transparent: bool,
+    ) -> wgpu::CompositeAlphaMode {
+        if !transparent {
+            return wgpu::CompositeAlphaMode::Auto;
+        }
+        let supported_alpha_modes = surface.get_capabilities(&render_state.adapter).alpha_modes;
+        // Prefer pre multiplied over post multiplied!
+        if supported_alpha_modes.contains(&wgpu::CompositeAlphaMode::PreMultiplied) {
+            wgpu::CompositeAlphaMode::PreMultiplied
+        } else if supported_alpha_modes.contains(&wgpu::CompositeAlphaMode::PostMultiplied) {
+            wgpu::CompositeAlphaMode::PostMultiplied
+        } else {
+            log::warn!(
+                "A transparent surface was requested, but the active wgpu surface does not support a `CompositeAlphaMode` with transparency."
+            );
+            wgpu::CompositeAlphaMode::Auto
+        }
+    }
+
     fn configure_surface(
         surface_state: &SurfaceState,
         render_state: &RenderState,
@@ -119,14 +241,16 @@ impl Painter {
             desired_maximum_frame_latency,
         } = *config;
 
-        // Transaction presentation can hold a drawable during AppKit live resize. Keep the
-        // configured low-latency path normally, but use three Metal drawables while resizing.
+        // Transaction presentation can hold a drawable until the transaction commits. Keep the
+        // configured low-latency path normally, but use three Metal drawables while presenting
+        // with a transaction. Otherwise the frame rate drops to a fraction.
         #[cfg(all(target_os = "macos", feature = "macos-window-resize-jitter-fix"))]
-        let desired_maximum_frame_latency = if surface_state.resizing {
-            Some(desired_maximum_frame_latency.unwrap_or(2).max(2))
-        } else {
-            desired_maximum_frame_latency
-        };
+        let desired_maximum_frame_latency =
+            if surface_state.resizing || surface_state.present_with_transaction {
+                Some(desired_maximum_frame_latency.unwrap_or(2).max(2))
+            } else {
+                desired_maximum_frame_latency
+            };
 
         let width = surface_state.width;
         let height = surface_state.height;
@@ -171,6 +295,8 @@ impl Painter {
             width,
             height,
             resizing,
+            transparent,
+            present_with_transaction,
             ..
         } = old_state;
         // Drop the old surface before creating the new one, because some backends allow only
@@ -179,7 +305,8 @@ impl Painter {
         drop(old_state);
 
         let surface = self.instance.create_surface(Arc::clone(window))?;
-        self.install_surface(surface, viewport_id, width, height, resizing);
+        self.install_surface(surface, viewport_id, width, height, resizing, transparent);
+        self.set_present_with_transaction(viewport_id, present_with_transaction);
         Ok(())
     }
 
@@ -265,7 +392,15 @@ impl Painter {
                     .await?;
             self.render_state = Some(render_state);
         }
-        self.install_surface(surface, viewport_id, size.width, size.height, false);
+        let transparent = self.support_transparent_backbuffer;
+        self.install_surface(
+            surface,
+            viewport_id,
+            size.width,
+            size.height,
+            false,
+            transparent,
+        );
         Ok(())
     }
 
@@ -280,6 +415,7 @@ impl Painter {
         width: u32,
         height: u32,
         resizing: bool,
+        transparent: bool,
     ) {
         let alpha_mode = {
             // Panic: We use the same failure mode as `resize_and_generate_depth_texture_view_and_msaa_view`
@@ -287,33 +423,18 @@ impl Painter {
                 .render_state
                 .as_ref()
                 .expect("install_surface called before render_state initialization");
-            if self.support_transparent_backbuffer {
-                let supported_alpha_modes =
-                    surface.get_capabilities(&render_state.adapter).alpha_modes;
-                // Prefer pre multiplied over post multiplied!
-                if supported_alpha_modes.contains(&wgpu::CompositeAlphaMode::PreMultiplied) {
-                    wgpu::CompositeAlphaMode::PreMultiplied
-                } else if supported_alpha_modes.contains(&wgpu::CompositeAlphaMode::PostMultiplied)
-                {
-                    wgpu::CompositeAlphaMode::PostMultiplied
-                } else {
-                    log::warn!(
-                        "Transparent window was requested, but the active wgpu surface does not support a `CompositeAlphaMode` with transparency."
-                    );
-                    wgpu::CompositeAlphaMode::Auto
-                }
-            } else {
-                wgpu::CompositeAlphaMode::Auto
-            }
+            Self::alpha_mode(&surface, render_state, transparent)
         };
         self.surfaces.insert(
             viewport_id,
             SurfaceState {
                 surface,
+                transparent,
                 width,
                 height,
                 alpha_mode,
                 resizing,
+                present_with_transaction: false,
                 needs_reconfigure: false,
                 needs_recreate: false,
             },
@@ -436,30 +557,11 @@ impl Painter {
 
         // Set before reconfiguring so macOS live resize uses the temporary latency bump above.
         state.resizing = resizing;
+        state.update_present_with_transaction();
 
-        // Resizing is a bit tricky on macOS.
-        // It requires enabling ["present_with_transaction"](https://developer.apple.com/documentation/quartzcore/cametallayer/presentswithtransaction)
-        // flag to avoid jittering during the resize. Even though resize jittering on macOS
-        // is common across rendering backends, the solution for wgpu/metal is known.
-        //
-        // See https://github.com/emilk/egui/issues/903
         #[cfg(all(target_os = "macos", feature = "macos-window-resize-jitter-fix"))]
-        {
-            // SAFETY: `as_hal::<Metal>()` returns `None` unless this surface is backed by wgpu's
-            // Metal backend.
-            unsafe {
-                if let (Some(render_state), Some(hal_surface)) = (
-                    self.render_state.as_ref(),
-                    state.surface.as_hal::<wgpu::hal::api::Metal>(),
-                ) {
-                    hal_surface
-                        .render_layer()
-                        .lock()
-                        .setPresentsWithTransaction(resizing);
-
-                    Self::configure_surface(state, render_state, &self.config.surface);
-                }
-            }
+        if let Some(render_state) = &self.render_state {
+            Self::configure_surface(state, render_state, &self.config.surface);
         }
     }
 
