@@ -1,5 +1,57 @@
-use egui::{Margin, vec2};
+use egui::{Color32, CornerRadius, Margin, Stroke, vec2};
 use egui_extras::{Column, TableBuilder};
+use egui_kittest::Harness;
+
+/// A table that uses every field of [`egui::style::TableStyle`].
+#[test]
+fn styled_table() {
+    let mut harness = Harness::builder()
+        .with_size(vec2(180.0, 160.0))
+        .with_pixels_per_point(2.0)
+        .build_ui(|ui| {
+            let table = &mut ui.visuals_mut().table;
+            table.striped = true;
+            table.header_fill = Color32::from_rgb(40, 40, 80);
+            table.selected_row_fill = Some(Color32::from_rgb(0, 80, 0));
+            table.outer_stroke = Stroke::new(1.0, Color32::RED);
+            table.corner_radius = CornerRadius::same(4);
+            table.header_stroke = Stroke::new(1.0, Color32::YELLOW);
+            table.row_stroke = Stroke::new(1.0, Color32::GRAY);
+            table.column_stroke = Stroke::new(1.0, Color32::LIGHT_BLUE);
+            table.cell_margin = Margin::symmetric(6, 2);
+            table_ui(ui);
+        });
+    harness.snapshot("table_style");
+}
+
+fn table_ui(ui: &mut egui::Ui) {
+    TableBuilder::new(ui)
+        .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+        .columns(Column::auto(), 3)
+        .vscroll(false)
+        .header(20.0, |mut header| {
+            for name in ["Name", "Kind", "Size"] {
+                header.col(|ui| {
+                    ui.strong(name);
+                });
+            }
+        })
+        .body(|body| {
+            body.rows(20.0, 4, |mut row| {
+                let index = row.index();
+                row.set_selected(index == 2);
+                for text in [
+                    format!("row {index}"),
+                    "file".to_owned(),
+                    "42 kB".to_owned(),
+                ] {
+                    row.col(|ui| {
+                        ui.label(text);
+                    });
+                }
+            });
+        });
+}
 
 /// The outer cell margins only take up space on the axes where `edge_margin` is on.
 #[test]
@@ -34,6 +86,41 @@ fn table_edge_margin() {
         size(egui::Vec2b::new(false, true)),
         cells + vec2(0.0, margin.y)
     );
+}
+
+/// The lines between the cells take up space.
+#[test]
+fn line_width_takes_up_space() {
+    let size = |line_width: f32| {
+        let ctx = egui::Context::default();
+        let mut size = egui::Vec2::ZERO;
+        let output = ctx.run_ui(Default::default(), |ui| {
+            let table = &mut ui.visuals_mut().table;
+            table.header_stroke = Stroke::new(line_width, Color32::RED);
+            table.row_stroke = Stroke::new(line_width, Color32::RED);
+            table.column_stroke = Stroke::new(line_width, Color32::RED);
+            let top_left = ui.cursor().min;
+            TableBuilder::new(ui)
+                .columns(Column::exact(100.0), 2)
+                .vscroll(false)
+                .header(20.0, |mut header| {
+                    header.col(|_| {});
+                    header.col(|_| {});
+                })
+                .body(|body| {
+                    body.rows(20.0, 3, |mut row| {
+                        row.col(|_| {});
+                        row.col(|_| {});
+                    });
+                });
+            size = ui.min_rect().max - top_left;
+        });
+        output.drop_without_applying_deltas();
+        size
+    };
+
+    // One column line, one header line, and two row lines:
+    assert_eq!(size(3.0) - size(0.0), vec2(3.0, 9.0));
 }
 
 /// [`TableBuilder::cell_margin`] overrides [`egui::style::TableStyle::cell_margin`].
@@ -115,4 +202,66 @@ fn remainder_column_fits_in_resizable_table() {
             "{table_width} > {available_width}"
         );
     }
+}
+
+/// There is a row line between every two adjacent rows, also when mixing `row` and `rows`.
+#[test]
+fn row_lines_when_mixing_row_and_rows() {
+    let ctx = egui::Context::default();
+    let mut tops = vec![];
+    let output = ctx.run_ui(Default::default(), |ui| {
+        ui.visuals_mut().table.row_stroke = Stroke::new(3.0, Color32::RED);
+        let table_top = ui.cursor().top();
+        let mut add_row = |mut row: egui_extras::TableRow<'_, '_>| {
+            row.col(|ui| tops.push(ui.max_rect().top() - table_top));
+        };
+        TableBuilder::new(ui)
+            .cell_margin(Margin::ZERO)
+            .column(Column::exact(100.0))
+            .vscroll(false)
+            .body(|mut body| {
+                body.row(20.0, &mut add_row);
+                body.row(20.0, &mut add_row);
+                body.rows(20.0, 2, add_row);
+            });
+    });
+    output.drop_without_applying_deltas();
+    assert_eq!(tops, [0.0, 23.0, 46.0, 69.0]);
+}
+
+/// The row lines are between the rows, and the column lines between the cells of a row.
+#[test]
+fn lines_are_between_rows_and_cells() {
+    let ctx = egui::Context::default();
+    let mut row_rects = vec![];
+    let mut cell_rects = vec![];
+    // The responses know their rects from the second frame on:
+    for _ in 0..2 {
+        row_rects.clear();
+        cell_rects.clear();
+        let output = ctx.run_ui(Default::default(), |ui| {
+            ui.visuals_mut().table.row_stroke = Stroke::new(3.0, Color32::RED);
+            ui.visuals_mut().table.column_stroke = Stroke::new(5.0, Color32::RED);
+            TableBuilder::new(ui)
+                .cell_margin(Margin::same(1))
+                .columns(Column::exact(100.0), 2)
+                .vscroll(false)
+                .body(|mut body| {
+                    for _ in 0..2 {
+                        body.row(20.0, |mut row| {
+                            cell_rects.push(row.col(|_| {}).1.rect);
+                            row.col(|_| {});
+                            row_rects.push(row.response().rect);
+                        });
+                    }
+                });
+        });
+        output.drop_without_applying_deltas();
+    }
+
+    // Outer sizes: the inner size plus the cell margin.
+    assert_eq!(cell_rects[0].size(), vec2(102.0, 22.0));
+    assert_eq!(row_rects[0].size(), vec2(102.0 + 5.0 + 102.0, 22.0));
+    assert_eq!(row_rects[1].size(), row_rects[0].size());
+    assert_eq!(row_rects[1].top() - row_rects[0].bottom(), 3.0);
 }

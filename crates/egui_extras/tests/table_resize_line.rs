@@ -19,8 +19,12 @@ fn pressed_resize_line_is_active() {
             ui.visuals_mut().widgets.active.fg_stroke = Stroke::new(2.0, ACTIVE);
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
 
-            // On the resize line after the first column: after its margins.
-            let line_x = 50.0 + ui.visuals().table.cell_margin.sum().x;
+            // On the resize line after the first column: after its margins,
+            // in the middle of the gap between the columns.
+            let visuals = ui.visuals();
+            let line_x = 50.0
+                + visuals.table.cell_margin.sum().x
+                + 0.5 * visuals.table_resize_stroke().width;
             line_pos.set(ui.cursor().min + vec2(line_x, 10.0));
 
             TableBuilder::new(ui)
