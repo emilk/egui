@@ -251,6 +251,7 @@ fn menu_snapshots() {
 
     harness.get_by_label("Menu A").hover();
     harness.run();
+    harness.assert_painted_vertical_alignment();
     results.add(harness.try_snapshot("menu/closed_hovered"));
 
     harness.get_by_label("Menu A").click();
@@ -261,6 +262,7 @@ fn menu_snapshots() {
         .get_by_label_contains("Submenu C (CloseOnClickOutside)")
         .hover();
     harness.run();
+    harness.assert_painted_vertical_alignment();
     results.add(harness.try_snapshot("menu/submenu"));
 
     harness.get_by_label_contains("Submenu D").hover();

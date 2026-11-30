@@ -158,6 +158,8 @@ fn test_combobox() {
 
     harness.run();
 
+    harness.assert_painted_vertical_alignment();
+
     #[cfg(all(feature = "wgpu", feature = "snapshot"))]
     let mut results = SnapshotResults::new();
 
@@ -168,6 +170,8 @@ fn test_combobox() {
     combobox.click();
 
     harness.run();
+
+    harness.assert_painted_vertical_alignment();
 
     #[cfg(all(feature = "wgpu", feature = "snapshot"))]
     results.add(harness.try_snapshot("combobox_opened"));
@@ -248,6 +252,8 @@ pub fn override_text_color_affects_interactive_widgets() {
         _ = ui.checkbox(&mut true, RichText::new("blue").color(Color32::BLUE));
         _ = ui.radio(true, RichText::new("blue").color(Color32::BLUE));
     });
+
+    harness.assert_painted_vertical_alignment();
 
     #[cfg(all(feature = "wgpu", feature = "snapshot"))]
     let mut results = SnapshotResults::new();

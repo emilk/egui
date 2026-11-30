@@ -5,6 +5,7 @@
 #![expect(clippy::unwrap_used)] // TODO(emilk): avoid unwraps
 
 mod accessibility;
+mod alignment;
 mod builder;
 #[cfg(feature = "snapshot")]
 mod snapshot;
