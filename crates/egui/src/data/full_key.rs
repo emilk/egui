@@ -1,3 +1,5 @@
+pub use keyboard_types::Location as KeyLocation;
+
 use crate::{Key, NamedKey, PhysicalKey};
 
 /// A key's logical and, if known, physical identity.
@@ -22,6 +24,10 @@ pub struct FullKey {
     /// Shortcuts can match either; see [`crate::KeyEvent::matches_shortcut`].
     ///
     /// `None` on platforms that only report the modified key, such as the web.
+    ///
+    /// For [`KeyLocation::Numpad`] keys, some platforms treat Num Lock as a modifier and report
+    /// e.g. `End` as the unmodified key of `1`. Shortcut matching therefore ignores this field
+    /// for numpad keys.
     pub unmodified: Option<Key>,
 
     /// The physical key, corresponding to the actual position on the keyboard.
@@ -30,6 +36,15 @@ pub struct FullKey {
     /// It can be useful for things like games, where e.g. the physical location of WASD on
     /// QWERTY should always map to movement, even if the user is using Dvorak or AZERTY.
     pub physical: Option<PhysicalKey>,
+
+    /// Where the key is on the keyboard.
+    ///
+    /// This tells apart keys with the same logical key, e.g. the left and right Shift keys,
+    /// or `1` on the digit row and on the numpad.
+    ///
+    /// [`KeyLocation::Standard`] if the key only exists in one place,
+    /// or if the integration can't tell.
+    pub location: KeyLocation,
 }
 
 impl FullKey {
@@ -39,6 +54,7 @@ impl FullKey {
             logical,
             unmodified: None,
             physical,
+            location: KeyLocation::Standard,
         }
     }
 
@@ -51,6 +67,12 @@ impl FullKey {
     #[inline]
     pub fn with_physical(mut self, physical: PhysicalKey) -> Self {
         self.physical = Some(physical);
+        self
+    }
+
+    #[inline]
+    pub fn with_location(mut self, location: KeyLocation) -> Self {
+        self.location = location;
         self
     }
 

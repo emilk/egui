@@ -2,8 +2,8 @@
 
 use egui::accesskit::Role;
 use egui::{
-    Event, FullKey, Key, KeyCode, KeyEvent, KeyboardShortcut, Modifiers, NamedKey, PhysicalKey,
-    ShortcutKey,
+    Event, FullKey, Key, KeyCode, KeyEvent, KeyLocation, KeyboardShortcut, Modifiers, NamedKey,
+    PhysicalKey, ShortcutKey,
 };
 use egui_kittest::{Harness, kittest::Queryable as _};
 
@@ -181,4 +181,25 @@ fn shortcut_can_name_the_us_layout_key_in_the_same_position() {
     let exclamation = key("!", KeyCode::Digit1);
     assert!(triggers(CMD_SHIFT, &exclamation, CMD, "!"));
     assert!(triggers(CMD_SHIFT, &exclamation, CMD_SHIFT, "1"));
+}
+
+#[test]
+fn numpad_shortcuts_follow_num_lock() {
+    // With Num Lock on, some platforms report `End` as the unmodified key of numpad `1`.
+    let numpad_1 = key("1", KeyCode::Numpad1)
+        .with_unmodified(NamedKey::End.into())
+        .with_location(KeyLocation::Numpad);
+    assert!(triggers(CMD, &numpad_1, CMD, "1"));
+    assert_eq!(numpad_1.shortcut_key(), ShortcutKey::simple("1"));
+    assert!(!numpad_1.matches_shortcut_key(&ShortcutKey::named(NamedKey::End)));
+
+    // With Num Lock off, the same key is `End`.
+    let numpad_end = FullKey::new(
+        NamedKey::End.into(),
+        Some(PhysicalKey::Code(KeyCode::Numpad1)),
+    )
+    .with_unmodified(NamedKey::End.into())
+    .with_location(KeyLocation::Numpad);
+    assert!(numpad_end.matches_shortcut_key(&ShortcutKey::named(NamedKey::End)));
+    assert!(!triggers(CMD, &numpad_end, CMD, "1"));
 }

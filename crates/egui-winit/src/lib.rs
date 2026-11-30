@@ -1119,8 +1119,9 @@ impl State {
         let physical_key = physical_key_from_winit(*physical_key);
 
         let logical_key = key_from_winit_key(winit_logical_key);
-        let unmodified_key =
-            unmodified_key_from_winit(*location, || logical_key_without_modifiers(event));
+        let unmodified_key = logical_key_without_modifiers(event)
+            .as_ref()
+            .map(key_from_winit_key);
 
         // Helpful logging to enable when adding new key support
         log::trace!(
@@ -1135,6 +1136,7 @@ impl State {
             logical: logical_key,
             unmodified: unmodified_key,
             physical: physical_key,
+            location: key_location_from_winit(*location),
         };
         if key.is_identified() {
             if pressed && self.clipboard_shortcuts {
@@ -1594,31 +1596,13 @@ fn translate_mouse_button(button: winit::event::MouseButton) -> Option<egui::Poi
     }
 }
 
-/// The logical key without modifiers, if the platform reports it.
-///
-/// Returns `None` for keypad keys to preserve Num Lock: ignoring it could turn
-/// `1` into `End` and incorrectly match a shortcut.
-fn unmodified_key_from_winit(
-    location: winit::keyboard::KeyLocation,
-    without_modifiers: impl FnOnce() -> Option<winit::keyboard::Key>,
-) -> Option<egui::Key> {
-    if location == winit::keyboard::KeyLocation::Numpad {
-        None
-    } else {
-        without_modifiers().as_ref().map(key_from_winit_key)
+fn key_location_from_winit(location: winit::keyboard::KeyLocation) -> egui::KeyLocation {
+    match location {
+        winit::keyboard::KeyLocation::Standard => egui::KeyLocation::Standard,
+        winit::keyboard::KeyLocation::Left => egui::KeyLocation::Left,
+        winit::keyboard::KeyLocation::Right => egui::KeyLocation::Right,
+        winit::keyboard::KeyLocation::Numpad => egui::KeyLocation::Numpad,
     }
-}
-
-#[test]
-fn numpad_keys_have_no_unmodified_key() {
-    use winit::keyboard::{Key, KeyLocation, NamedKey};
-
-    let end = || Some(Key::Named(NamedKey::End));
-    assert_eq!(unmodified_key_from_winit(KeyLocation::Numpad, end), None);
-    assert_eq!(
-        unmodified_key_from_winit(KeyLocation::Standard, end),
-        Some(egui::Key::Named(egui::NamedKey::End))
-    );
 }
 
 /// The logical key without modifiers, if the platform provides it.

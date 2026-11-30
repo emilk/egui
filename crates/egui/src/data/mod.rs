@@ -10,7 +10,7 @@ mod key_variant;
 mod physical_key;
 mod shortcut_key;
 
-pub use full_key::FullKey;
+pub use full_key::{FullKey, KeyLocation};
 pub use key::{Key, NamedKey};
 pub use key_variant::KeyVariant;
 pub use physical_key::{KeyCode, PhysicalKey};

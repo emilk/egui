@@ -2,7 +2,7 @@ use core::ops::{Deref, DerefMut};
 
 use smol_str::StrExt as _;
 
-use crate::{Key, KeyEvent, Modifiers, NamedKey, PhysicalKey, data::FullKey};
+use crate::{Key, KeyEvent, KeyLocation, Modifiers, NamedKey, PhysicalKey, data::FullKey};
 
 /// A key used to match keyboard shortcuts.
 ///
@@ -70,9 +70,10 @@ impl FullKey {
     ///
     /// Uses [`Key::shortcut_key`] on [`Self::unmodified`] if known, or
     /// [`Self::logical`] otherwise. See [`Self::matches_shortcut_key`] for other matches.
+    ///
+    /// Numpad keys always use [`Self::logical`], so that shortcuts follow Num Lock.
     pub fn shortcut_key(&self) -> ShortcutKey {
-        self.unmodified
-            .as_ref()
+        self.unmodified_for_shortcuts()
             .unwrap_or(&self.logical)
             .shortcut_key(self.physical)
     }
@@ -90,8 +91,22 @@ impl FullKey {
             || self.is_unmodified_key(shortcut_key)
     }
 
+    /// [`Self::unmodified`], unless this is a numpad key.
+    ///
+    /// Num Lock decides what a numpad key is, but some platforms treat it as a modifier,
+    /// so the unmodified key of `1` can be `End`. A shortcut on `End` must not match that.
+    fn unmodified_for_shortcuts(&self) -> Option<&Key> {
+        if self.location == KeyLocation::Numpad {
+            None
+        } else {
+            self.unmodified.as_ref()
+        }
+    }
+
     fn unmodified_shortcut_key(&self) -> Option<ShortcutKey> {
-        self.unmodified.clone().map(ShortcutKey::new)
+        self.unmodified_for_shortcuts()
+            .cloned()
+            .map(ShortcutKey::new)
     }
 
     /// Whether `shortcut_key` matches the unmodified key or its US-layout equivalent.
