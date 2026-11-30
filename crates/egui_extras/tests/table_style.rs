@@ -265,3 +265,26 @@ fn lines_are_between_rows_and_cells() {
     assert_eq!(row_rects[1].size(), row_rects[0].size());
     assert_eq!(row_rects[1].top() - row_rects[0].bottom(), 3.0);
 }
+
+#[test]
+fn heterogeneous_row_line_at_top_of_viewport() {
+    let stroke = Stroke::new(4.0, Color32::RED);
+    let mut harness = Harness::builder()
+        .with_size(vec2(100.0, 60.0))
+        .build_ui(move |ui| {
+            ui.visuals_mut().table.row_stroke = stroke;
+            TableBuilder::new(ui)
+                .cell_margin(Margin::ZERO)
+                .column(Column::exact(50.0))
+                .vertical_scroll_offset(22.0) // Halfway through the first separator.
+                .body(|body| {
+                    body.heterogeneous_rows([20.0, 30.0, 40.0, 50.0].into_iter(), |mut row| {
+                        row.col(|_| {});
+                    });
+                });
+        });
+    harness.run();
+    assert!(harness.output().shapes.iter().any(|s| matches!(s.shape,
+        egui::Shape::LineSegment { points, stroke: line } if line == stroke && points[0].y == s.clip_rect.top()
+    )));
+}
