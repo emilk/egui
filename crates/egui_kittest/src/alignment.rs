@@ -20,12 +20,26 @@ const MAX_OFFSET_POINTS: f32 = 4.0;
 struct PaintedShape<'a> {
     shape: &'a Shape,
     bounds: Rect,
+    is_background: bool,
 }
 
 /// A filled rectangle and the shapes painted directly inside it.
 struct Background<'a> {
     bounds: Rect,
     contents: Vec<PaintedShape<'a>>,
+}
+
+/// One candidate row and the measured offsets of its contents.
+#[derive(Debug)]
+pub(crate) struct AlignmentIssue {
+    pub(crate) bounds: Rect,
+    items: String,
+}
+
+impl core::fmt::Display for AlignmentIssue {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "Background {:?}:\n{}", self.bounds, self.items)
+    }
 }
 
 impl<State> Harness<'_, State> {
@@ -37,6 +51,7 @@ impl<State> Harness<'_, State> {
     /// This heuristic looks for a filled rectangle followed by a single row of shapes that
     /// it contains, within the same clip rect. It measures text using its line box.
     /// A lone shape also needs to be nearly centered horizontally.
+    /// A row centered in another enclosing rectangle passes.
     ///
     /// # Panics
     /// Panics if all items in such a row are within four points of the background's vertical
@@ -47,13 +62,17 @@ impl<State> Harness<'_, State> {
         assert!(
             issues.is_empty(),
             "Painted rows that are almost vertically centered:\n{}",
-            issues.join("\n")
+            issues
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("\n")
         );
     }
 }
 
 /// Collect diagnostics in clip rect and paint order.
-pub(crate) fn alignment_issues(output: &FullOutput) -> Vec<String> {
+pub(crate) fn alignment_issues(output: &FullOutput) -> Vec<AlignmentIssue> {
     let mut groups = BTreeMap::new();
     for clipped in &output.shapes {
         let Rect { min, max } = clipped.clip_rect;
@@ -69,11 +88,14 @@ pub(crate) fn alignment_issues(output: &FullOutput) -> Vec<String> {
         );
     }
 
-    groups
-        .into_values()
-        .flatten()
-        .filter_map(|background| background.alignment_issue(output.pixels_per_point))
-        .collect()
+    let mut issues = Vec::new();
+    for backgrounds in groups.into_values() {
+        for (index, background) in backgrounds.iter().enumerate() {
+            issues
+                .extend(background.alignment_issue(&backgrounds[..index], output.pixels_per_point));
+        }
+    }
+    issues
 }
 
 /// Assign each shape to the most recently painted enclosing background in its clip group.
@@ -113,7 +135,11 @@ fn collect_shape<'a>(
         .rev()
         .find(|background| background.bounds != bounds && background.bounds.contains_rect(bounds))
     {
-        background.contents.push(PaintedShape { shape, bounds });
+        background.contents.push(PaintedShape {
+            shape,
+            bounds,
+            is_background,
+        });
     }
 
     if is_background {
@@ -126,9 +152,14 @@ fn collect_shape<'a>(
 
 impl Background<'_> {
     /// Describe a nearby row whose items differ from the background's center.
-    fn alignment_issue(mut self, pixels_per_point: f32) -> Option<String> {
+    fn alignment_issue(
+        &self,
+        earlier_backgrounds: &[Self],
+        pixels_per_point: f32,
+    ) -> Option<AlignmentIssue> {
         if let [item] = self.contents.as_slice()
-            && MAX_OFFSET_POINTS < (item.bounds.center().x - self.bounds.center().x).abs()
+            && (item.is_background
+                || MAX_OFFSET_POINTS < (item.bounds.center().x - self.bounds.center().x).abs())
         {
             return None;
         }
@@ -149,18 +180,27 @@ impl Background<'_> {
         }) {
             return None;
         }
-        self.contents
-            .sort_by_key(|item| OrderedFloat(item.bounds.left()));
-        if self
-            .contents
+        let mut contents: Vec<_> = self.contents.iter().collect();
+        contents.sort_by_key(|item| OrderedFloat(item.bounds.left()));
+        if contents
             .windows(2)
             .any(|pair| pair[1].bounds.left() < pair[0].bounds.right())
         {
             return None;
         }
 
-        let items = self
-            .contents
+        if earlier_backgrounds.iter().rev().any(|background| {
+            let center_y = background.bounds.center().y;
+            contents.iter().all(|item| {
+                background.bounds.contains_rect(item.bounds)
+                    && ((item.bounds.center().y - center_y) * pixels_per_point).abs()
+                        <= TOLERANCE_PX
+            })
+        }) {
+            return None;
+        }
+
+        let items = contents
             .iter()
             .map(|item| {
                 let dy = offset(item) * pixels_per_point;
@@ -175,7 +215,10 @@ impl Background<'_> {
             .collect::<Vec<_>>()
             .join("\n");
 
-        Some(format!("Background {:?}:\n{items}", self.bounds))
+        Some(AlignmentIssue {
+            bounds: self.bounds,
+            items,
+        })
     }
 }
 
@@ -214,6 +257,84 @@ mod tests {
     }
 
     #[test]
+    fn another_background_can_center_the_same_row() {
+        use egui::{Align2, FontId, pos2, vec2};
+
+        for (earlier_width, expected) in [(160.0, 0), (100.0, 1)] {
+            let harness = Harness::new_ui(move |ui| {
+                let painter = ui.painter();
+                painter.rect_filled(
+                    Rect::from_min_size(pos2(10.0, 10.0), vec2(earlier_width, 24.0)),
+                    4,
+                    Color32::BLUE,
+                );
+                painter.rect_filled(
+                    Rect::from_min_size(pos2(20.0, 10.0), vec2(140.0, 28.0)),
+                    4,
+                    Color32::BLACK,
+                );
+                painter.text(
+                    pos2(28.0, 22.0),
+                    Align2::LEFT_CENTER,
+                    "A centered label",
+                    FontId::default(),
+                    Color32::WHITE,
+                );
+                painter.circle_filled(pos2(150.0, 22.0), 3.0, Color32::WHITE);
+            });
+            let issues = alignment_issues(harness.output());
+            assert_eq!(issues.len(), expected, "{issues:?}");
+        }
+    }
+
+    #[test]
+    fn a_shifted_text_line_is_reported_beside_a_centered_icon() {
+        use egui::{Align2, FontId, pos2, vec2};
+
+        for (text_shift, expected) in [(0.0, 0), (-3.0, 1)] {
+            let harness = Harness::new_ui(move |ui| {
+                let painter = ui.painter();
+                let bounds = Rect::from_min_size(pos2(10.0, 10.0), vec2(532.0, 42.0));
+                painter.rect_filled(bounds, 9, Color32::BLACK);
+                painter.text(
+                    bounds.left_center() + vec2(14.0, text_shift),
+                    Align2::LEFT_CENTER,
+                    "file:///path/to/asset.rrd",
+                    FontId::monospace(12.0),
+                    Color32::WHITE,
+                );
+                painter.circle_filled(bounds.right_center() - vec2(24.0, 0.0), 7.0, Color32::WHITE);
+            });
+            let issues = alignment_issues(harness.output());
+            assert_eq!(issues.len(), expected, "{issues:?}");
+            if let Some(issue) = issues.first() {
+                assert!(issue.to_string().contains("-3.00 px: text"), "{issue}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_nested_background_alone_is_not_row_content() {
+        use egui::{pos2, vec2};
+
+        let harness = Harness::new_ui(|ui| {
+            let painter = ui.painter();
+            painter.rect_filled(
+                Rect::from_min_size(pos2(10.0, 10.0), vec2(80.0, 28.0)),
+                4,
+                Color32::BLUE,
+            );
+            painter.rect_filled(
+                Rect::from_min_size(pos2(20.0, 10.0), vec2(60.0, 20.0)),
+                4,
+                Color32::BLACK,
+            );
+        });
+        let issues = alignment_issues(harness.output());
+        assert!(issues.is_empty(), "{issues:?}");
+    }
+
+    #[test]
     fn reports_near_misses_in_the_same_clip_rect() {
         for (pixels_per_point, offset, separate_clip, expected) in [
             (1.0, 0.0, false, false),
@@ -229,6 +350,7 @@ mod tests {
             let issues = alignment_issues(harness.output());
             assert_eq!(issues.len(), usize::from(expected), "{issues:?}");
             if let Some(issue) = issues.first() {
+                let issue = issue.to_string();
                 assert!(issue.contains("A centered label"), "{issue}");
                 assert!(issue.contains("+2.00 px"), "{issue}");
             }

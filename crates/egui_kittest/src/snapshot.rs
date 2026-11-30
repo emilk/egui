@@ -769,7 +769,7 @@ impl<State> Harness<'_, State> {
             if !issues.is_empty() {
                 return Err(SnapshotError::PaintedVerticalAlignment {
                     name: name.to_owned(),
-                    issues,
+                    issues: issues.iter().map(ToString::to_string).collect(),
                 });
             }
         }
