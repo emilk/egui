@@ -52,16 +52,9 @@ impl ShortcutKey {
     }
 }
 
-pub trait ShortcutKeyExt {
-    /// The key to use when matching keyboard shortcuts.
-    ///
-    /// See [`Key::shortcut_key`] for more detail.
-    fn shortcut_key(&self) -> ShortcutKey;
-}
-
-impl ShortcutKeyExt for NamedKey {
-    fn shortcut_key(&self) -> ShortcutKey {
-        ShortcutKey(Key::Named(*self))
+impl From<NamedKey> for ShortcutKey {
+    fn from(value: NamedKey) -> Self {
+        Self::named(value)
     }
 }
 

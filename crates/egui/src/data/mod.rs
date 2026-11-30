@@ -15,4 +15,4 @@ pub use key::{Key, NamedKey};
 pub use key_variant::KeyVariant;
 pub use physical_key::{KeyCode, PhysicalKey};
 pub use screenshot_callback::ScreenshotCallback;
-pub use shortcut_key::{ShortcutKey, ShortcutKeyExt};
+pub use shortcut_key::ShortcutKey;

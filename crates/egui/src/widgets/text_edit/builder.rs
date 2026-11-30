@@ -10,7 +10,6 @@ use crate::{
     Sense, ShortcutKey, SizedAtomKind, TextBuffer, TextStyle, Ui, Vec2, Widget, WidgetAtom,
     WidgetInfo, WidgetWithState,
     class::{ClassName, Classes, HasClasses},
-    data::ShortcutKeyExt as _,
     os::OperatingSystem,
     output::OutputEvent,
     response,
@@ -159,7 +158,7 @@ impl<'t> TextEdit<'t> {
             char_limit: usize::MAX,
             return_key: Some(KeyboardShortcut::new(
                 Modifiers::NONE,
-                NamedKey::Enter.shortcut_key(),
+                NamedKey::Enter.into(),
             )),
             background_color: None,
             classes: Classes::default(),

@@ -5,8 +5,8 @@
 use egui::accesskit::Role;
 use egui::text_edit::TextEditState;
 use egui::{
-    CompletionPopup, CompletionQuery, Id, KeyboardShortcut, Modifiers, NamedKey,
-    ShortcutKeyExt as _, Suggestion, TextEdit,
+    CompletionPopup, CompletionQuery, Id, KeyboardShortcut, Modifiers, NamedKey, Suggestion,
+    TextEdit,
 };
 use egui_kittest::{Harness, kittest::Queryable as _};
 
@@ -53,7 +53,7 @@ fn chat_harness<'a>() -> Harness<'a, State> {
             .hint_text("Message")
             .return_key(KeyboardShortcut::new(
                 Modifiers::SHIFT,
-                NamedKey::Enter.shortcut_key(),
+                NamedKey::Enter.into(),
             ))
     })
 }

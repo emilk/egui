@@ -493,7 +493,7 @@ pub use self::{
     context::{Context, RepaintCause, RequestRepaintInfo, ViewportState},
     data::{
         FullKey, Key, KeyCode, KeyLocation, KeyVariant, NamedKey, PhysicalKey, ScreenshotCallback,
-        ShortcutKey, ShortcutKeyExt,
+        ShortcutKey,
         input::{
             DroppedFile, DroppedFileHandle, Event, EventFilter, HoveredFile, ImeEvent, KeyEvent,
             KeyboardShortcut, ModifierNames, Modifiers, MouseWheelSource, MouseWheelUnit,
