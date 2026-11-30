@@ -42,15 +42,15 @@ pub struct TableStyle {
 }
 
 impl Default for TableStyle {
-    /// Same as [`Self::TABLE`].
+    /// Same as [`Self::DEFAULT`].
     fn default() -> Self {
-        Self::TABLE
+        Self::DEFAULT
     }
 }
 
 impl TableStyle {
     /// The default of [`crate::style::Visuals::table`]: striped.
-    pub const TABLE: Self = Self {
+    pub const DEFAULT: Self = Self {
         striped: true,
         stripe_fill: None,
         header_fill: Color32::TRANSPARENT,
