@@ -28,6 +28,10 @@ impl ShortcutKey {
         })
     }
 
+    pub const fn named(named: NamedKey) -> Self {
+        Self(Key::Named(named))
+    }
+
     pub const fn simple(key: &'static str) -> Self {
         assert!(
             key.is_ascii(),
