@@ -12,7 +12,7 @@ use egui::{
 
 use crate::{
     StripLayout,
-    layout::{CellSize, StripLayoutFlags, TableCellPosition, TableRowPosition},
+    layout::{CellSize, ColumnSeparator, StripLayoutFlags, TableCellPosition, TableRowPosition},
 };
 
 // -----------------------------------------------------------------=----------
@@ -43,6 +43,9 @@ pub struct Column {
     clip: bool,
 
     resizable: Option<bool>,
+
+    /// Resolved together with the table-wide resize default before sizing.
+    separator_left: ColumnSeparator,
 
     /// If set, we should accurately measure the size of this column this frame
     /// so that we can correctly auto-size it. This is done as a `sizing_pass`.
@@ -94,6 +97,7 @@ impl Column {
             initial_width,
             width_range: Rangef::new(0.0, f32::INFINITY),
             resizable: None,
+            separator_left: ColumnSeparator::None,
             clip: false,
             auto_size_this_frame: false,
         }
@@ -549,7 +553,6 @@ impl<'a> TableBuilder<'a> {
             add_header_row(TableRow {
                 layout: &mut layout,
                 columns: &table.columns,
-                line_widths: &table.line_widths,
                 widths: &table.state.column_widths,
                 max_used_widths: &mut table.max_used_widths,
                 row_index: 0,
@@ -601,16 +604,20 @@ impl<'a> TableBuilder<'a> {
         let available_width = available_width(ui, &scroll_options);
 
         let striped = striped.unwrap_or_else(|| ui.visuals().table_striped());
-        resolve_resizable(&mut columns, resizable);
+        resolve_column_separators(ui, &mut columns, resizable);
 
         let state_id = ui.scope_id().with(id_salt);
 
         auto_size_double_clicked_columns(ui, state_id, &mut columns);
 
-        let (is_sizing_pass, state) = TableState::load(ui, state_id, &columns, available_width);
+        let (is_sizing_pass, state) = TableState::load(
+            ui,
+            state_id,
+            &columns,
+            available_width - column_spacing(ui, &columns),
+        );
 
         let max_used_widths = vec![0.0; columns.len()];
-        let line_widths = column_line_widths(ui, &columns);
         let table_top = ui.cursor().top();
 
         Table {
@@ -622,7 +629,6 @@ impl<'a> TableBuilder<'a> {
             table_top,
             state_id,
             columns,
-            line_widths,
             available_width,
             state,
             max_used_widths,
@@ -676,40 +682,13 @@ fn paint_table_outline(ui: &Ui, table_rect: Rect) {
     );
 }
 
-/// The inner widths of the columns.
-fn column_widths(
-    ui: &Ui,
-    sizing: &crate::sizing::Sizing,
-    columns: &[Column],
-    available_width: f32,
-) -> Vec<f32> {
-    let margin_x = ui.visuals().table.cell_margin.sum().x;
-    let line_widths: f32 = column_line_widths(ui, columns).iter().sum();
-    sizing.to_lengths(
-        available_width - margin_x * columns.len() as f32 - line_widths,
-        0.0,
-    )
-}
-
-/// The width of the line between each column and the column on its left.
-///
-/// This is the gap between the outer rects of their cells.
-/// It is zero for the first column, which has no column on its left.
-/// After a resizable column, the resize line takes the place of the column line.
-fn column_line_widths(ui: &Ui, columns: &[Column]) -> Vec<f32> {
-    let column_line_width = ui.visuals().table.column_stroke.width;
-    let resize_line_width = ui.visuals().table_resize_stroke().width;
-    (0..columns.len())
-        .map(|i| {
-            if i == 0 {
-                0.0
-            } else if columns[i - 1].resizable == Some(true) {
-                resize_line_width
-            } else {
-                column_line_width
-            }
-        })
-        .collect()
+/// Total width of the cell margins and separators in a row.
+fn column_spacing(ui: &Ui, columns: &[Column]) -> f32 {
+    ui.visuals().table.cell_margin.sum().x * columns.len() as f32
+        + columns
+            .iter()
+            .map(|column| column.separator_left.width())
+            .sum::<f32>()
 }
 
 /// The width available to the columns.
@@ -718,10 +697,15 @@ fn available_width(ui: &Ui, scroll_options: &TableScrollOptions) -> f32 {
         - (scroll_options.vscroll as i32 as f32) * ui.spacing().scroll.allocated_width()
 }
 
-/// Replace [`Column::resizable`] `None` with the table-wide default.
-fn resolve_resizable(columns: &mut [Column], resizable: bool) {
+/// Resolve the table's resize default and the gap before each column.
+fn resolve_column_separators(ui: &Ui, columns: &mut [Column], resizable: bool) {
+    let fixed = ColumnSeparator::Fixed(ui.visuals().table.column_stroke.width);
+    let resize = ColumnSeparator::Resize(ui.visuals().table_resize_stroke().width);
+    let mut separator_left = ColumnSeparator::None;
     for column in columns {
-        column.resizable = Some(column.resizable.unwrap_or(resizable));
+        column.separator_left = separator_left;
+        let resizable = *column.resizable.get_or_insert(resizable);
+        separator_left = if resizable { resize } else { fixed };
     }
 }
 
@@ -755,7 +739,7 @@ impl TableState {
             ui.is_sizing_pass() || state.is_none() && columns.iter().any(|c| c.is_auto());
 
         let mut state = state.unwrap_or_else(|| {
-            let initial_widths = column_widths(ui, &to_sizing(columns), columns, available_width);
+            let initial_widths = to_sizing(columns).to_lengths(available_width, 0.0);
             Self {
                 column_widths: initial_widths,
                 max_used_widths: Default::default(),
@@ -773,7 +757,6 @@ impl TableState {
             {
                 use crate::Size;
 
-                // `resolve_resizable` has set all of them:
                 let column_resizable = column.resizable == Some(true);
                 let size = if column_resizable {
                     // Resiable columns keep their width:
@@ -793,7 +776,7 @@ impl TableState {
                 };
                 sizing.add(size);
             }
-            state.column_widths = column_widths(ui, &sizing, columns, available_width);
+            state.column_widths = sizing.to_lengths(available_width, 0.0);
         }
 
         (is_sizing_pass, state)
@@ -839,9 +822,6 @@ pub struct Table<'a> {
     state_id: egui::Id,
     columns: Vec<Column>,
 
-    /// From [`column_line_widths`].
-    line_widths: Vec<f32>,
-
     available_width: f32,
     state: TableState,
 
@@ -878,7 +858,6 @@ impl Table<'_> {
             table_top,
             state_id,
             columns,
-            line_widths,
             mut available_width,
             mut state,
             mut max_used_widths,
@@ -925,7 +904,6 @@ impl Table<'_> {
         }
 
         let columns_ref = &columns;
-        let line_widths_ref = &line_widths;
         let widths_ref = &state.column_widths;
         let max_used_widths_ref = &mut max_used_widths;
 
@@ -949,7 +927,6 @@ impl Table<'_> {
                     layout,
                     has_header,
                     columns: columns_ref,
-                    line_widths: line_widths_ref,
                     widths: widths_ref,
                     max_used_widths: max_used_widths_ref,
                     striped,
@@ -980,9 +957,9 @@ impl Table<'_> {
         // The column widths are inner widths: add the cell margins and the lines.
         let margin_x = ui.visuals().table.cell_margin.sum().x;
 
-        let table_width = state.column_widths.iter().sum::<f32>()
-            + margin_x * state.column_widths.len() as f32
-            + line_widths.iter().sum::<f32>();
+        let spacing = column_spacing(ui, &columns);
+        let table_width = state.column_widths.iter().sum::<f32>() + spacing;
+        available_width -= spacing;
         let visible_body = scroll_area_out.inner_rect;
         let body_bottom = visible_body.top() - scroll_area_out.state.clamped_offset().y
             + scroll_area_out.content_size.y;
@@ -1006,7 +983,7 @@ impl Table<'_> {
             {
                 // If the last column is 'remainder', then let it fill the remainder!
                 let eps = 0.1; // just to avoid some rounding errors.
-                *column_width = available_width - line_widths[i] - margin_x - eps;
+                *column_width = available_width - eps;
                 if !column.clip {
                     *column_width = column_width.at_least(max_used_widths[i]);
                 }
@@ -1028,7 +1005,7 @@ impl Table<'_> {
             }
             *column_width = width_range.clamp(*column_width);
 
-            x += line_widths[i] + *column_width + margin_x;
+            x += column.separator_left.width() + *column_width + margin_x;
 
             if column.is_auto() && (is_sizing_pass || !column_is_resizable) {
                 *column_width = width_range.clamp(max_used_widths[i]);
@@ -1036,7 +1013,10 @@ impl Table<'_> {
                 let resize_id = column_resize_id(state_id, i);
 
                 // In the middle of the gap between this column and the next:
-                let line_x = x + 0.5 * line_widths.get(i + 1).copied().unwrap_or_default();
+                let line_x = x + 0.5
+                    * columns
+                        .get(i + 1)
+                        .map_or(0.0, |next| next.separator_left.width());
                 let mut p0 = egui::pos2(line_x, table_top);
                 let mut p1 = egui::pos2(line_x, bottom);
                 let line_rect = egui::Rect::from_min_max(p0, p1)
@@ -1091,7 +1071,7 @@ impl Table<'_> {
                 ui.painter().line_segment([p0, p1], stroke);
             }
 
-            available_width -= line_widths[i] + *column_width + margin_x;
+            available_width -= *column_width;
         }
 
         state.max_used_widths = max_used_widths;
@@ -1114,9 +1094,6 @@ pub struct TableBody<'a> {
     has_header: bool,
 
     columns: &'a [Column],
-
-    /// From [`column_line_widths`].
-    line_widths: &'a [f32],
 
     /// Current column widths.
     widths: &'a [f32],
@@ -1198,7 +1175,6 @@ impl<'a> TableBody<'a> {
         add_row_content(TableRow {
             layout: &mut self.layout,
             columns: self.columns,
-            line_widths: self.line_widths,
             widths: self.widths,
             max_used_widths: self.max_used_widths,
             row_index: self.row_index,
@@ -1293,7 +1269,6 @@ impl<'a> TableBody<'a> {
             add_row_content(TableRow {
                 layout: &mut self.layout,
                 columns: self.columns,
-                line_widths: self.line_widths,
                 widths: self.widths,
                 max_used_widths: self.max_used_widths,
                 row_index,
@@ -1405,7 +1380,6 @@ impl<'a> TableBody<'a> {
                 add_row_content(TableRow {
                     layout: &mut self.layout,
                     columns: self.columns,
-                    line_widths: self.line_widths,
                     widths: self.widths,
                     max_used_widths: self.max_used_widths,
                     row_index,
@@ -1443,7 +1417,6 @@ impl<'a> TableBody<'a> {
             add_row_content(TableRow {
                 layout: &mut self.layout,
                 columns: self.columns,
-                line_widths: self.line_widths,
                 widths: self.widths,
                 max_used_widths: self.max_used_widths,
                 row_index,
@@ -1546,9 +1519,6 @@ pub struct TableRow<'a, 'b> {
     layout: &'b mut StripLayout<'a>,
     columns: &'b [Column],
 
-    /// From [`column_line_widths`].
-    line_widths: &'b [f32],
-
     widths: &'b [f32],
 
     /// grows during building with the maximum widths
@@ -1580,11 +1550,9 @@ impl TableRow<'_, '_> {
     pub fn col(&mut self, add_cell_contents: impl FnOnce(&mut Ui)) -> (Rect, Response) {
         let col_index = self.col_index;
 
-        let clip = self.columns.get(col_index).is_some_and(|c| c.clip);
-        let auto_size_this_frame = self
-            .columns
-            .get(col_index)
-            .is_some_and(|c| c.auto_size_this_frame);
+        let column = self.columns.get(col_index);
+        let clip = column.is_some_and(|c| c.clip);
+        let auto_size_this_frame = column.is_some_and(|c| c.auto_size_this_frame);
 
         let width = if let Some(width) = self.widths.get(col_index) {
             self.col_index += 1;
@@ -1610,11 +1578,7 @@ impl TableRow<'_, '_> {
                 row: self.position,
                 first_col: col_index == 0,
                 last_col: col_index + 1 == self.columns.len(),
-                gap_left: self.line_widths.get(col_index).copied().unwrap_or_default(),
-                column_line_left: col_index
-                    .checked_sub(1)
-                    .and_then(|prev| self.columns.get(prev))
-                    .is_some_and(|prev| prev.resizable != Some(true)),
+                separator_left: column.map_or(ColumnSeparator::None, |c| c.separator_left),
             }),
             sizing_pass: auto_size_this_frame || self.layout.ui.is_sizing_pass(),
         };

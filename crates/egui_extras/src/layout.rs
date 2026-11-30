@@ -56,6 +56,26 @@ impl TableRowPosition {
     }
 }
 
+/// The gap before a table column, in points.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum ColumnSeparator {
+    #[default]
+    None,
+    /// Painted for each cell, using the row's column stroke color.
+    Fixed(f32),
+    /// Painted once for the full table height, with interaction feedback.
+    Resize(f32),
+}
+
+impl ColumnSeparator {
+    pub fn width(self) -> f32 {
+        match self {
+            Self::None => 0.0,
+            Self::Fixed(width) | Self::Resize(width) => width,
+        }
+    }
+}
+
 /// Where a cell is in a [`crate::Table`].
 #[derive(Clone, Copy, Default)]
 pub(crate) struct TableCellPosition {
@@ -63,13 +83,8 @@ pub(crate) struct TableCellPosition {
     pub(crate) first_col: bool,
     pub(crate) last_col: bool,
 
-    /// The width of the gap between this cell and the previous cell of the row.
-    pub(crate) gap_left: f32,
-
-    /// Is [`egui::style::TableStyle::column_stroke`] painted in the gap?
-    ///
-    /// If not, the gap is for a resize line, which the table paints over the whole column.
-    pub(crate) column_line_left: bool,
+    /// Separator between this cell and the previous one.
+    pub(crate) separator_left: ColumnSeparator,
 }
 
 /// Flags used by [`StripLayout::add`].
@@ -106,7 +121,7 @@ pub struct StripLayout<'l> {
     ///
     /// [`egui::Spacing::item_spacing`] in a [`crate::Strip`].
     /// Zero in a [`crate::Table`], where the gaps between the cells are as wide as the lines
-    /// in them: see [`TableCellPosition::gap_left`] and [`Self::add_row_line`].
+    /// in them: see [`TableCellPosition::separator_left`] and [`Self::add_row_line`].
     spacing: Vec2,
 
     /// Space between the inner and the outer rect of each cell. Only used in tables.
@@ -215,7 +230,10 @@ impl<'l> StripLayout<'l> {
         child_ui_id_salt: IdSalt,
         add_cell_contents: impl FnOnce(&mut Ui),
     ) -> (Rect, Response) {
-        let gap_left = flags.table_cell.map_or(0.0, |cell| cell.gap_left);
+        let separator = flags
+            .table_cell
+            .map_or(ColumnSeparator::None, |cell| cell.separator_left);
+        let gap_left = separator.width();
         self.cursor.x += gap_left;
         let outer_rect = self.outer_rect(&width, &height);
         let table_style = self.ui.visuals().table;
@@ -277,11 +295,10 @@ impl<'l> StripLayout<'l> {
                 .rect_filled(fill_rect, corner_radius, fill);
         }
 
-        if flags.table_cell.is_some_and(|cell| cell.column_line_left) {
+        let stroke = Stroke::new(gap_left, table_style.column_stroke.color);
+        if matches!(separator, ColumnSeparator::Fixed(_)) && !stroke.is_empty() {
             let x = fill_rect.left() + 0.5 * gap_left;
-            self.ui
-                .painter()
-                .vline(x, fill_rect.y_range(), table_style.column_stroke);
+            self.ui.painter().vline(x, fill_rect.y_range(), stroke);
         }
         if flags.overline {
             self.ui.painter().hline(
@@ -334,12 +351,14 @@ impl<'l> StripLayout<'l> {
     ///
     /// Call this between two rows.
     pub(crate) fn add_row_line(&mut self, stroke: Stroke) {
-        let x_range = Rangef::new(
-            self.rect.left() + f32::from(self.outside.left),
-            self.max.x - f32::from(self.outside.right),
-        );
-        let y = self.cursor.y + 0.5 * stroke.width;
-        self.ui.painter().hline(x_range, y, stroke);
+        if !stroke.is_empty() {
+            let x_range = Rangef::new(
+                self.rect.left() + f32::from(self.outside.left),
+                self.max.x - f32::from(self.outside.right),
+            );
+            let y = self.cursor.y + 0.5 * stroke.width;
+            self.ui.painter().hline(x_range, y, stroke);
+        }
         self.cursor.y += stroke.width;
         self.max.y = self.max.y.max(self.cursor.y);
     }
