@@ -533,7 +533,7 @@ impl Widget for DragValue<'_> {
             // Forget the text even when the edit was cancelled: `lost_focus` holds for
             // one more frame, in which Escape is no longer pressed.
             let edit_state = ui.data_mut(|data| data.remove_temp::<EditState>(id));
-            let cancelled = ui.input(|i| i.key_pressed(Key::Escape));
+            let cancelled = ui.input(|i| i.key_pressed(NamedKey::Escape));
             // Ignore the text if the value was changed by something else while we were editing it,
             // or we would revert that change.
             if !cancelled

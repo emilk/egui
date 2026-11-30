@@ -164,7 +164,7 @@ fn escape_closes_popup_and_keeps_focus() {
     assert!(harness.state().popup_open);
 
     // Going back to the dismissed word keeps it open:
-    harness.key_press(Key::Backspace);
+    harness.key_press(NamedKey::Backspace);
     harness.run();
     assert_eq!(harness.state().text, "/c");
     assert!(harness.state().popup_open);
@@ -175,7 +175,7 @@ fn refocusing_reopens_dismissed_popup() {
     let mut harness = harness();
     text_input(&harness).type_text("/c");
     harness.run();
-    harness.key_press(Key::Escape);
+    harness.key_press(NamedKey::Escape);
     harness.run();
     assert!(!harness.state().popup_open);
 

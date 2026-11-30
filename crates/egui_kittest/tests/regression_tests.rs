@@ -1092,7 +1092,7 @@ pub fn drag_value_should_discard_typed_text_on_escape_without_update_while_editi
     );
 
     // Focus the `DragValue`, putting it in text-edit mode with the old text selected.
-    harness.key_press(egui::Key::Tab);
+    harness.key_press(egui::NamedKey::Tab);
     harness.run();
 
     harness
@@ -1100,7 +1100,7 @@ pub fn drag_value_should_discard_typed_text_on_escape_without_update_while_editi
         .type_text("7");
     harness.run();
 
-    harness.key_press(egui::Key::Escape);
+    harness.key_press(egui::NamedKey::Escape);
     harness.run();
 
     assert_eq!(
