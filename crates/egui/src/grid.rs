@@ -19,6 +19,19 @@ pub(crate) struct State {
     row_heights: Vec<f32>,
 }
 
+/// Half of `spacing` on each side, so that neighboring cells are `spacing` apart.
+fn cell_margin_from_spacing(spacing: Vec2) -> Margin {
+    // Split odd spacings so that the total stays the same:
+    let spacing = spacing.round();
+    let half = (0.5 * spacing).floor();
+    Margin {
+        left: half.x as i8,
+        right: (spacing.x - half.x) as i8,
+        top: half.y as i8,
+        bottom: (spacing.y - half.y) as i8,
+    }
+}
+
 impl State {
     pub fn load(ctx: &Context, id: Id) -> Option<Self> {
         ctx.data_mut(|d| d.get_temp(id))
@@ -135,7 +148,7 @@ impl GridLayout {
             sizing_pass,
 
             num_columns: None,
-            cell_margin: ui.visuals().grid.cell_margin,
+            cell_margin: cell_margin_from_spacing(ui.spacing().item_spacing),
             min_cell_size: ui.spacing().interact_size,
             max_cell_size: Vec2::INFINITY,
             color_picker: None,
@@ -433,24 +446,21 @@ impl Grid {
 
     /// Set the spacing between the contents of neighboring cells.
     ///
-    /// This sets [`Self::cell_margin`] to half of `spacing` on each side.
-    #[deprecated = "Use `Grid::cell_margin` instead with half the value of spacing"]
+    /// This sets [`Self::cell_margin`] to half of `spacing` on each side,
+    /// so whichever of the two you call last wins.
+    ///
+    /// Default: [`crate::style::Spacing::item_spacing`].
     #[inline]
     pub fn spacing(self, spacing: impl Into<Vec2>) -> Self {
-        // Split odd spacings so that the total stays the same:
-        let spacing = spacing.into().round();
-        let half = (0.5 * spacing).floor();
-        self.cell_margin(Margin {
-            left: half.x as i8,
-            right: (spacing.x - half.x) as i8,
-            top: half.y as i8,
-            bottom: (spacing.y - half.y) as i8,
-        })
+        self.cell_margin(cell_margin_from_spacing(spacing.into()))
     }
 
     /// Set the space around the contents of each cell.
     ///
-    /// Default: [`crate::style::TableStyle::cell_margin`] of [`crate::style::Visuals::grid`].
+    /// This replaces any earlier [`Self::spacing`], and vice versa:
+    /// whichever of the two you call last wins.
+    ///
+    /// Default: half of [`crate::style::Spacing::item_spacing`] on each side.
     #[inline]
     pub fn cell_margin(mut self, cell_margin: impl Into<Margin>) -> Self {
         self.cell_margin = Some(cell_margin.into());
@@ -501,7 +511,8 @@ impl Grid {
         } = self;
         let min_col_width = min_col_width.unwrap_or_else(|| ui.spacing().interact_size.x);
         let min_row_height = min_row_height.unwrap_or_else(|| ui.spacing().interact_size.y);
-        let cell_margin = cell_margin.unwrap_or_else(|| ui.visuals().grid.cell_margin);
+        let cell_margin =
+            cell_margin.unwrap_or_else(|| cell_margin_from_spacing(ui.spacing().item_spacing));
         if color_picker.is_none() && ui.visuals().grid_striped() {
             color_picker = Some(Box::new(striped_row_color));
         }
