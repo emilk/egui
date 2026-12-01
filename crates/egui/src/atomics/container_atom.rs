@@ -468,7 +468,7 @@ impl<'atom> SizedContainerAtom<'atom> {
         })
     }
 
-    pub fn iter_texts(&self) -> impl Iterator<Item = &Arc<Galley>> + use<'atom, '_> {
+    pub fn iter_texts(&self) -> impl Iterator<Item = &Arc<Galley>> {
         self.iter_kinds().filter_map(|kind| {
             if let SizedAtomKind::Text(text) = kind {
                 Some(text)
@@ -478,7 +478,7 @@ impl<'atom> SizedContainerAtom<'atom> {
         })
     }
 
-    pub fn iter_texts_mut(&mut self) -> impl Iterator<Item = &mut Arc<Galley>> + use<'atom, '_> {
+    pub fn iter_texts_mut(&mut self) -> impl Iterator<Item = &mut Arc<Galley>> {
         self.iter_kinds_mut().filter_map(|kind| {
             if let SizedAtomKind::Text(text) = kind {
                 Some(text)
@@ -598,6 +598,12 @@ impl<'atom> SizedContainerAtom<'atom> {
 
             match sized.kind {
                 SizedAtomKind::Text(galley) => {
+                    // `galley.rect.min` is non-zero for galleys with a non-left `halign`.
+                    let text_pos = sized
+                        .align
+                        .align_size_within_rect(galley.size(), item_rect)
+                        .min
+                        - galley.rect.min.to_vec2();
                     if let Some(response) = selection_response {
                         // Route through the label selection machinery, which also
                         // paints the galley. `Stroke::NONE` keeps the rendering
@@ -605,14 +611,13 @@ impl<'atom> SizedContainerAtom<'atom> {
                         LabelSelectionState::label_text_selection(
                             ui,
                             response,
-                            item_rect.min,
+                            text_pos,
                             galley,
                             fallback_text_color,
                             Stroke::NONE,
                         );
                     } else {
-                        ui.painter()
-                            .galley(item_rect.min, galley, fallback_text_color);
+                        ui.painter().galley(text_pos, galley, fallback_text_color);
                     }
                 }
                 SizedAtomKind::Image { image, size: _ } => {

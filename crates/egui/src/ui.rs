@@ -4,10 +4,22 @@
 use alloc::sync::Arc;
 use core::{any::Any, ops::Deref};
 
-use crate::containers::menu;
-use crate::{IdSource, containers::*, ecolor::*, layout::*, placer::Placer, widgets::*, *};
-use crate::{class, class::HasClasses as _};
+use crate::class::HasClasses as _;
+use crate::{containers::*, ecolor::*, layout::*, placer::Placer, widgets::*, *};
 use emath::GuiRounding as _;
+
+/// Stored state for [`Ui::delayed_highlight`].
+#[derive(Clone, Copy, Debug, Default)]
+struct DelayedHighlightState {
+    /// When the thing started being hovered or active.
+    hover_start: Option<f64>,
+
+    /// The strength returned last time.
+    strength: f32,
+
+    /// The [`Context::cumulative_frame_nr`] of the last update.
+    frame_nr: u64,
+}
 
 // ----------------------------------------------------------------------------
 
@@ -120,6 +132,7 @@ impl Ui {
         let clip_rect = max_rect;
         let layout = layout.unwrap_or_default();
         let disabled = disabled || invisible;
+        let sizing_pass = sizing_pass.unwrap_or(false);
         let style = style.unwrap_or_else(|| ctx.global_style());
         let sense = sense.unwrap_or_else(Sense::hover);
         let classes = classes.with_class(class::ROOT);
@@ -236,7 +249,7 @@ impl Ui {
         if invisible {
             painter.set_invisible();
         }
-        let sizing_pass = self.sizing_pass || sizing_pass;
+        let sizing_pass = sizing_pass.unwrap_or(self.sizing_pass);
         let style = style.unwrap_or_else(|| Arc::clone(&self.style));
         let sense = sense.unwrap_or_else(Sense::hover);
 
@@ -935,6 +948,117 @@ impl Ui {
     /// Pretend like `count` widgets have been allocated, advancing [`Self::next_auto_id`].
     pub fn skip_ahead_auto_ids(&mut self, count: usize) {
         self.next_auto_id_salt = self.next_auto_id_salt.wrapping_add(count as u64);
+    }
+}
+
+/// # Animation
+impl Ui {
+    /// How strongly to show a hover highlight, in the range [0, 1].
+    ///
+    /// Returns `0.0` until `state` has been [`HighlightState::Hovered`] for [`DelayedHighlight::delay`] seconds,
+    /// then fades in (with [`DelayedHighlight::easing`]) to `1.0` over [`Style::animation_time`].
+    /// The settings come from [`Style::hover_highlight`].
+    ///
+    /// This avoids distracting flashes when the pointer merely passes over something,
+    /// e.g. the resize line between panels.
+    ///
+    /// The delay is primarily intended for large highlights, i.e. ones that cover a lot of
+    /// the screen (like a resize line along a whole panel), where flashing is distracting.
+    /// Small highlights, like on a button, should usually show right away.
+    ///
+    /// While [`HighlightState::Active`], returns `1.0` right away.
+    /// When [`HighlightState::Idle`], `fade_out` decides how the highlight disappears.
+    ///
+    /// The `id` must be unique for the thing being highlighted.
+    /// Requests a repaint when needed.
+    #[track_caller] // To track repaint cause
+    pub fn delayed_highlight(&self, id: Id, state: HighlightState, fade_out: FadeOut) -> f32 {
+        let ctx = self.ctx();
+        let style = self.style();
+        let animation_time = style.animation_time;
+        let highlight = style.hover_highlight;
+
+        let state_id = id.with("delayed_highlight");
+        let frame_nr = ctx.cumulative_frame_nr();
+        let (now, dt) = self.input(|i| (i.time, i.stable_dt));
+
+        // Forget state that wasn't updated last frame,
+        // e.g. if the thing was hidden while hovered:
+        let previous = ctx
+            .data(|data| data.get_temp::<DelayedHighlightState>(state_id))
+            .filter(|state| frame_nr <= state.frame_nr + 1)
+            .unwrap_or_default();
+
+        let hover_start =
+            (state != HighlightState::Idle).then(|| previous.hover_start.unwrap_or(now));
+
+        let strength = if state == HighlightState::Active {
+            1.0
+        } else if let Some(hover_start) = hover_start {
+            let hover_duration = (now - hover_start) as f32;
+            if hover_duration < highlight.delay {
+                ctx.request_repaint_after_secs(highlight.delay - hover_duration);
+            } else if hover_duration < highlight.delay + animation_time {
+                ctx.request_repaint();
+            }
+            highlight
+                .strength(animation_time, hover_duration)
+                .max(previous.strength)
+        } else {
+            match fade_out {
+                FadeOut::Instant => 0.0,
+                FadeOut::Animated => {
+                    let faded = if 0.0 < animation_time {
+                        (previous.strength - dt / animation_time).max(0.0)
+                    } else {
+                        0.0
+                    };
+                    if 0.0 < faded {
+                        ctx.request_repaint();
+                    }
+                    faded
+                }
+            }
+        };
+
+        ctx.data_mut(|data| {
+            if hover_start.is_none() && strength <= 0.0 {
+                data.remove_temp::<DelayedHighlightState>(state_id);
+            } else {
+                data.insert_temp(
+                    state_id,
+                    DelayedHighlightState {
+                        hover_start,
+                        strength,
+                        frame_nr,
+                    },
+                );
+            }
+        });
+
+        strength
+    }
+
+    /// The stroke of a resize line, e.g. the splitter between two panels.
+    ///
+    /// While [`HighlightState::Hovered`], fades from `idle_stroke` to the hovered stroke of
+    /// [`Visuals::widgets`] using [`Self::delayed_highlight`], so the line doesn't flash every
+    /// time the pointer passes over it.
+    /// While [`HighlightState::Active`], shows the active stroke right away.
+    ///
+    /// Call this every frame, also when idle.
+    /// The `id` must be unique for the resize line.
+    #[track_caller] // To track repaint cause
+    pub fn resize_line_stroke(&self, id: Id, state: HighlightState, idle_stroke: Stroke) -> Stroke {
+        let strength = self.delayed_highlight(id, state, FadeOut::Instant);
+
+        let widgets = &self.visuals().widgets;
+        match state {
+            HighlightState::Active => widgets.active.fg_stroke,
+            HighlightState::Idle | HighlightState::Hovered => {
+                DelayedHighlight::fade_stroke(idle_stroke, widgets.hovered.fg_stroke, strength)
+            }
+        }
     }
 }
 
@@ -2330,12 +2454,25 @@ impl Ui {
         ui_builder: UiBuilder,
         add_contents: Box<dyn FnOnce(&mut Ui) -> R + 'c>,
     ) -> InnerResponse<R> {
+        self.scope_dyn_shrunk(ui_builder, Margin::ZERO, add_contents)
+    }
+
+    /// Like [`Self::scope_dyn`], but allocate the used rect shrunk by `shrink`.
+    ///
+    /// Used for contents that may stick out of the space they take up.
+    pub(crate) fn scope_dyn_shrunk<'c, R>(
+        &mut self,
+        ui_builder: UiBuilder,
+        shrink: Margin,
+        add_contents: Box<dyn FnOnce(&mut Ui) -> R + 'c>,
+    ) -> InnerResponse<R> {
         let next_auto_id_salt = self.next_auto_id_salt;
         let mut child_ui = self.new_child(ui_builder);
         self.next_auto_id_salt = next_auto_id_salt; // HACK: we want `scope` to only increment this once, so that `ui.scope` is equivalent to `ui.allocate_space`.
         let ret = add_contents(&mut child_ui);
-        let response = child_ui.remember_min_rect();
-        self.advance_cursor_after_rect(child_ui.min_rect());
+        let mut response = child_ui.remember_min_rect();
+        response.rect -= shrink;
+        self.advance_cursor_after_rect(response.rect);
         InnerResponse::new(ret, response)
     }
 
@@ -2343,9 +2480,9 @@ impl Ui {
     ///
     /// The name must be unique within the current parent,
     /// or you need to use [`CollapsingHeader::id_salt`].
-    pub fn collapsing<R>(
+    pub fn collapsing<'a, R>(
         &mut self,
-        heading: impl Into<WidgetText>,
+        heading: impl IntoAtoms<'a>,
         add_contents: impl FnOnce(&mut Ui) -> R,
     ) -> CollapsingResponse<R> {
         CollapsingHeader::new(heading).show(self, add_contents)
@@ -3035,7 +3172,7 @@ impl Drop for Ui {
 /// Show this rectangle to the user if certain debug options are set.
 #[cfg(debug_assertions)]
 fn register_rect(ui: &Ui, rect: Rect) {
-    use emath::{Align2, GuiRounding as _};
+    use emath::GuiRounding as _;
 
     let debug = ui.style().debug;
 
