@@ -1,5 +1,3 @@
-use core::ops::{Deref, DerefMut};
-
 use smol_str::StrExt as _;
 
 use crate::{Key, KeyEvent, KeyLocation, KeyboardShortcut, NamedKey, PhysicalKey, data::FullKey};
@@ -26,6 +24,14 @@ impl ShortcutKey {
             Key::Character(c) => Key::Character(c.to_lowercase_smolstr()),
             named @ Key::Named(_) => named,
         })
+    }
+
+    /// Get the underlying key for this shortcut key.
+    ///
+    /// *NOTE*: if you're doing this for shortcut matching,
+    /// consider using [`KeyEvent::matches_shortcut`] or [`FullKey::matches_shortcut_key`]
+    pub fn key(&self) -> &Key {
+        &self.0
     }
 
     pub const fn named(named: NamedKey) -> Self {
@@ -249,19 +255,5 @@ impl Key {
             }
         }
         ShortcutKey::new(self.clone())
-    }
-}
-
-impl DerefMut for ShortcutKey {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
-impl Deref for ShortcutKey {
-    type Target = Key;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
     }
 }

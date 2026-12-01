@@ -201,7 +201,7 @@ impl CCursorRange {
 
         if os == OperatingSystem::Mac && event.modifiers.ctrl && !event.modifiers.shift {
             let is_cursor_key = matches!(
-                *shortcut_key,
+                shortcut_key.key(),
                 Key::Named(
                     NamedKey::ArrowLeft
                         | NamedKey::ArrowRight
@@ -240,7 +240,7 @@ impl CCursorRange {
             return true;
         }
 
-        let (new_cursor, new_h_pos) = match &*shortcut_key {
+        let (new_cursor, new_h_pos) = match shortcut_key.key() {
             Key::Named(NamedKey::ArrowLeft) => {
                 if event.modifiers.alt || event.modifiers.ctrl {
                     // alt on mac, ctrl on windows

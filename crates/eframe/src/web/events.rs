@@ -283,7 +283,7 @@ fn should_prevent_default_for_key(
     }
 
     matches!(
-        **egui_key,
+        egui_key.key(),
         // Prevent browser from focusing the next HTML element.
         // egui uses Tab to move focus within the egui app.
         egui::Key::Named(

@@ -1598,7 +1598,7 @@ fn check_for_mutating_key_press(
     modifiers: &Modifiers,
     key: &ShortcutKey,
 ) -> Option<CCursorRange> {
-    match &**key {
+    match key.key() {
         Key::Named(NamedKey::Backspace) => {
             let ccursor = if modifiers.mac_cmd {
                 text.delete_paragraph_before_cursor(galley, cursor_range)

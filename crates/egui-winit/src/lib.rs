@@ -1564,25 +1564,25 @@ fn is_printable_char(chr: char) -> bool {
 fn is_cut_command(modifiers: egui::Modifiers, keycode: &egui::ShortcutKey) -> bool {
     use egui::{NamedKey, ShortcutKey};
 
-    **keycode == NamedKey::Cut
+    *keycode.key() == NamedKey::Cut
         || (modifiers.command_only() && *keycode == ShortcutKey::simple("x"))
-        || (cfg!(target_os = "windows") && modifiers.shift && **keycode == NamedKey::Delete)
+        || (cfg!(target_os = "windows") && modifiers.shift && *keycode.key() == NamedKey::Delete)
 }
 
 fn is_copy_command(modifiers: egui::Modifiers, keycode: &egui::ShortcutKey) -> bool {
     use egui::{NamedKey, ShortcutKey};
 
-    **keycode == NamedKey::Copy
+    *keycode.key() == NamedKey::Copy
         || (modifiers.command_only() && *keycode == ShortcutKey::simple("c"))
-        || (cfg!(target_os = "windows") && modifiers.ctrl && **keycode == NamedKey::Insert)
+        || (cfg!(target_os = "windows") && modifiers.ctrl && *keycode.key() == NamedKey::Insert)
 }
 
 fn is_paste_command(modifiers: egui::Modifiers, keycode: &egui::ShortcutKey) -> bool {
     use egui::{NamedKey, ShortcutKey};
 
-    **keycode == NamedKey::Paste
+    *keycode.key() == NamedKey::Paste
         || (modifiers.command_only() && *keycode == ShortcutKey::simple("v"))
-        || (cfg!(target_os = "windows") && modifiers.shift && **keycode == NamedKey::Insert)
+        || (cfg!(target_os = "windows") && modifiers.shift && *keycode.key() == NamedKey::Insert)
 }
 
 fn translate_mouse_button(button: winit::event::MouseButton) -> Option<egui::PointerButton> {

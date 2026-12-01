@@ -28,9 +28,9 @@ impl KeyboardShortcut {
             s += names.concat;
         }
         if names.is_short {
-            s += self.shortcut_key.symbol_or_name();
+            s += self.shortcut_key.key().symbol_or_name();
         } else {
-            s += self.shortcut_key.name();
+            s += self.shortcut_key.key().name();
         }
         s
     }
@@ -53,9 +53,9 @@ impl KeyboardShortcut {
     /// ```
     pub fn conflicts_with_text_editing(&self) -> bool {
         self.modifiers.is_none()
-            || *self.shortcut_key == Key::character(" ")
+            || *self.shortcut_key.key() == Key::character(" ")
             || matches!(
-                *self.shortcut_key,
+                *self.shortcut_key.key(),
                 Key::Named(
                     NamedKey::ArrowLeft
                         | NamedKey::ArrowRight

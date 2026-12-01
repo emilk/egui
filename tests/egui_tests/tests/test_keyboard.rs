@@ -249,6 +249,7 @@ fn matches_shortcut_rejects_extra_modifiers() {
             modifiers,
         }
     }
+
     fn shortcut(modifiers: Modifiers, key: &str) -> KeyboardShortcut {
         KeyboardShortcut::new(modifiers, ShortcutKey::new(Key::Character(key.into())))
     }
