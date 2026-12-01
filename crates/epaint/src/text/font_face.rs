@@ -310,7 +310,8 @@ fn new_hinting(
     }
     let engine = hinting_engine(outlines);
 
-    // The size is `unscaled()`, so the first glyph we draw always reconfigures this with the real size and target.
+    // The size is `unscaled()`, so the first glyph we draw always reconfigures
+    // this with the real size and target.
     let instance = skrifa::outline::HintingInstance::new(
         outlines,
         skrifa::instance::Size::unscaled(),
@@ -321,11 +322,12 @@ fn new_hinting(
     (instance, Some(engine))
 }
 
-/// Pick the hinting engine for a font, the same way [`skrifa::outline::Engine::AutoFallback`] does.
+/// Pick the hinting engine for a font, like [`skrifa::outline::Engine::AutoFallback`] does.
 ///
 /// For the auto-hinter, this also computes the font's glyph styles.
-/// Without them, skrifa computes them again on every `reconfigure`, and that scans the whole font.
-/// We reconfigure every time the text size changes, so a screen that mixes text sizes would pay this over and over.
+/// Without them, skrifa computes them again on every `reconfigure`,
+/// and that scans the whole font. We reconfigure every time the text size changes,
+/// so a screen that mixes text sizes would pay this over and over.
 fn hinting_engine(
     outlines: &skrifa::outline::OutlineGlyphCollection<'_>,
 ) -> skrifa::outline::Engine {
