@@ -6,6 +6,10 @@ This file is updated upon each release.
 Changes since the last release can be found at <https://github.com/emilk/egui/compare/latest...HEAD> or by running the `scripts/generate_changelog.py` script.
 
 
+## 0.38.0 - 2026-12-01
+* Fix `circular_out` easing [#8475](https://github.com/emilk/egui/pull/8475) by [@dylanpulver](https://github.com/dylanpulver)
+
+
 ## 0.37.0 - 2026-10-15
 * Add `Align2` helpers [#8485](https://github.com/emilk/egui/pull/8485) by [@lucasmerlin](https://github.com/lucasmerlin)
 * Add `Rangef::union` [#8603](https://github.com/emilk/egui/pull/8603) by [@emilk](https://github.com/emilk)
