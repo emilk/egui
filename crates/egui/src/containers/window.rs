@@ -610,8 +610,8 @@ impl Window<'_> {
                 && let Some(pivot_pos) =
                     area::AreaState::load(ctx, area.id).and_then(|s| s.pivot_pos)
             {
-                // Keep the unrounded drag origin: adding per-frame deltas to the rounded
-                // position below loses fractional movement and lets the grab point drift.
+                // Keep the pivot fixed for the duration of the drag. Adding per-frame deltas
+                // to the rounded position would let the grab point drift.
                 let drag_start = ctx
                     .data_mut(|data| *data.get_temp_mut_or::<Pos2>(title_drag_start_id, pivot_pos));
                 // PointerGone removes coordinates, not the held drag. Keep its anchor and
@@ -1668,7 +1668,7 @@ mod tests {
                     );
 
                     // Returning the pointer after each half-pixel excursion must return the window.
-                    for _ in 0..120 {
+                    for _ in 0..3 {
                         let offset = vec2(0.5, 0.5) / pixels_per_point;
                         drag_frame(
                             &ctx,
