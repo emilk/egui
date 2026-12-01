@@ -70,10 +70,17 @@ struct DependentFontData<'a> {
     charmap: skrifa::charmap::Charmap<'a>,
     outline_glyphs: skrifa::outline::OutlineGlyphCollection<'a>,
     metrics: skrifa::metrics::Metrics,
-    hinting_instance: Option<skrifa::outline::HintingInstance>,
 
-    /// Set together with `hinting_instance`. See [`hinting_engine`].
-    hinting_engine: Option<skrifa::outline::Engine>,
+    /// `None` if hinting is off, or if the font cannot be hinted.
+    hinting: Option<Hinting>,
+}
+
+/// The hinter of a font, together with the engine it was built with.
+struct Hinting {
+    instance: skrifa::outline::HintingInstance,
+
+    /// Reused each time we reconfigure `instance`. See [`hinting_engine`].
+    engine: skrifa::outline::Engine,
 }
 
 self_cell! {
@@ -124,23 +131,21 @@ impl FontCell {
         self.with_dependent_mut(|_, font_data| {
             let outline = font_data.outline_glyphs.get(glyph_id)?;
 
-            if let (Some(hinting_instance), Some(engine)) =
-                (&mut font_data.hinting_instance, &font_data.hinting_engine)
-            {
+            if let Some(Hinting { instance, engine }) = &mut font_data.hinting {
                 let size = skrifa::instance::Size::new(metrics.scale);
-                if hinting_instance.size() != size
-                    || !same_location(hinting_instance.location(), location)
-                    || hinting_instance.target() != hinting_target
+                if instance.size() != size
+                    || !same_location(instance.location(), location)
+                    || instance.target() != hinting_target
                 {
                     let options = skrifa::outline::HintingOptions {
                         engine: engine.clone(),
                         target: hinting_target,
                     };
-                    hinting_instance
+                    instance
                         .reconfigure(&font_data.outline_glyphs, size, location, options)
                         .ok()?;
                 }
-                let draw_settings = skrifa::outline::DrawSettings::hinted(hinting_instance, false);
+                let draw_settings = skrifa::outline::DrawSettings::hinted(instance, false);
                 outline.draw(draw_settings, &mut pen).ok()?;
             } else {
                 let draw_settings = skrifa::outline::DrawSettings::unhinted(
@@ -297,29 +302,28 @@ impl FontCell {
     }
 }
 
-/// Create the hinting instance and engine for a font, or `None`s if hinting is off.
-fn new_hinting(
-    hinting_enabled: bool,
-    outlines: &skrifa::outline::OutlineGlyphCollection<'_>,
-) -> (
-    Option<skrifa::outline::HintingInstance>,
-    Option<skrifa::outline::Engine>,
-) {
-    if !hinting_enabled {
-        return (None, None);
-    }
-    let engine = hinting_engine(outlines);
+impl Hinting {
+    /// Returns `None` if hinting is off, or if the font cannot be hinted.
+    fn new(
+        hinting_enabled: bool,
+        outlines: &skrifa::outline::OutlineGlyphCollection<'_>,
+    ) -> Option<Self> {
+        if !hinting_enabled {
+            return None;
+        }
+        let engine = hinting_engine(outlines);
 
-    // The size is `unscaled()`, so the first glyph we draw always reconfigures
-    // this with the real size and target.
-    let instance = skrifa::outline::HintingInstance::new(
-        outlines,
-        skrifa::instance::Size::unscaled(),
-        skrifa::instance::LocationRef::default(),
-        engine.clone(),
-    )
-    .ok();
-    (instance, Some(engine))
+        // The size is `unscaled()`, so the first glyph we draw always reconfigures
+        // this with the real size and target.
+        let instance = skrifa::outline::HintingInstance::new(
+            outlines,
+            skrifa::instance::Size::unscaled(),
+            skrifa::instance::LocationRef::default(),
+            engine.clone(),
+        )
+        .ok()?;
+        Some(Self { instance, engine })
+    }
 }
 
 /// Pick the hinting engine for a font, like [`skrifa::outline::Engine::AutoFallback`] does.
@@ -438,7 +442,7 @@ impl FontFace {
             );
 
             let hinting_enabled = tweak.hinting.unwrap_or(options.font_hinting);
-            let (hinting_instance, hinting_engine) = new_hinting(hinting_enabled, &glyphs);
+            let hinting = Hinting::new(hinting_enabled, &glyphs);
 
             #[cfg(feature = "color_fonts")]
             let has_color_glyphs = {
@@ -458,8 +462,7 @@ impl FontFace {
                 charmap,
                 outline_glyphs: glyphs,
                 metrics,
-                hinting_instance,
-                hinting_engine,
+                hinting,
             })
         })?;
 
@@ -489,8 +492,7 @@ impl FontFace {
         *subpixel_binning = tweak.subpixel_binning.unwrap_or(options.subpixel_binning);
         let hinting_enabled = tweak.hinting.unwrap_or(options.font_hinting);
         font.with_dependent_mut(|_, font_data| {
-            (font_data.hinting_instance, font_data.hinting_engine) =
-                new_hinting(hinting_enabled, &font_data.outline_glyphs);
+            font_data.hinting = Hinting::new(hinting_enabled, &font_data.outline_glyphs);
         });
     }
 
