@@ -1,6 +1,6 @@
 use alloc::sync::Arc;
 
-use emath::{Rect, TSTransform};
+use emath::{GuiRounding as _, Rect, TSTransform};
 use epaint::text::{Galley, LayoutJob, TextWrapMode, cursor::CCursor};
 
 use crate::{
@@ -958,7 +958,9 @@ impl<'t> TextEdit<'t> {
         let mut galley_pos = align
             .align_size_within_rect(galley.size(), inner_rect)
             .intersect(inner_rect) // limit pos to the response rect area
-            .min;
+            .min
+            // Centered text can land between pixels, which blurs it:
+            .round_to_pixels(ui.pixels_per_point());
         let align_offset = inner_rect.left_top() - galley_pos;
 
         // Visual clipping for singleline text editor with text larger than width
