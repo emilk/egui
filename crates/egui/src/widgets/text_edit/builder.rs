@@ -855,11 +855,7 @@ impl<'t> TextEdit<'t> {
         // Don't send `OutputEvent::Clicked` when a user presses the space bar
         response.flags -= response::Flags::FAKE_PRIMARY_CLICKED;
         let text_clip_rect = inner_rect;
-        let painter = ui.painter_at(text_clip_rect.expand(1.0));
-
-        // The cursor at the edge of the text needs room for its full width after snapping to pixels:
-        let cursor_margin_x = ui.visuals().text_cursor.stroke.width.at_least(1.0);
-        let cursor_painter = ui.painter_at(text_clip_rect.expand2(vec2(cursor_margin_x, 1.0)));
+        let painter = ui.painter_at(text_clip_rect.expand(1.0)); // expand to avoid clipping cursor
 
         if interactive && let Some(pointer_pos) = response.interact_pointer_pos() {
             if response.hovered() && text.is_mutable() {
@@ -880,11 +876,7 @@ impl<'t> TextEdit<'t> {
                 let cursor_rect = TSTransform::from_translation(
                     inner_rect.min.to_vec2() - vec2(galley.rect.left(), 0.0),
                 ) * cursor_rect(&galley, &cursor_at_pointer, row_height);
-                text_selection::visuals::paint_cursor_end(
-                    &cursor_painter,
-                    ui.visuals(),
-                    cursor_rect,
-                );
+                text_selection::visuals::paint_cursor_end(&painter, ui.visuals(), cursor_rect);
             }
 
             let is_being_dragged = ui.is_being_dragged(response.id);
@@ -966,9 +958,7 @@ impl<'t> TextEdit<'t> {
         let mut galley_pos = align
             .align_size_within_rect(galley.size(), inner_rect)
             .intersect(inner_rect) // limit pos to the response rect area
-            .min
-            // Centered text can land between pixels, which blurs it:
-            .round_to_pixels(ui.pixels_per_point());
+            .min;
         let align_offset = inner_rect.left_top() - galley_pos;
 
         // Visual clipping for singleline text editor with text larger than width
@@ -998,6 +988,9 @@ impl<'t> TextEdit<'t> {
         } else {
             state.text_offset = align_offset;
         }
+
+        // Centered text can land between pixels, which blurs it:
+        let galley_pos = galley_pos.round_to_pixels(ui.pixels_per_point());
 
         let selection_changed = if let (Some(cursor_range), Some(prev_cursor_range)) =
             (cursor_range, prev_cursor_range)
@@ -1057,7 +1050,7 @@ impl<'t> TextEdit<'t> {
                             TextEditCursorPurpose::Selection => {
                                 text_selection::visuals::paint_text_cursor(
                                     ui,
-                                    &cursor_painter,
+                                    &painter,
                                     primary_cursor_rect,
                                     time_since_last_interaction,
                                 );
