@@ -55,7 +55,7 @@ fn grid_edge_margin() {
         size
     };
 
-    let margin = egui::style::TableStyle::GRID.cell_margin.sum();
+    let margin = egui::Style::default().spacing.item_spacing; // Half of it on each side of a cell
     let cells = egui::vec2(60.0, 10.0);
     let inner = egui::vec2(margin.x, 0.0); // Between the two columns
     let default = size(None);
@@ -68,9 +68,8 @@ fn grid_edge_margin() {
     assert_eq!(size(Some(egui::Vec2b::TRUE)), cells + inner + margin);
 }
 
-/// The deprecated `Grid::spacing` keeps the total space between cells, also when it is odd.
+/// `Grid::spacing` keeps the total space between cells, also when it is odd.
 #[test]
-#[expect(deprecated)]
 fn grid_spacing_keeps_odd_totals() {
     let ctx = egui::Context::default();
     let mut size = egui::Vec2::ZERO;
@@ -93,6 +92,32 @@ fn grid_spacing_keeps_odd_totals() {
         output.drop_without_applying_deltas();
     }
     assert_eq!(size, egui::vec2(30.0 + 9.0 + 30.0, 10.0 + 3.0 + 10.0));
+}
+
+/// A grid uses the `item_spacing` of the `Ui` it is in.
+#[test]
+fn grid_follows_local_item_spacing() {
+    let ctx = egui::Context::default();
+    let mut size = egui::Vec2::ZERO;
+    for _ in 0..2 {
+        let output = ctx.run_ui(Default::default(), |ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(6.0, 0.0);
+            let top_left = ui.cursor().min;
+            egui::Grid::new("grid")
+                .min_col_width(0.0)
+                .min_row_height(0.0)
+                .show(ui, |ui| {
+                    ui.allocate_space(egui::vec2(30.0, 10.0));
+                    ui.allocate_space(egui::vec2(30.0, 10.0));
+                    ui.end_row();
+                    ui.allocate_space(egui::vec2(30.0, 10.0));
+                    ui.end_row();
+                });
+            size = ui.min_rect().max - top_left;
+        });
+        output.drop_without_applying_deltas();
+    }
+    assert_eq!(size, egui::vec2(30.0 + 6.0 + 30.0, 10.0 + 10.0));
 }
 
 /// The last column gets all of `max_col_width`, like the other columns.

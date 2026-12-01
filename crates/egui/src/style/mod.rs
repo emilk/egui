@@ -2,6 +2,7 @@
 
 #[cfg(debug_assertions)]
 mod debug_options;
+mod grid_style;
 mod interaction;
 mod number_formatter;
 mod scroll;
@@ -22,6 +23,7 @@ use crate::{
 
 #[cfg(debug_assertions)]
 pub use self::debug_options::DebugOptions;
+pub use self::grid_style::GridStyle;
 pub use self::interaction::{DelayedHighlight, FadeOut, Interaction};
 pub use self::number_formatter::NumberFormatter;
 pub use self::scroll::{KineticScrollStyle, ScrollAnimation, ScrollFadeStyle, ScrollStyle};

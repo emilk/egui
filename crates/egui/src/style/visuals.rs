@@ -9,7 +9,9 @@ use crate::{
     widgets::{DragValue, Slider},
 };
 
-use super::{CodeVisuals, ImeComposition, TableStyle, TextCursorStyle, WidgetVisuals, Widgets};
+use super::{
+    CodeVisuals, GridStyle, ImeComposition, TableStyle, TextCursorStyle, WidgetVisuals, Widgets,
+};
 
 /// Controls the visual style (colors etc) of egui.
 ///
@@ -116,9 +118,7 @@ pub struct Visuals {
     pub text_cursor: TextCursorStyle,
 
     /// How a [`crate::Grid`] looks.
-    ///
-    /// A [`crate::Grid`] only uses [`TableStyle::striped`], [`TableStyle::stripe_fill`], and [`TableStyle::cell_margin`].
-    pub grid: TableStyle,
+    pub grid: GridStyle,
 
     /// How tables look.
     ///
@@ -148,8 +148,8 @@ pub struct Visuals {
     /// Stripe all grids and tables.
     ///
     /// Grids and tables are striped if this is set,
-    /// regardless of [`TableStyle::striped`] in [`Self::grid`] and [`Self::table`].
-    #[deprecated = "Use `TableStyle::striped` in `Visuals::grid` and `Visuals::table` instead"]
+    /// regardless of [`GridStyle::striped`] in [`Self::grid`] and [`TableStyle::striped`] in [`Self::table`].
+    #[deprecated = "Use `striped` in `Visuals::grid` and `Visuals::table` instead"]
     pub striped: bool,
 
     /// Show trailing color behind the circle of a [`Slider`]. Default is OFF.
@@ -208,13 +208,13 @@ impl Visuals {
 
     /// Should a [`crate::Grid`] be striped by default?
     ///
-    /// True if [`TableStyle::striped`] of [`Self::grid`] or the deprecated [`Self::striped`] is set.
+    /// True if [`GridStyle::striped`] of [`Self::grid`] or the deprecated [`Self::striped`] is set.
     #[expect(deprecated)]
     pub fn grid_striped(&self) -> bool {
         self.grid.striped || self.striped
     }
 
-    /// [`TableStyle::stripe_fill`] of [`Self::grid`], or its default.
+    /// [`GridStyle::stripe_fill`] of [`Self::grid`], or its default.
     pub fn grid_stripe_fill(&self) -> Color32 {
         self.grid.stripe_fill.unwrap_or(self.faint_bg_color)
     }
@@ -244,6 +244,13 @@ impl Visuals {
         self.table
             .selected_row_fill
             .unwrap_or(self.selection.bg_fill)
+    }
+
+    /// [`TableStyle::resize_stroke`], or its default.
+    pub fn table_resize_stroke(&self) -> Stroke {
+        self.table
+            .resize_stroke
+            .unwrap_or(self.widgets.noninteractive.bg_stroke)
     }
 
     /// Window background color.
@@ -356,8 +363,8 @@ impl Visuals {
 
             text_cursor: Default::default(),
 
-            grid: TableStyle::GRID,
-            table: TableStyle::TABLE,
+            grid: Default::default(),
+            table: Default::default(),
 
             clip_rect_margin: 0.0,
             button_frame: true,
@@ -635,7 +642,7 @@ impl Visuals {
         });
 
         ui.collapsing("Grids", |ui| {
-            grid.grid_ui(ui);
+            grid.ui(ui);
         });
 
         ui.collapsing("Tables", |ui| {
