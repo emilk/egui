@@ -126,6 +126,10 @@ impl KeyEvent {
     /// For example, `Cmd+Shift+=` on a US layout matches `Cmd` + `"+"` and
     /// `Cmd+Shift` + `"="`, but not `Cmd` + `"="`.
     ///
+    /// Shift is never part of a letter key, even on layouts where it changes more than
+    /// the case (e.g. `"ש"` to `"A"` on a Hebrew layout):
+    /// `Cmd+Shift+A` only matches `Cmd+Shift` + `"a"`.
+    ///
     /// Where the platform does not report the unmodified key (web, Android, iOS),
     /// the US-layout character of the physical key stands in for it while Shift is held.
     /// That is a guess on other layouts, so prefer naming the shifted key (`Cmd` + `"+"`).
@@ -160,10 +164,14 @@ impl KeyEvent {
         let unshifted = self.unshifted_shortcut_key();
 
         if self.modifiers.shift && !shortcut.modifiers.shift {
-            // Shift only changes the case of letters, which `ShortcutKey` ignores.
-            let shift_changed_key = unshifted
-                .as_ref()
-                .is_some_and(|unshifted| *unshifted != logical);
+            // Shift is only part of the key if it produced something other than a letter:
+            // `Cmd+Shift+A` is never `Cmd` + `"a"`, whatever the key types without Shift.
+            let logical_is_letter =
+                matches!(&self.key.logical, Key::Character(character) if is_letter(character));
+            let shift_changed_key = !logical_is_letter
+                && unshifted
+                    .as_ref()
+                    .is_some_and(|unshifted| *unshifted != logical);
             if shift_changed_key {
                 // Shift is part of the key (e.g. `+` is `Shift+=`), so only the shifted key matches.
                 return logical == shortcut.shortcut_key;
@@ -194,13 +202,17 @@ impl KeyEvent {
         let Key::Character(character) = &self.key.logical else {
             return None;
         };
-        if character.chars().any(char::is_alphabetic) {
+        if is_letter(character) {
             return None; // Shift only changes the case of letters.
         }
         let us_character = self.key.physical?.us_layout_character()?;
         // Safe to directly construct, since us_layout_character always returns lowercase.
         Some(ShortcutKey(Key::character(us_character)))
     }
+}
+
+fn is_letter(character: &str) -> bool {
+    character.chars().any(char::is_alphabetic)
 }
 
 impl Key {

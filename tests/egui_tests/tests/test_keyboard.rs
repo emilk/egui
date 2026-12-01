@@ -266,6 +266,13 @@ fn matches_shortcut_rejects_extra_modifiers() {
 
     assert!(!pressed(CMD, s).matches_shortcut(&shortcut(CMD_SHIFT, "s")));
 
+    // Hebrew layout: Shift turns `ש` into `A`. For a letter, that is still an extra modifier.
+    let a = key("A", KeyCode::KeyA).with_unmodified(Key::character("ש"));
+    let cmd_shift_a = pressed(CMD_SHIFT, a);
+    assert!(cmd_shift_a.matches_shortcut(&shortcut(CMD_SHIFT, "a")));
+    assert!(!cmd_shift_a.matches_shortcut(&shortcut(CMD, "a")));
+    assert!(cmd_shift_a.matches_shortcut_logically(&shortcut(CMD, "a")));
+
     // US layout: Shift is needed to type `+`, so it is not an extra modifier for `Cmd` + `"+"`.
     let plus = key("+", KeyCode::Equal).with_unmodified(Key::character("="));
     let cmd_plus = pressed(CMD_SHIFT, plus);
