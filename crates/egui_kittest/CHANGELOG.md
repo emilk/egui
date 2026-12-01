@@ -6,6 +6,11 @@ This file is updated upon each release.
 Changes since the last release can be found at <https://github.com/emilk/egui/compare/latest...HEAD> or by running the `scripts/generate_changelog.py` script.
 
 
+## 0.38.0 - 2026-12-01
+* Kittest: `Harness::run` waits for a single-pass frame [#8926](https://github.com/emilk/egui/pull/8926) by [@emilk](https://github.com/emilk)
+* Optimize texture reads [#8895](https://github.com/emilk/egui/pull/8895) by [@atishay-kasliwal](https://github.com/atishay-kasliwal)
+
+
 ## 0.37.0 - 2026-10-15
 ### ⭐ Added
 * Add `diagnostic_max_steps` for a better`ExceededMaxStepsError` [#8421](https://github.com/emilk/egui/pull/8421) by [@lucasmerlin](https://github.com/lucasmerlin)
