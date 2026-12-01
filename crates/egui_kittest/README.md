@@ -56,6 +56,9 @@ max_failed_pixels = 0
 # would have needed to settle
 diagnostic_max_steps = 100
 
+# check for nearly centered rows of painted shapes before taking a snapshot
+check_painted_vertical_alignment = true
+
 [windows]
 threshold = 0.6
 max_failed_pixels = 0
@@ -103,7 +106,7 @@ Once enabled, you can call `Harness::snapshot` to render the ui and save the ima
 
 Harness snapshots also check for nearly centered rows of painted shapes.
 When the check fails, it saves a crop of each flagged row next to the snapshot as `{name}.alignment-{number}.new.png`.
-Use `HarnessBuilder::with_painted_vertical_alignment_check(false)` when a snapshot intentionally paints a row slightly off-center.
+Use `HarnessBuilder::with_painted_vertical_alignment_check(false)` when a snapshot intentionally paints a row slightly off-center, or set `check_painted_vertical_alignment = false` in `kittest.toml` to disable it everywhere.
 
 To update the snapshots, run your tests with `UPDATE_SNAPSHOTS=true`, so e.g. `UPDATE_SNAPSHOTS=true cargo test`.
 Running with `UPDATE_SNAPSHOTS=true` will cause the tests to succeed.

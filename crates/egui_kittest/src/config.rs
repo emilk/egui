@@ -36,6 +36,11 @@ pub struct Config {
     /// Default is 100.
     diagnostic_max_steps: u64,
 
+    /// Check painted vertical alignment before taking a snapshot.
+    ///
+    /// Default is `true`.
+    check_painted_vertical_alignment: bool,
+
     windows: OsConfig,
     mac: OsConfig,
     linux: OsConfig,
@@ -48,6 +53,7 @@ impl Default for Config {
             threshold: 0.6,
             max_failed_pixels: 0,
             diagnostic_max_steps: 100,
+            check_painted_vertical_alignment: true,
             windows: Default::default(),
             mac: Default::default(),
             linux: Default::default(),
@@ -167,6 +173,13 @@ impl Config {
     /// Default is "tests/snapshots".
     pub fn output_path(&self) -> PathBuf {
         self.output_path.clone()
+    }
+
+    /// Check painted vertical alignment before taking a snapshot.
+    ///
+    /// Default is `true`.
+    pub fn check_painted_vertical_alignment(&self) -> bool {
+        self.check_painted_vertical_alignment
     }
 
     pub fn os_threshold(&self) -> crate::OsThreshold<f32> {
