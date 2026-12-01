@@ -14,7 +14,10 @@ use crate::Harness;
 const TOLERANCE_PX: f32 = 0.5 + 1e-3;
 
 /// Only report rows that already look like they were meant to be centered.
-const MAX_OFFSET_POINTS: f32 = 4.0;
+const MAX_OFFSET_POINTS: f32 = 6.0;
+
+/// A lone item must be this close to the horizontal center to count as a centered row.
+const MAX_LONE_ITEM_X_OFFSET_POINTS: f32 = 4.0;
 
 /// One visible paint primitive and its bounds in screen space.
 struct PaintedShape<'a> {
@@ -59,7 +62,7 @@ impl<State> Harness<'_, State> {
     /// A row centered in another enclosing rectangle passes.
     ///
     /// # Panics
-    /// Panics if all items in such a row are within four points of the background's vertical
+    /// Panics if all items in such a row are within six points of the background's vertical
     /// center, and any item is off by more than half a physical pixel.
     #[track_caller]
     pub fn assert_painted_vertical_alignment(&self) {
@@ -165,7 +168,8 @@ impl Background<'_> {
     ) -> Option<AlignmentIssue> {
         if let [item] = self.contents.as_slice()
             && (item.is_background
-                || MAX_OFFSET_POINTS < (item.bounds.center().x - self.bounds.center().x).abs())
+                || MAX_LONE_ITEM_X_OFFSET_POINTS
+                    < (item.bounds.center().x - self.bounds.center().x).abs())
         {
             return None;
         }
@@ -356,6 +360,7 @@ mod tests {
             (1.0, 0.5, Clip::Same, false),
             (2.0, 0.5, Clip::Same, true),
             (1.0, 1.0, Clip::Same, true),
+            (1.0, 5.5, Clip::Same, true),
             (1.0, 7.0, Clip::Same, false),
             (1.0, 1.0, Clip::Tighter, true),
             (1.0, 1.0, Clip::Looser, false),
@@ -368,7 +373,8 @@ mod tests {
             if let Some(issue) = issues.first() {
                 let issue = issue.to_string();
                 assert!(issue.contains("A centered label"), "{issue}");
-                assert!(issue.contains("+1.00 px"), "{issue}");
+                let offset_px = offset * pixels_per_point;
+                assert!(issue.contains(&format!("{offset_px:+.2} px")), "{issue}");
             }
         }
     }
