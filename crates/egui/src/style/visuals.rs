@@ -650,43 +650,37 @@ impl Visuals {
         });
 
         ui.collapsing("Window", |ui| {
-            Grid::new("window")
-                .num_columns(2)
-                .striped(true)
-                .show(ui, |ui| {
-                    ui.label("Fill");
-                    ui.color_edit_button_srgba(window_fill);
-                    ui.end_row();
+            Grid::new("window").num_columns(2).show(ui, |ui| {
+                ui.label("Fill");
+                ui.color_edit_button_srgba(window_fill);
+                ui.end_row();
 
-                    ui.label("Stroke");
-                    ui.add(window_stroke);
-                    ui.end_row();
+                ui.label("Stroke");
+                ui.add(window_stroke);
+                ui.end_row();
 
-                    ui.label("Corner radius");
-                    ui.add(window_corner_radius);
-                    ui.end_row();
+                ui.label("Corner radius");
+                ui.add(window_corner_radius);
+                ui.end_row();
 
-                    ui.label("Shadow");
-                    ui.add(window_shadow);
-                    ui.end_row();
-                });
+                ui.label("Shadow");
+                ui.add(window_shadow);
+                ui.end_row();
+            });
 
             ui.checkbox(window_highlight_topmost, "Highlight topmost Window");
         });
 
         ui.collapsing("Menus and popups", |ui| {
-            Grid::new("menus_and_popups")
-                .num_columns(2)
-                .striped(true)
-                .show(ui, |ui| {
-                    ui.label("Corner radius");
-                    ui.add(menu_corner_radius);
-                    ui.end_row();
+            Grid::new("menus_and_popups").num_columns(2).show(ui, |ui| {
+                ui.label("Corner radius");
+                ui.add(menu_corner_radius);
+                ui.end_row();
 
-                    ui.label("Shadow");
-                    ui.add(popup_shadow);
-                    ui.end_row();
-                });
+                ui.label("Shadow");
+                ui.add(popup_shadow);
+                ui.end_row();
+            });
         });
 
         ui.collapsing("Widgets", |ui| widgets.ui(ui));

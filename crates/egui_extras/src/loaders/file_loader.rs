@@ -151,11 +151,9 @@ fn read_file(path: &Path, decoded_path: Option<&Path>) -> Result<File, String> {
 
 fn guess_mime(path: &Path) -> Option<String> {
     cfg_select! {
-        feature = "file" => {
-            mime_guess2::from_path(path)
-                .first_raw()
-                .map(|v| v.to_owned())
-        }
+        feature = "file" => mime_guess2::from_path(path)
+            .first_raw()
+            .map(|v| v.to_owned()),
         _ => {
             _ = path;
             None

@@ -209,7 +209,6 @@ impl Widget for &mut crate::Frame {
 
         crate::Grid::new("frame")
             .num_columns(2)
-            .striped(true)
             .show(ui, |ui| {
                 ui.label("Inner margin");
                 ui.add(inner_margin);

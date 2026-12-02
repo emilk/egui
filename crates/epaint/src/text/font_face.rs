@@ -692,10 +692,9 @@ impl FontFace {
     /// Will this glyph be rendered as a color bitmap or `COLR` glyph, e.g. a color emoji?
     pub(crate) fn is_color_glyph(&self, metrics: &StyledMetrics, glyph_id: GlyphId) -> bool {
         core::cfg_select! {
-            feature = "color_fonts" => {
-                self.font
-                    .has_color_glyph(glyph_id, skrifa::instance::Size::new(metrics.scale))
-            }
+            feature = "color_fonts" => self
+                .font
+                .has_color_glyph(glyph_id, skrifa::instance::Size::new(metrics.scale)),
             _ => {
                 let _ = (self, metrics, glyph_id);
                 false

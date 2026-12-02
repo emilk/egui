@@ -3881,7 +3881,6 @@ impl Context {
 
         crate::Grid::new("egui-inspection-grid")
             .num_columns(2)
-            .striped(true)
             .show(ui, |ui| {
                 ui.label("Total ui frames:");
                 ui.monospace(ui.ctx().cumulative_frame_nr().to_string());
@@ -4030,7 +4029,6 @@ impl Context {
                 .show(ui, |ui| {
                     ui.style_mut().override_text_style = Some(TextStyle::Monospace);
                     Grid::new("textures")
-                        .striped(true)
                         .num_columns(4)
                         .cell_margin([8, 2])
                         .min_row_height(max_preview_size.y)
@@ -4107,20 +4105,17 @@ impl Context {
             crate::CollapsingHeader::new(heading)
                 .default_open(true)
                 .show(ui, |ui| {
-                    Grid::new("loaders")
-                        .striped(true)
-                        .num_columns(2)
-                        .show(ui, |ui| {
-                            ui.label("ID");
-                            ui.label("Size");
-                            ui.end_row();
+                    Grid::new("loaders").num_columns(2).show(ui, |ui| {
+                        ui.label("ID");
+                        ui.label("Size");
+                        ui.end_row();
 
-                            for loader in loaders {
-                                ui.label(&loader.id);
-                                ui.label(format!("{:.3} MB", loader.byte_size as f64 * 1e-6));
-                                ui.end_row();
-                            }
-                        });
+                        for loader in loaders {
+                            ui.label(&loader.id);
+                            ui.label(format!("{:.3} MB", loader.byte_size as f64 * 1e-6));
+                            ui.end_row();
+                        }
+                    });
                 });
         }
 

@@ -286,7 +286,7 @@ fn test_widget_layout(
             }
 
             ui.heading("Layout");
-            Grid::new("layout").striped(true).show(ui, |ui| {
+            Grid::new("layout").show(ui, |ui| {
                 ui.label("");
                 for col in &cols {
                     ui.label(format!(
