@@ -1,6 +1,6 @@
 pub use keyboard_types::Location as KeyLocation;
 
-use crate::{Key, NamedKey, PhysicalKey};
+use crate::{Key, NamedKey, PhysicalKey, ShortcutKey};
 
 /// A key's logical and, if known, physical identity.
 ///
@@ -21,7 +21,7 @@ pub struct FullKey {
     /// The logical key without modifiers, if known.
     ///
     /// For example, `Shift+=` on a US layout has logical key `"+"` and unmodified key `"="`.
-    /// Shortcuts can match either; see [`crate::KeyEvent::matches_shortcut`].
+    /// Shortcuts can match either; see [`crate::KeyboardShortcut::matches`].
     ///
     /// `None` on platforms that only report the modified key, such as the web.
     ///
@@ -83,6 +83,22 @@ impl FullKey {
     #[inline]
     pub fn is_identified(&self) -> bool {
         self.logical != NamedKey::Unidentified || self.physical.is_some()
+    }
+
+    /// The key to use for layout-independent shortcut matching.
+    ///
+    /// See [`ShortcutKey::from_full_key`].
+    #[inline]
+    pub fn shortcut_key(&self) -> ShortcutKey {
+        ShortcutKey::from_full_key(self)
+    }
+
+    /// Whether `shortcut_key` matches this key, ignoring modifiers.
+    ///
+    /// See [`ShortcutKey::matches`].
+    #[inline]
+    pub fn matches_shortcut_key(&self, shortcut_key: &ShortcutKey) -> bool {
+        shortcut_key.matches(self)
     }
 
     /// Whether these keys refer to the same keyboard key.

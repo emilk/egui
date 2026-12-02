@@ -22,7 +22,7 @@ pub enum KeyVariant {
 
     /// The key independent of Shift and Caps Lock, with fallbacks for non-Latin layouts.
     ///
-    /// See [`FullKey::matches_shortcut_key`].
+    /// See [`ShortcutKey::matches`].
     Shortcut(ShortcutKey),
 }
 

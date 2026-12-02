@@ -15,7 +15,7 @@ use smol_str::SmolStr;
 ///   Browsers generally do not provide the unmodified key.
 /// - Other integrations and platforms may report different values.
 ///
-/// See [`crate::KeyEvent::matches_shortcut`] for shortcut matching.
+/// See [`crate::KeyboardShortcut::matches`] for shortcut matching.
 /// The text produced by a key press is sent separately as [`crate::Event::Text`].
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Deserialize, serde::Serialize))]
@@ -229,6 +229,14 @@ impl Key {
             Key::Named(named_key) => named_key_str(named_key),
             Key::Character(s) => character_name(s),
         }
+    }
+
+    /// The layout-independent key to use when matching keyboard shortcuts.
+    ///
+    /// See [`crate::ShortcutKey::from_logical_and_physical`].
+    #[inline]
+    pub fn shortcut_key(&self, physical_key: Option<crate::PhysicalKey>) -> crate::ShortcutKey {
+        crate::ShortcutKey::from_logical_and_physical(self, physical_key)
     }
 }
 

@@ -16,7 +16,8 @@ pub enum PhysicalKey {
 impl PhysicalKey {
     /// The ASCII character this key produces on a US QWERTY layout, without modifiers.
     ///
-    /// Used by [`crate::Key::shortcut_key`] to match keyboard shortcuts on non-Latin layouts.
+    /// Used by [`crate::ShortcutKey::from_logical_and_physical`] to match keyboard shortcuts
+    /// on non-Latin layouts.
     ///
     /// Ideally, if winit gains support for querying keyboard layouts, we could use that to better
     /// map the physical key, to what the user's actual key labels say (since most layouts have
