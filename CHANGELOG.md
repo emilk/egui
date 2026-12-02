@@ -14,6 +14,89 @@ This file is updated upon each release.
 Changes since the last release can be found at <https://github.com/emilk/egui/compare/latest...HEAD> or by running the `scripts/generate_changelog.py` script.
 
 
+## 0.38.0 - `egui::EmbeddedView`
+
+### Highlights
+
+#### `egui::EmbeddedView` and [egui_webview](https://github.com/rerun-io/egui_crates/tree/main/crates/egui_webview)
+
+`EmbeddedWidget` is a new utility widget that can be used to embed native ui inside an egui app. Examples for this could
+be video players, a map view or webviews.
+
+We are working on a `WebView` widget for egui over on our [egui_crates repo](https://github.com/rerun-io/egui_crates/tree/main/crates/egui_webview).
+Currently, it has support for using iframes on the web and chromium embedded on native. We're still working on a 
+macOS and Windows backend to use the system WebView engine there (WKWebView or WebView2), but for now chromium will 
+work everywhere.
+
+There are two ways to show native views:
+
+##### `EmbeddedViewPlacement::Below`
+The egui surface needs to be transparent, and the native widget is rendered below egui. When placing the `EmbeddedView`,
+a hole is cut into the egui surface, using `Shape::Clear`, so that the native view will show through.
+`PlatformOutput` will contain a new `EmbeddedViewOutput` for each `EmbeddedView`. It's `view_input_areas` needs to be
+used to pass input events through to the native widget below. On the web, eframe does this for us. Natively, this 
+has to be done by the native view implementation (e.g. in `egui_webview`).
+
+##### `EmbeddedViewPlacement::Above`
+Here, the native view is rendered above eguis surface. Again, we should `EmbeddedViewOutput`, but this time to clip the
+native views painting to the `view_paint_areas` and its input to the `view_input_areas`. 
+This method has the drawback that any egui popups shown above the native view won't show their shadows or backdrops 
+in the area of the embedded widget. So it should only be used when the egui surface doesn't support transparency
+(e.g. windows with vulkan or gl rendering) or if the native widget should support transparency. 
+
+
+https://github.com/user-attachments/assets/bf9e9307-91f8-43db-b15c-b9085bbc52e9
+
+
+### ⭐ Added
+* Add `egui::EmbeddedView` for easier integration of OS widgets [#8854](https://github.com/emilk/egui/pull/8854) by [@lucasmerlin](https://github.com/lucasmerlin)
+* `focused_via`: which `FocusDirection` gave the widget focus? [#8878](https://github.com/emilk/egui/pull/8878) by [@lucasmerlin](https://github.com/lucasmerlin)
+* Add `Ui::resize_line_stroke` for splitters and resize lines [#8903](https://github.com/emilk/egui/pull/8903) by [@emilk](https://github.com/emilk)
+* Add `LayoutSection::wrap_indent` for hanging indents [#8939](https://github.com/emilk/egui/pull/8939) by [@emilk](https://github.com/emilk)
+* Add `CodeVisuals::stroke` and `TextFormat::background_stroke` [#8940](https://github.com/emilk/egui/pull/8940) by [@emilk](https://github.com/emilk)
+* Add `ViewportInfo::monitor_refresh_rate` [#8950](https://github.com/emilk/egui/pull/8950) by [@emilk](https://github.com/emilk)
+* Add `TableStyle` with the colors of tables [#8980](https://github.com/emilk/egui/pull/8980) by [@emilk](https://github.com/emilk)
+* Add `GridStyle` [#8989](https://github.com/emilk/egui/pull/8989) by [@emilk](https://github.com/emilk)
+* Add lines, an outline, and rounded corners to `egui_extras::Table` [#8983](https://github.com/emilk/egui/pull/8983) by [@emilk](https://github.com/emilk)
+
+### 🔧 Changed
+* Make the internals of `ColorImage` private [#8714](https://github.com/emilk/egui/pull/8714) by [@emilk](https://github.com/emilk)
+* Derive `Copy` for more small plain-data types [#8869](https://github.com/emilk/egui/pull/8869) by [@emilk](https://github.com/emilk)
+* Export types that were reachable but could not be named [#8870](https://github.com/emilk/egui/pull/8870) by [@emilk](https://github.com/emilk)
+* Make `CollapsingHeader` take atoms instead of `WidgetText` [#8780](https://github.com/emilk/egui/pull/8780) by [@emilk](https://github.com/emilk)
+* Make inline code prettier: rounded corners, padding, and text color [#8872](https://github.com/emilk/egui/pull/8872) by [@emilk](https://github.com/emilk)
+* Delay and fade in the hover highlight of resize lines and scroll bars [#8902](https://github.com/emilk/egui/pull/8902) by [@emilk](https://github.com/emilk)
+* Give `Grid` its own `TableStyle`, and stripe tables by default [#8987](https://github.com/emilk/egui/pull/8987) by [@emilk](https://github.com/emilk)
+* Pad `Grid` cells with `TableStyle::cell_margin` [#8981](https://github.com/emilk/egui/pull/8981) by [@emilk](https://github.com/emilk)
+* Allow child UIs to opt out of inherited sizing mode [#8762](https://github.com/emilk/egui/pull/8762) by [@yay](https://github.com/yay)
+* Pad `egui_extras::Table` cells with `TableStyle::cell_margin` [#8982](https://github.com/emilk/egui/pull/8982) by [@emilk](https://github.com/emilk)
+* Snap the text of a `TextEdit` to the pixel grid [#9000](https://github.com/emilk/egui/pull/9000) by [@emilk](https://github.com/emilk)
+
+### 🔥 Removed
+* Remove unused `Style::compact_menu_style` [#8909](https://github.com/emilk/egui/pull/8909) by [@IG-ABHINAV](https://github.com/IG-ABHINAV)
+
+### 🐛 Fixed
+* Purge stale entries from the debug `Id` and `IdSalt` source maps [#8754](https://github.com/emilk/egui/pull/8754) by [@emilk](https://github.com/emilk)
+* `Sides`: don't let the shrinking side paint over the other side [#8783](https://github.com/emilk/egui/pull/8783) by [@emilk](https://github.com/emilk)
+* Don't break lines at narrow no-break space (U+202F) or figure space (U+2007) [#8845](https://github.com/emilk/egui/pull/8845) by [@emilk](https://github.com/emilk)
+* Fix rendering with `vello_cpu` `multithreading` feature [#8641](https://github.com/emilk/egui/pull/8641) by [@Quackdoc](https://github.com/Quackdoc)
+* Fix missing fullwidth forms and CJK punctuation from system fonts [#8849](https://github.com/emilk/egui/pull/8849) by [@TakahiroNago](https://github.com/TakahiroNago)
+* Fix the first frame's content_rect when the zoom factor is set before it [#8892](https://github.com/emilk/egui/pull/8892) by [@atishay-kasliwal](https://github.com/atishay-kasliwal)
+* Fix Escape not cancelling a `DragValue` edit with `update_while_editing(false)` [#8924](https://github.com/emilk/egui/pull/8924) by [@d3bgger](https://github.com/d3bgger)
+* Fix context menu closing when its widget is secondary-clicked again [#8925](https://github.com/emilk/egui/pull/8925) by [@derekmwright](https://github.com/derekmwright)
+* Fix `CompletionPopup` never coming back after Escape [#8901](https://github.com/emilk/egui/pull/8901) by [@YashvanthSankar](https://github.com/YashvanthSankar)
+* Don't interrupt IME composition when re-requesting existing focus [#8885](https://github.com/emilk/egui/pull/8885) by [@abdorah](https://github.com/abdorah)
+* Don't grow a window when its title bar icons are taller than the heading [#8929](https://github.com/emilk/egui/pull/8929) by [@atishay-kasliwal](https://github.com/atishay-kasliwal)
+* Fix panic in `Context::fonts` when called before first frame [#8954](https://github.com/emilk/egui/pull/8954) by [@emilk](https://github.com/emilk)
+* Resize `CompletionPopup` when the number of suggestions changes [#8932](https://github.com/emilk/egui/pull/8932) by [@atishay-kasliwal](https://github.com/atishay-kasliwal)
+* Window: apply `current_pos` in title-bar drag mode [#8955](https://github.com/emilk/egui/pull/8955) by [@tyldx](https://github.com/tyldx)
+* Center singleline `TextEdit` text vertically by default [#8993](https://github.com/emilk/egui/pull/8993) by [@emilk](https://github.com/emilk)
+* Fix alignment of text inside atoms that are larger than the text [#8997](https://github.com/emilk/egui/pull/8997) by [@emilk](https://github.com/emilk)
+
+### 🚀 Performance
+* Speed up glyph rasterizer [#8789](https://github.com/emilk/egui/pull/8789) by [@qarmin](https://github.com/qarmin)
+
+
 ## 0.37.0 - Colored emojis! 🚀
 
 ### Highlights ✨

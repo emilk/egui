@@ -475,3 +475,22 @@ impl HarnessExt for Harness<'_> {
             .unwrap()
     }
 }
+
+/// A `TextEdit` centered in a taller row must still draw its text on the pixel grid.
+#[test]
+fn text_edit_text_is_on_the_pixel_grid() {
+    let ctx = egui::Context::default();
+    for row_height in [18.0, 19.5] {
+        let mut galley_pos = egui::Pos2::ZERO;
+        let output = ctx.run_ui(Default::default(), |ui| {
+            ui.horizontal(|ui| {
+                ui.set_min_height(row_height);
+                ui.spacing_mut().interact_size.y = row_height;
+                let mut text = String::from("Hello");
+                galley_pos = egui::TextEdit::singleline(&mut text).show(ui).galley_pos;
+            });
+        });
+        output.drop_without_applying_deltas();
+        assert_eq!(galley_pos, galley_pos.round(), "row height {row_height}");
+    }
+}

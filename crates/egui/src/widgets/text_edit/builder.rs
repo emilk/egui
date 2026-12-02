@@ -1,6 +1,6 @@
 use alloc::sync::Arc;
 
-use emath::{Rect, TSTransform};
+use emath::{GuiRounding as _, Rect, TSTransform};
 use epaint::text::{Galley, LayoutJob, TextWrapMode, cursor::CCursor};
 
 use crate::{
@@ -988,6 +988,9 @@ impl<'t> TextEdit<'t> {
         } else {
             state.text_offset = align_offset;
         }
+
+        // Centered text can land between pixels, which blurs it:
+        let galley_pos = galley_pos.round_to_pixels(ui.pixels_per_point());
 
         let selection_changed = if let (Some(cursor_range), Some(prev_cursor_range)) =
             (cursor_range, prev_cursor_range)
