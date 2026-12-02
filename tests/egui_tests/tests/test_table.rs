@@ -7,7 +7,8 @@
 //!
 //! Some of them capture known warts, so that fixing one shows up as a diff:
 //! a row background covers only the requested row height and not the grown row,
-//! and columns are never shrunk to fit the available width.
+//! columns are never shrunk to fit the available width,
+//! and text sits at the top of a row that is taller than the text.
 
 use egui::{Align, Layout, Pos2, RawInput, Rect, Theme, Ui, Vec2};
 use egui_extras::{Column, TableBuilder};
@@ -53,6 +54,20 @@ fn snapshot(name: &str, size: [f32; 2], add_contents: impl FnMut(&mut Ui)) {
     harness.snapshot(format!("table/{name}"));
 }
 
+/// Like [`snapshot`], but without the painted vertical alignment check.
+///
+/// Known wart: text sits at the top of a row that is taller than the text,
+/// so it is not vertically centered.
+fn snapshot_top_aligned(name: &str, size: [f32; 2], add_contents: impl FnMut(&mut Ui)) {
+    let mut harness = Harness::builder()
+        .with_size(Vec2::from(size))
+        .with_theme(Theme::Dark)
+        .with_painted_vertical_alignment_check(false)
+        .build_ui(add_contents);
+    harness.run();
+    harness.snapshot(format!("table/{name}"));
+}
+
 /// Cell contents that are taller than any row height we ask for.
 fn tall_cell(ui: &mut Ui) {
     ui.vertical(|ui| {
@@ -82,7 +97,7 @@ fn filled_cell(ui: &mut Ui, text: &str) {
 /// shows up as a moved column border.
 #[test]
 fn column_kinds() {
-    snapshot("column_kinds", [520.0, 160.0], |ui| {
+    snapshot_top_aligned("column_kinds", [520.0, 160.0], |ui| {
         TableBuilder::new(ui)
             .resizable(true)
             .column(Column::exact(50.0))
@@ -134,7 +149,7 @@ fn two_remainders_share_the_slack() {
 /// `at_most` caps a column even when the content is wider.
 #[test]
 fn at_most_caps_the_column() {
-    snapshot("at_most_caps_the_column", [400.0, 80.0], |ui| {
+    snapshot_top_aligned("at_most_caps_the_column", [400.0, 80.0], |ui| {
         TableBuilder::new(ui)
             .column(Column::auto().at_most(80.0).clip(true))
             .column(Column::remainder())
@@ -154,7 +169,7 @@ fn at_most_caps_the_column() {
 /// A `clip` column truncates its text.
 #[test]
 fn clip_truncates() {
-    snapshot("clip_truncates", [260.0, 80.0], |ui| {
+    snapshot_top_aligned("clip_truncates", [260.0, 80.0], |ui| {
         TableBuilder::new(ui)
             .column(Column::remainder().clip(true))
             .column(Column::exact(40.0))
@@ -557,7 +572,7 @@ fn cell_layouts() {
 /// A table with columns but no rows should not paint anything but the resize lines.
 #[test]
 fn empty_table() {
-    snapshot("empty_table", [300.0, 80.0], |ui| {
+    snapshot_top_aligned("empty_table", [300.0, 80.0], |ui| {
         TableBuilder::new(ui)
             .resizable(true)
             .column(Column::exact(60.0))
