@@ -267,7 +267,14 @@ impl SliderCore<'_> {
             let start = *self.range.start();
             value = start + ((value - start) / step).round() * step;
         }
-        self.drag_value.format.round(value)
+        value = self.drag_value.format.round(value);
+
+        if self.clamping != SliderClamping::Never {
+            // Re-clamp in case stepping or decimal rounding pushed the value past an endpoint.
+            value = clamp_value_to_range(value, self.range.clone());
+        }
+
+        value
     }
 
     /// Where the handles may travel this frame, and what a position there means.
