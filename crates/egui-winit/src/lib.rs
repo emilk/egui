@@ -1173,26 +1173,14 @@ impl State {
             });
         }
 
-        if let Some(text) = text
+        let typed = text
             .as_ref()
             .map(|t| t.as_str())
-            .or_else(|| winit_logical_key.to_text())
+            .or_else(|| winit_logical_key.to_text());
+        if let Some(event) =
+            typed_text_event(typed, pressed, self.modifiers, cfg!(target_os = "windows"))
         {
-            // Make sure there is text, and that it is not control characters
-            // (e.g. delete is sent as "\u{f728}" on macOS).
-            if !text.is_empty() && text.chars().all(is_printable_char) {
-                // On some platforms we get here when the user presses Cmd-C (copy), ctrl-W, etc.
-                // We need to ignore these characters that are side-effects of commands.
-                // Also make sure the key is pressed (not released). On Linux, text might
-                // contain some data even when the key is released.
-                let is_cmd =
-                    self.modifiers.ctrl || self.modifiers.command || self.modifiers.mac_cmd;
-                if pressed && !is_cmd {
-                    self.egui_input
-                        .events
-                        .push(egui::Event::Text(text.to_owned()));
-                }
-            }
+            self.egui_input.events.push(event);
         }
     }
 
@@ -1553,6 +1541,44 @@ fn is_printable_char(chr: char) -> bool {
         || '\u{100000}' <= chr && chr <= '\u{10fffd}';
 
     !is_in_private_use_area && !chr.is_ascii_control()
+}
+
+/// The [`egui::Event::Text`] a key event gives, if what it typed is text a person typed.
+///
+/// `text` is what winit says the key typed (`KeyEvent::text`, else the text of the logical key).
+///
+/// * Nothing for a release (on Linux, `text` can hold data even when the key is released), for no
+///   text, and for control characters (delete is sent as `"\u{f728}"` on macOS).
+/// * Nothing while Ctrl, Command or Cmd is held: on some platforms we get here when the user presses
+///   Cmd-C (copy), Ctrl-W, etc., with the key's own letter as the text, and that is a side effect of
+///   the command.
+/// * **Except Ctrl and Alt together where that is `AltGr`** (`ctrl_alt_is_alt_gr`, true on Windows):
+///   there Windows reads Ctrl+Alt as `AltGr` when it translates a key to a character, so a layout with
+///   an `AltGr` key (German, Polish, Czech, …) types its `AltGr` character (`€`, `@`, `ł`, `{`) for
+///   Ctrl and the left Alt key too, and winit reports that press with Ctrl and Alt both held. The
+///   text of such a press is a character the layout typed: winit gives no text (and a logical key
+///   with none) for a Ctrl+Alt chord that types nothing, and no control character passes
+///   [`is_printable_char`]. The `AltGr` key itself arrives with neither modifier, as winit's Windows
+///   backend takes the pair out of the modifiers while `AltGr` is down, so it was never dropped.
+///   Elsewhere the pair is a chord: on Linux `AltGr` is a third modifier (`ISO_Level3_Shift`) that is
+///   neither Ctrl nor Alt, and `text` holds the key's letter for Ctrl+Alt+K.
+fn typed_text_event(
+    text: Option<&str>,
+    pressed: bool,
+    modifiers: egui::Modifiers,
+    ctrl_alt_is_alt_gr: bool,
+) -> Option<egui::Event> {
+    let text = text?;
+    // Make sure there is text, and that it is not control characters.
+    if !pressed || text.is_empty() || !text.chars().all(is_printable_char) {
+        return None;
+    }
+    let is_cmd = modifiers.ctrl || modifiers.command || modifiers.mac_cmd;
+    let is_alt_gr = ctrl_alt_is_alt_gr && modifiers.ctrl && modifiers.alt && !modifiers.mac_cmd;
+    if is_cmd && !is_alt_gr {
+        return None;
+    }
+    Some(egui::Event::Text(text.to_owned()))
 }
 
 fn is_cut_command(modifiers: egui::Modifiers, keycode: egui::Key) -> bool {
@@ -2694,5 +2720,99 @@ pub fn short_window_event_description(event: &winit::event::WindowEvent) -> &'st
         WindowEvent::ThemeChanged { .. } => "WindowEvent::ThemeChanged",
         WindowEvent::Occluded { .. } => "WindowEvent::Occluded",
         WindowEvent::PanGesture { .. } => "WindowEvent::PanGesture",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a key event's text becomes: the rule that decides whether a character a person typed
+    /// reaches egui as `Event::Text` or is dropped as the side effect of a chord.
+    #[test]
+    fn typed_text_is_text_and_a_chord_is_not() {
+        use egui::{Event, Modifiers};
+
+        const CTRL: Modifiers = Modifiers {
+            ctrl: true,
+            command: true,
+            ..Modifiers::NONE
+        };
+        const CTRL_ALT: Modifiers = Modifiers { alt: true, ..CTRL };
+        const CTRL_ALT_SHIFT: Modifiers = Modifiers {
+            shift: true,
+            ..CTRL_ALT
+        };
+        const CMD: Modifiers = Modifiers {
+            mac_cmd: true,
+            command: true,
+            ..Modifiers::NONE
+        };
+        const CMD_OPTION: Modifiers = Modifiers { alt: true, ..CMD };
+        const CTRL_OPTION_MAC: Modifiers = Modifiers {
+            alt: true,
+            ctrl: true,
+            ..Modifiers::NONE
+        };
+        let text = |s: &str| Some(Event::Text(s.to_owned()));
+        let typed = |s: &str, pressed, modifiers, alt_gr| {
+            typed_text_event(Some(s), pressed, modifiers, alt_gr)
+        };
+
+        // Plain typing, with Shift or Alt (a Mac's Option) held, on every system.
+        for alt_gr in [false, true] {
+            assert_eq!(typed("a", true, Modifiers::NONE, alt_gr), text("a"));
+            assert_eq!(typed("A", true, Modifiers::SHIFT, alt_gr), text("A"));
+            assert_eq!(typed("å", true, Modifiers::ALT, alt_gr), text("å"));
+            // A release, no text, empty text and control characters are no text.
+            assert_eq!(typed("a", false, Modifiers::NONE, alt_gr), None);
+            assert_eq!(typed_text_event(None, true, Modifiers::NONE, alt_gr), None);
+            assert_eq!(typed("", true, Modifiers::NONE, alt_gr), None);
+            assert_eq!(typed("\r", true, Modifiers::NONE, alt_gr), None);
+            assert_eq!(typed("\u{b}", true, Modifiers::NONE, alt_gr), None);
+            assert_eq!(typed("\u{f728}", true, Modifiers::NONE, alt_gr), None);
+            // Ctrl, Command and Ctrl+Command chords are not typing: the text is the chord's letter.
+            assert_eq!(typed("c", true, CTRL, alt_gr), None);
+            assert_eq!(typed("k", true, CMD, alt_gr), None);
+            assert_eq!(typed("k", true, CMD_OPTION, alt_gr), None);
+        }
+
+        // Ctrl and Alt together where that is AltGr (Windows): the character the layout typed is text,
+        // with Shift too, and a chord that typed nothing, or a control character, is still not.
+        for (typed_by_altgr, modifiers) in [
+            ("€", CTRL_ALT),
+            ("@", CTRL_ALT),
+            ("ł", CTRL_ALT),
+            ("{", CTRL_ALT),
+            ("Ł", CTRL_ALT_SHIFT),
+        ] {
+            assert_eq!(
+                typed(typed_by_altgr, true, modifiers, true),
+                text(typed_by_altgr),
+                "Ctrl+Alt typing {typed_by_altgr:?} is AltGr on Windows"
+            );
+            assert_eq!(
+                typed(typed_by_altgr, true, modifiers, false),
+                None,
+                "Ctrl+Alt typing {typed_by_altgr:?} is a chord off Windows (on Linux `text` holds the key's letter)"
+            );
+            assert_eq!(
+                typed(typed_by_altgr, false, modifiers, true),
+                None,
+                "its release types nothing"
+            );
+        }
+        assert_eq!(typed_text_event(None, true, CTRL_ALT, true), None);
+        assert_eq!(typed("\u{b}", true, CTRL_ALT, true), None);
+        // Ctrl alone is a chord on Windows too: winit gives `k` as the text of Ctrl+K there.
+        assert_eq!(typed("k", true, CTRL, true), None);
+        // Command (Super, `mac_cmd`) with Ctrl and Alt is no AltGr, and Ctrl+Option on a Mac is the
+        // Mac's own: neither is typing, even with the flag on.
+        let ctrl_alt_cmd = Modifiers {
+            mac_cmd: true,
+            ..CTRL_ALT
+        };
+        assert_eq!(typed("k", true, ctrl_alt_cmd, true), None);
+        assert_eq!(typed("k", true, CTRL_OPTION_MAC, false), None);
     }
 }
