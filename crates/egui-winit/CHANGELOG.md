@@ -5,6 +5,12 @@ This file is updated upon each release.
 Changes since the last release can be found at <https://github.com/emilk/egui/compare/latest...HEAD> or by running the `scripts/generate_changelog.py` script.
 
 
+## 0.38.0 - 2026-12-01
+* Fix continuous repaint on Wayland while a textedit is focused [#8906](https://github.com/emilk/egui/pull/8906) by [@lucasmerlin](https://github.com/lucasmerlin)
+* Add `ViewportInfo::monitor_refresh_rate` [#8950](https://github.com/emilk/egui/pull/8950) by [@emilk](https://github.com/emilk)
+* Don't repaint when the window is moved [#8947](https://github.com/emilk/egui/pull/8947) by [@thainduy](https://github.com/thainduy)
+
+
 ## 0.37.0 - 2026-10-15
 ### ⭐ Added
 * Add `MouseWheelSource` and `InputState::scroll_source()` [#8665](https://github.com/emilk/egui/pull/8665) by [@emilk](https://github.com/emilk)

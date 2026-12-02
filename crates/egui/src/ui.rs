@@ -132,6 +132,7 @@ impl Ui {
         let clip_rect = max_rect;
         let layout = layout.unwrap_or_default();
         let disabled = disabled || invisible;
+        let sizing_pass = sizing_pass.unwrap_or(false);
         let style = style.unwrap_or_else(|| ctx.global_style());
         let sense = sense.unwrap_or_else(Sense::hover);
         let classes = classes.with_class(class::ROOT);
@@ -248,7 +249,7 @@ impl Ui {
         if invisible {
             painter.set_invisible();
         }
-        let sizing_pass = self.sizing_pass || sizing_pass;
+        let sizing_pass = sizing_pass.unwrap_or(self.sizing_pass);
         let style = style.unwrap_or_else(|| Arc::clone(&self.style));
         let sense = sense.unwrap_or_else(Sense::hover);
 
@@ -2453,12 +2454,25 @@ impl Ui {
         ui_builder: UiBuilder,
         add_contents: Box<dyn FnOnce(&mut Ui) -> R + 'c>,
     ) -> InnerResponse<R> {
+        self.scope_dyn_shrunk(ui_builder, Margin::ZERO, add_contents)
+    }
+
+    /// Like [`Self::scope_dyn`], but allocate the used rect shrunk by `shrink`.
+    ///
+    /// Used for contents that may stick out of the space they take up.
+    pub(crate) fn scope_dyn_shrunk<'c, R>(
+        &mut self,
+        ui_builder: UiBuilder,
+        shrink: Margin,
+        add_contents: Box<dyn FnOnce(&mut Ui) -> R + 'c>,
+    ) -> InnerResponse<R> {
         let next_auto_id_salt = self.next_auto_id_salt;
         let mut child_ui = self.new_child(ui_builder);
         self.next_auto_id_salt = next_auto_id_salt; // HACK: we want `scope` to only increment this once, so that `ui.scope` is equivalent to `ui.allocate_space`.
         let ret = add_contents(&mut child_ui);
-        let response = child_ui.remember_min_rect();
-        self.advance_cursor_after_rect(child_ui.min_rect());
+        let mut response = child_ui.remember_min_rect();
+        response.rect -= shrink;
+        self.advance_cursor_after_rect(response.rect);
         InnerResponse::new(ret, response)
     }
 

@@ -5,6 +5,20 @@ This file is updated upon each release.
 Changes since the last release can be found at <https://github.com/emilk/egui/compare/latest...HEAD> or by running the `scripts/generate_changelog.py` script.
 
 
+## 0.38.0 - 2026-12-01
+### ⭐ Added
+* Add `TableStyle` with the colors of tables [#8980](https://github.com/emilk/egui/pull/8980) by [@emilk](https://github.com/emilk)
+* Add lines, an outline, and rounded corners to `egui_extras::Table` [#8983](https://github.com/emilk/egui/pull/8983) by [@emilk](https://github.com/emilk)
+
+### 🔧 Changed
+* Give `Grid` its own `TableStyle`, and stripe tables by default [#8987](https://github.com/emilk/egui/pull/8987) by [@emilk](https://github.com/emilk)
+* Pad `Grid` cells with `TableStyle::cell_margin` [#8981](https://github.com/emilk/egui/pull/8981) by [@emilk](https://github.com/emilk)
+* Pad `egui_extras::Table` cells with `TableStyle::cell_margin` [#8982](https://github.com/emilk/egui/pull/8982) by [@emilk](https://github.com/emilk)
+
+### 🐛 Fixed
+* Fix double-click on `Table` column separator to auto-size the column [#8961](https://github.com/emilk/egui/pull/8961) by [@emilk](https://github.com/emilk)
+
+
 ## 0.37.0 - 2026-10-15
 ### ⭐ Added
 * Add JSON to the simple syntax highlighter in egui_extras [#8632](https://github.com/emilk/egui/pull/8632) by [@emilk](https://github.com/emilk)

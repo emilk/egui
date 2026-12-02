@@ -805,9 +805,15 @@ impl WgpuWinitRunning<'_> {
         // A view below egui's surface shows through it, so the surface has to keep its alpha.
         // It stays that way once it is: a view that was shown is likely shown again, and each
         // switch reconfigures the surface.
-        if winit_integration::shows_views_below(&platform_output) {
+        let shows_views_below = winit_integration::shows_views_below(&platform_output);
+        if shows_views_below {
             painter.set_transparent(viewport_id, true);
         }
+
+        // Otherwise a view below egui moves before the frame that cleared its new rect appears,
+        // and the window background shows through the old rect.
+        // Switching is cheap, so turn it off again to avoid the added latency.
+        painter.set_present_with_transaction(viewport_id, shows_views_below);
 
         let Some(viewport) = viewports.get_mut(&viewport_id) else {
             return Ok(EventResult::Wait);
@@ -1429,9 +1435,17 @@ fn initialize_or_update_viewport<'a>(
             .and_then(|vp| vp.builder.icon.clone());
     }
 
+    let root_transparent = viewports
+        .get(&ViewportId::ROOT)
+        .and_then(|viewport| viewport.builder.transparent);
+
     match viewports.entry(ids.this) {
         Entry::Vacant(entry) => {
             // New viewport:
+            if ids.this != ViewportId::ROOT && builder.transparent.is_none() {
+                // Child viewports inherit the root setting unless they explicitly override it.
+                builder.transparent = root_transparent;
+            }
             log::debug!("Creating new viewport {:?} ({:?})", ids.this, builder.title);
             entry.insert(Viewport {
                 ids,

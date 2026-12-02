@@ -7,6 +7,29 @@ This file is updated upon each release.
 Changes since the last release can be found at <https://github.com/emilk/egui/compare/latest...HEAD> or by running the `scripts/generate_changelog.py` script.
 
 
+## 0.38.0 - 2026-12-01
+### ⭐ Added
+* Add `egui::EmbeddedView` for easier integration of OS widgets [#8854](https://github.com/emilk/egui/pull/8854) by [@lucasmerlin](https://github.com/lucasmerlin)
+* Feature: Add eframe::try_get_value for fallible persistence loading [#8915](https://github.com/emilk/egui/pull/8915) by [@simzy39](https://github.com/simzy39)
+* Add `ViewportInfo::monitor_refresh_rate` [#8950](https://github.com/emilk/egui/pull/8950) by [@emilk](https://github.com/emilk)
+
+### 🔧 Changed
+* Derive `Copy` for more small plain-data types [#8869](https://github.com/emilk/egui/pull/8869) by [@emilk](https://github.com/emilk)
+
+### 🐛 Fixed
+* IOS: size the wgpu surface from outer_size, like the egui layout [#8840](https://github.com/emilk/egui/pull/8840) by [@Iito](https://github.com/Iito)
+* Fix eframe web not saving on tab close [#8859](https://github.com/emilk/egui/pull/8859) by [@emilk](https://github.com/emilk)
+* Fix panic when using immediate viewports [#8832](https://github.com/emilk/egui/pull/8832) by [@anefzaoui](https://github.com/anefzaoui)
+* Fix `ViewportCommand::Screenshot` never completing for immediate viewports (eframe, wgpu) [#8743](https://github.com/emilk/egui/pull/8743) by [@physwkim](https://github.com/physwkim)
+* Fix continuous repaint on Wayland while a textedit is focused [#8906](https://github.com/emilk/egui/pull/8906) by [@lucasmerlin](https://github.com/lucasmerlin)
+* Prevent Ctrl+A selection from breaking canvas drag on web [#8891](https://github.com/emilk/egui/pull/8891) by [@PrethamMuthappa](https://github.com/PrethamMuthappa)
+* Fix stuttering touchpad flick-scrolling on Windows [#8938](https://github.com/emilk/egui/pull/8938) by [@StrongTheDev](https://github.com/StrongTheDev)
+* Fix `transparent` child viewports with `wgpu` [#8963](https://github.com/emilk/egui/pull/8963) by [@rustbasic](https://github.com/rustbasic)
+
+### 🚀 Performance
+* Egui-winit: Don't repaint when the window is moved [#8947](https://github.com/emilk/egui/pull/8947) by [@thainduy](https://github.com/thainduy)
+
+
 ## 0.37.0 - 2026-10-15
 ### ⭐ Added
 * Add `system_fonts` feature (on by default) for rendering any glyph and colored emoji using the fonts installed on the system. Enable it if you use `default-features = false` [#8512](https://github.com/emilk/egui/pull/8512) by [@emilk](https://github.com/emilk)
