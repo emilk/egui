@@ -3881,7 +3881,6 @@ impl Context {
 
         crate::Grid::new("egui-inspection-grid")
             .num_columns(2)
-
             .show(ui, |ui| {
                 ui.label("Total ui frames:");
                 ui.monospace(ui.ctx().cumulative_frame_nr().to_string());

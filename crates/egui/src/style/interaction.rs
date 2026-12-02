@@ -174,7 +174,6 @@ impl Interaction {
 
         Grid::new("interaction")
             .num_columns(2)
-
             .show(ui, |ui| {
                 ui.label("interact_radius")
                     .on_hover_text("Interact with the closest widget within this radius.");
