@@ -175,7 +175,6 @@ impl crate::View for TessellationTest {
 
             egui::Grid::new("TessellationOptions")
                 .num_columns(2)
-                .striped(true)
                 .show(ui, |ui| {
                     let label = ui.label("Magnification");
                     ui.add(
@@ -306,62 +305,59 @@ fn rect_shape_ui(ui: &mut egui::Ui, shape: &mut RectShape) {
 
     let round_to_pixels = round_to_pixels.get_or_insert(true);
 
-    egui::Grid::new("RectShape")
-        .num_columns(2)
-        .striped(true)
-        .show(ui, |ui| {
-            ui.label("Size");
-            ui.horizontal(|ui| {
-                let mut size = rect.size();
-                ui.add(
-                    egui::DragValue::new(&mut size.x)
-                        .speed(0.2)
-                        .range(0.0..=64.0),
-                )
-                .on_hover_text("Width");
-                ui.add(
-                    egui::DragValue::new(&mut size.y)
-                        .speed(0.2)
-                        .range(0.0..=64.0),
-                )
-                .on_hover_text("Height");
-                *rect = Rect::from_center_size(Pos2::ZERO, size);
-            });
-            ui.end_row();
-
-            ui.label("Corner radius");
-            ui.add(corner_radius);
-            ui.end_row();
-
-            ui.label("Fill");
-            ui.color_edit_button_srgba(fill);
-            ui.end_row();
-
-            ui.label("Stroke");
-            ui.add(stroke);
-            ui.end_row();
-
-            ui.label("Stroke kind");
-            ui.horizontal(|ui| {
-                ui.selectable_value(stroke_kind, StrokeKind::Inside, "Inside");
-                ui.selectable_value(stroke_kind, StrokeKind::Middle, "Middle");
-                ui.selectable_value(stroke_kind, StrokeKind::Outside, "Outside");
-            });
-            ui.end_row();
-
-            let label = ui.label("Blur width");
+    egui::Grid::new("RectShape").num_columns(2).show(ui, |ui| {
+        ui.label("Size");
+        ui.horizontal(|ui| {
+            let mut size = rect.size();
             ui.add(
-                egui::DragValue::new(blur_width)
-                    .speed(0.5)
-                    .range(0.0..=20.0),
+                egui::DragValue::new(&mut size.x)
+                    .speed(0.2)
+                    .range(0.0..=64.0),
             )
-            .labelled_by(label.id);
-            ui.end_row();
-
-            let label = ui.label("Round to pixels");
-            ui.checkbox(round_to_pixels, "").labelled_by(label.id);
-            ui.end_row();
+            .on_hover_text("Width");
+            ui.add(
+                egui::DragValue::new(&mut size.y)
+                    .speed(0.2)
+                    .range(0.0..=64.0),
+            )
+            .on_hover_text("Height");
+            *rect = Rect::from_center_size(Pos2::ZERO, size);
         });
+        ui.end_row();
+
+        ui.label("Corner radius");
+        ui.add(corner_radius);
+        ui.end_row();
+
+        ui.label("Fill");
+        ui.color_edit_button_srgba(fill);
+        ui.end_row();
+
+        ui.label("Stroke");
+        ui.add(stroke);
+        ui.end_row();
+
+        ui.label("Stroke kind");
+        ui.horizontal(|ui| {
+            ui.selectable_value(stroke_kind, StrokeKind::Inside, "Inside");
+            ui.selectable_value(stroke_kind, StrokeKind::Middle, "Middle");
+            ui.selectable_value(stroke_kind, StrokeKind::Outside, "Outside");
+        });
+        ui.end_row();
+
+        let label = ui.label("Blur width");
+        ui.add(
+            egui::DragValue::new(blur_width)
+                .speed(0.5)
+                .range(0.0..=20.0),
+        )
+        .labelled_by(label.id);
+        ui.end_row();
+
+        let label = ui.label("Round to pixels");
+        ui.checkbox(round_to_pixels, "").labelled_by(label.id);
+        ui.end_row();
+    });
 }
 
 #[cfg(test)]

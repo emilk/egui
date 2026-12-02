@@ -150,72 +150,69 @@ impl TableStyle {
 
         ui.checkbox(striped, "Striped by default");
 
-        Grid::new("table_style")
-            .num_columns(2)
-            .striped(true)
-            .show(ui, |ui| {
-                ui.label("Stripe fill");
-                optional_ui(ui, stripe_fill, visuals.faint_bg_color, |ui, c| {
-                    ui.color_edit_button_srgba(c);
-                });
-                ui.end_row();
-
-                ui.label("Header fill");
-                ui.color_edit_button_srgba(header_fill);
-                ui.end_row();
-
-                ui.label("Hovered row fill");
-                optional_ui(
-                    ui,
-                    hovered_row_fill,
-                    visuals.widgets.hovered.bg_fill,
-                    |ui, c| {
-                        ui.color_edit_button_srgba(c);
-                    },
-                );
-                ui.end_row();
-
-                ui.label("Selected row fill");
-                optional_ui(ui, selected_row_fill, visuals.selection.bg_fill, |ui, c| {
-                    ui.color_edit_button_srgba(c);
-                });
-                ui.end_row();
-
-                ui.label("Outer stroke");
-                ui.add(outer_stroke);
-                ui.end_row();
-
-                ui.label("Corner radius");
-                ui.add(corner_radius);
-                ui.end_row();
-
-                ui.label("Header stroke");
-                ui.add(header_stroke);
-                ui.end_row();
-
-                ui.label("Row stroke");
-                ui.add(row_stroke);
-                ui.end_row();
-
-                ui.label("Column stroke");
-                ui.add(column_stroke);
-                ui.end_row();
-
-                ui.label("Resize stroke");
-                optional_ui(
-                    ui,
-                    resize_stroke,
-                    visuals.widgets.noninteractive.bg_stroke,
-                    |ui, stroke| {
-                        ui.add(stroke);
-                    },
-                );
-                ui.end_row();
-
-                ui.label("Cell margin");
-                ui.add(cell_margin);
-                ui.end_row();
+        Grid::new("table_style").num_columns(2).show(ui, |ui| {
+            ui.label("Stripe fill");
+            optional_ui(ui, stripe_fill, visuals.faint_bg_color, |ui, c| {
+                ui.color_edit_button_srgba(c);
             });
+            ui.end_row();
+
+            ui.label("Header fill");
+            ui.color_edit_button_srgba(header_fill);
+            ui.end_row();
+
+            ui.label("Hovered row fill");
+            optional_ui(
+                ui,
+                hovered_row_fill,
+                visuals.widgets.hovered.bg_fill,
+                |ui, c| {
+                    ui.color_edit_button_srgba(c);
+                },
+            );
+            ui.end_row();
+
+            ui.label("Selected row fill");
+            optional_ui(ui, selected_row_fill, visuals.selection.bg_fill, |ui, c| {
+                ui.color_edit_button_srgba(c);
+            });
+            ui.end_row();
+
+            ui.label("Outer stroke");
+            ui.add(outer_stroke);
+            ui.end_row();
+
+            ui.label("Corner radius");
+            ui.add(corner_radius);
+            ui.end_row();
+
+            ui.label("Header stroke");
+            ui.add(header_stroke);
+            ui.end_row();
+
+            ui.label("Row stroke");
+            ui.add(row_stroke);
+            ui.end_row();
+
+            ui.label("Column stroke");
+            ui.add(column_stroke);
+            ui.end_row();
+
+            ui.label("Resize stroke");
+            optional_ui(
+                ui,
+                resize_stroke,
+                visuals.widgets.noninteractive.bg_stroke,
+                |ui, stroke| {
+                    ui.add(stroke);
+                },
+            );
+            ui.end_row();
+
+            ui.label("Cell margin");
+            ui.add(cell_margin);
+            ui.end_row();
+        });
     }
 }
 

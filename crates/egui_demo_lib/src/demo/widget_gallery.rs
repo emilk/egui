@@ -95,7 +95,6 @@ impl crate::View for WidgetGallery {
             egui::Grid::new("my_grid")
                 .num_columns(2)
                 .cell_margin([20, 2])
-                .striped(true)
                 .show(ui, |ui| {
                     self.gallery_grid_contents(ui);
                 });

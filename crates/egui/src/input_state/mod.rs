@@ -138,7 +138,7 @@ impl InputOptions {
         } = self;
         crate::Grid::new("InputOptions")
             .num_columns(2)
-            .striped(true)
+
             .show(ui, |ui| {
                 ui.label("Line scroll speed");
                 ui.add(crate::DragValue::new(line_scroll_speed).range(0.0..=f32::INFINITY))
