@@ -262,16 +262,18 @@ fn popup_opened_on_press_stays_open_after_release() {
     }
 }
 
-/// On Mac, Control-click is a secondary click, so it opens context menus.
+/// On Mac, Control-click is a secondary click (unless turned off in `InputOptions`),
+/// so it opens context menus.
 #[test]
 fn ctrl_click_opens_context_menu_on_mac() {
     const TARGET: &str = "Control-click me";
     const MENU_ITEM: &str = "Menu item";
 
-    for (os, modifiers, opens) in [
-        (OperatingSystem::Mac, Modifiers::CTRL, true),
-        (OperatingSystem::Mac, Modifiers::NONE, false),
-        (OperatingSystem::Windows, Modifiers::CTRL, false),
+    for (os, enabled, modifiers, opens) in [
+        (OperatingSystem::Mac, true, Modifiers::CTRL, true),
+        (OperatingSystem::Mac, true, Modifiers::NONE, false),
+        (OperatingSystem::Mac, false, Modifiers::CTRL, false), // switched off in `InputOptions`
+        (OperatingSystem::Windows, true, Modifiers::CTRL, false),
     ] {
         let mut harness = harness_builder().with_os(os).build_ui(|ui| {
             ui.add(egui::Label::new(TARGET).sense(Sense::click()))
@@ -279,6 +281,9 @@ fn ctrl_click_opens_context_menu_on_mac() {
                     ui.label(MENU_ITEM);
                 });
         });
+        harness
+            .ctx
+            .options_mut(|o| o.input_options.ctrl_click_is_secondary_on_mac = enabled);
         harness.run();
         let pos = harness.get_by_label(TARGET).rect().center();
 
@@ -304,7 +309,7 @@ fn ctrl_click_opens_context_menu_on_mac() {
         assert_eq!(
             harness.query_by_label(MENU_ITEM).is_some(),
             opens,
-            "{os:?} with {modifiers:?}"
+            "{os:?} with {modifiers:?}, switch enabled: {enabled}"
         );
     }
 }

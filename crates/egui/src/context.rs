@@ -513,7 +513,13 @@ impl ContextImpl {
 
         self.memory.begin_pass(&new_raw_input, &all_viewport_ids);
 
-        if self.os == OperatingSystem::Mac {
+        if self.os == OperatingSystem::Mac
+            && self
+                .memory
+                .options
+                .input_options
+                .ctrl_click_is_secondary_on_mac
+        {
             viewport
                 .input
                 .pointer
