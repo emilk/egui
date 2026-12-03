@@ -6,69 +6,69 @@ use egui::{
     mutex::Mutex,
 };
 
+/// A file downloaded by a [`HttpFetcher`].
 #[derive(Clone)]
-struct File {
-    bytes: Arc<[u8]>,
-    mime: Option<String>,
+pub struct HttpFile {
+    /// The contents of the file.
+    pub bytes: Arc<[u8]>,
+
+    /// The value of the `Content-Type` header, if any.
+    pub mime: Option<String>,
 }
 
-impl File {
-    fn from_response(uri: &str, response: ehttp::Response) -> Result<Self, String> {
-        if !response.ok {
-            match response.text() {
-                Some(response_text) => {
-                    return Err(format!(
-                        "failed to load {uri:?}: {} {} {response_text}",
-                        response.status, response.status_text
-                    ));
-                }
-                None => {
-                    return Err(format!(
-                        "failed to load {uri:?}: {} {}",
-                        response.status, response.status_text
-                    ));
-                }
-            }
-        }
+/// Called by a [`HttpFetcher`] when a download finishes, with either the file or an error message.
+pub type HttpFetchCallback = Box<dyn FnOnce(Result<HttpFile, String>) + Send>;
 
-        let mime = response.content_type().map(|v| v.to_owned());
-        let bytes = response.bytes.into();
-
-        Ok(Self { bytes, mime })
-    }
+/// Downloads files over `http://` and `https://` for a [`HttpLoader`].
+///
+/// Implement this to use your own HTTP client with [`HttpLoader`].
+/// With the `ehttp` feature, you can use `EhttpHttpFetcher`.
+pub trait HttpFetcher: Send + Sync {
+    /// Start a GET request for `uri`, and call `on_done` when it finishes.
+    ///
+    /// This must not block. `on_done` may be called from any thread.
+    /// Responses with a non-success status code should be reported as errors.
+    fn fetch(&self, uri: &str, on_done: HttpFetchCallback);
 }
 
-type Entry = Poll<Result<File, String>>;
-
-#[derive(Default)]
-pub struct EhttpLoader {
-    cache: Arc<Mutex<HashMap<String, Entry>>>,
-    request_template: Option<Box<dyn Fn(ehttp::Request) -> ehttp::Request + Send + Sync>>,
-}
-
-impl EhttpLoader {
-    pub const ID: &'static str = egui::generate_loader_id!(EhttpLoader);
-
-    /// Provide a request template to modify requests before they're sent,
-    /// e.g. to add headers.
-    pub fn with_request_template<
-        F: Fn(ehttp::Request) -> ehttp::Request + Send + Sync + 'static,
-    >(
-        mut self,
-        request_template: F,
-    ) -> Self {
-        self.request_template = Some(Box::new(request_template));
-        self
-    }
-}
+type Entry = Poll<Result<HttpFile, String>>;
 
 const PROTOCOLS: &[&str] = &["http://", "https://"];
+
+/// A [`BytesLoader`] for `http://` and `https://` URIs.
+///
+/// The actual downloading is done by a [`HttpFetcher`].
+///
+/// To use your own [`HttpFetcher`], install this loader before calling
+/// [`crate::install_image_loaders`]:
+///
+/// ```ignore
+/// ctx.add_bytes_loader(Arc::new(HttpLoader::new(MyFetcher)));
+/// egui_extras::install_image_loaders(&ctx);
+/// ```
+pub struct HttpLoader {
+    fetcher: Box<dyn HttpFetcher>,
+    cache: Arc<Mutex<HashMap<String, Entry>>>,
+}
+
+impl HttpLoader {
+    /// The loader id of [`HttpLoader`].
+    pub const ID: &'static str = egui::generate_loader_id!(HttpLoader);
+
+    /// Create a loader that downloads files with the given [`HttpFetcher`].
+    pub fn new(fetcher: impl HttpFetcher + 'static) -> Self {
+        Self {
+            fetcher: Box::new(fetcher),
+            cache: Default::default(),
+        }
+    }
+}
 
 fn starts_with_one_of(s: &str, prefixes: &[&str]) -> bool {
     prefixes.iter().any(|prefix| s.starts_with(prefix))
 }
 
-impl BytesLoader for EhttpLoader {
+impl BytesLoader for HttpLoader {
     fn id(&self) -> &str {
         Self::ID
     }
@@ -96,47 +96,35 @@ impl BytesLoader for EhttpLoader {
             cache.insert(uri.clone(), Poll::Pending);
             drop(cache);
 
-            ehttp::fetch(
-                match &self.request_template {
-                    Some(templ) => templ(ehttp::Request::get(uri.clone())),
-                    None => ehttp::Request::get(uri.clone()),
-                },
-                {
-                    let ctx = ctx.clone();
-                    let cache = Arc::clone(&self.cache);
-                    move |response| {
-                        let result = match response {
-                            Ok(response) => File::from_response(&uri, response),
-                            Err(err) => {
-                                // Log details; return summary
-                                log::error!("Failed to load {uri:?}: {err}");
-                                Err(format!("Failed to load {uri:?}"))
-                            }
-                        };
-                        let repaint = {
-                            let mut cache = cache.lock();
-                            if let std::collections::hash_map::Entry::Occupied(mut entry) =
-                                cache.entry(uri.clone())
-                            {
-                                let entry = entry.get_mut();
-                                *entry = Poll::Ready(result);
-                                log::trace!("Finished loading {uri:?}");
-                                true
-                            } else {
-                                log::trace!(
-                                    "Canceled loading {uri:?}\nNote: This can happen if `forget_image` is called while the image is still loading."
-                                );
-                                false
-                            }
-                        };
-                        // We may not lock Context while the cache lock is held (see ImageLoader::load
-                        // for details).
-                        if repaint {
-                            ctx.request_repaint();
+            let on_done: HttpFetchCallback = {
+                let ctx = ctx.clone();
+                let cache = Arc::clone(&self.cache);
+                let uri = uri.clone();
+                Box::new(move |result| {
+                    let repaint = {
+                        let mut cache = cache.lock();
+                        if let std::collections::hash_map::Entry::Occupied(mut entry) =
+                            cache.entry(uri.clone())
+                        {
+                            let entry = entry.get_mut();
+                            *entry = Poll::Ready(result);
+                            log::trace!("Finished loading {uri:?}");
+                            true
+                        } else {
+                            log::trace!(
+                                "Canceled loading {uri:?}\nNote: This can happen if `forget_image` is called while the image is still loading."
+                            );
+                            false
                         }
+                    };
+                    // We may not lock Context while the cache lock is held (see ImageLoader::load
+                    // for details).
+                    if repaint {
+                        ctx.request_repaint();
                     }
-                },
-            );
+                })
+            };
+            self.fetcher.fetch(&uri, on_done);
 
             Ok(BytesPoll::Pending { size: None })
         }
@@ -167,4 +155,72 @@ impl BytesLoader for EhttpLoader {
     fn has_pending(&self) -> bool {
         self.cache.lock().values().any(|entry| entry.is_pending())
     }
+}
+
+/// A [`HttpFetcher`] using [`ehttp`], with [`ring`](https://docs.rs/ring) for TLS.
+#[cfg(feature = "ehttp")]
+#[derive(Default)]
+pub struct EhttpHttpFetcher {
+    request_template: Option<Box<dyn Fn(ehttp::Request) -> ehttp::Request + Send + Sync>>,
+}
+
+#[cfg(feature = "ehttp")]
+impl EhttpHttpFetcher {
+    /// Provide a request template to modify requests before they're sent,
+    /// e.g. to add headers.
+    pub fn with_request_template<
+        F: Fn(ehttp::Request) -> ehttp::Request + Send + Sync + 'static,
+    >(
+        mut self,
+        request_template: F,
+    ) -> Self {
+        self.request_template = Some(Box::new(request_template));
+        self
+    }
+}
+
+#[cfg(feature = "ehttp")]
+impl HttpFetcher for EhttpHttpFetcher {
+    fn fetch(&self, uri: &str, on_done: HttpFetchCallback) {
+        let request = ehttp::Request::get(uri);
+        let request = match &self.request_template {
+            Some(template) => template(request),
+            None => request,
+        };
+
+        let uri = uri.to_owned();
+        ehttp::fetch(request, move |response| {
+            let result = match response {
+                Ok(response) => file_from_ehttp_response(&uri, response),
+                Err(err) => {
+                    // Log details; return summary
+                    log::error!("Failed to load {uri:?}: {err}");
+                    Err(format!("Failed to load {uri:?}"))
+                }
+            };
+            on_done(result);
+        });
+    }
+}
+
+#[cfg(feature = "ehttp")]
+fn file_from_ehttp_response(uri: &str, response: ehttp::Response) -> Result<HttpFile, String> {
+    if !response.ok {
+        let ehttp::Response {
+            status,
+            status_text,
+            ..
+        } = &response;
+        return Err(match response.text() {
+            Some(response_text) => {
+                format!("failed to load {uri:?}: {status} {status_text} {response_text}")
+            }
+            None => format!("failed to load {uri:?}: {status} {status_text}"),
+        });
+    }
+
+    let mime = response.content_type().map(|v| v.to_owned());
+    let bytes = response.bytes.into();
+
+    Ok(HttpFile { bytes, mime })
 }
