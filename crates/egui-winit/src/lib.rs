@@ -63,6 +63,42 @@ pub fn pixels_per_point(egui_ctx: &egui::Context, window: &Window) -> f32 {
     egui_zoom_factor * native_pixels_per_point
 }
 
+/// How much further a touchpad scrolls on Wayland than its deltas say.
+///
+/// Wayland compositors report touchpad scrolling (`wl_pointer.axis` from a finger or
+/// continuous source) in surface coordinates, as far as the pointer would have moved,
+/// and leave the scroll speed to the toolkit. GTK 4 scrolls such deltas 2.5 times as far
+/// (`MAGIC_SCROLL_FACTOR` in `gtkscrolledwindow.c`), and so does Chromium when it takes
+/// them unscaled (`kWaylandUnscaledTouchpadScrolling`). Taken one to one, a two-finger
+/// swipe scrolls an egui app much less than the other apps on the desktop.
+///
+/// On these platforms winit reports Wayland's touchpad scrolling as
+/// [`winit::event::MouseScrollDelta::PixelDelta`], and wheel notches, and everything on
+/// X11, as `LineDelta`. macOS and Windows scale (and accelerate) their pixel deltas
+/// themselves.
+const WAYLAND_TOUCHPAD_SCALE: f32 = cfg_select! {
+    all(
+        feature = "wayland",
+        any(
+            target_os = "linux",
+            target_os = "dragonfly",
+            target_os = "freebsd",
+            target_os = "netbsd",
+            target_os = "openbsd"
+        )
+    ) => { 2.5 }
+    _ => { 1.0 }
+};
+
+/// A [`winit::event::MouseScrollDelta::PixelDelta`] in ui points, scaled to scroll as far
+/// as the platform's own toolkit scrolls.
+fn pixel_scroll_delta(
+    delta: winit::dpi::PhysicalPosition<f64>,
+    pixels_per_point: f32,
+) -> egui::Vec2 {
+    egui::vec2(delta.x as f32, delta.y as f32) * WAYLAND_TOUCHPAD_SCALE / pixels_per_point
+}
+
 // ----------------------------------------------------------------------------
 
 #[must_use]
@@ -1042,12 +1078,9 @@ impl State {
                 winit::event::MouseScrollDelta::LineDelta(x, y) => {
                     (egui::MouseWheelUnit::Line, egui::vec2(x, y))
                 }
-                winit::event::MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition {
-                    x,
-                    y,
-                }) => (
+                winit::event::MouseScrollDelta::PixelDelta(delta) => (
                     egui::MouseWheelUnit::Point,
-                    egui::vec2(x as f32, y as f32) / pixels_per_point,
+                    pixel_scroll_delta(delta, pixels_per_point),
                 ),
             };
             let phase = to_egui_touch_phase(phase);
@@ -2694,5 +2727,36 @@ pub fn short_window_event_description(event: &winit::event::WindowEvent) -> &'st
         WindowEvent::ThemeChanged { .. } => "WindowEvent::ThemeChanged",
         WindowEvent::Occluded { .. } => "WindowEvent::Occluded",
         WindowEvent::PanGesture { .. } => "WindowEvent::PanGesture",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{WAYLAND_TOUCHPAD_SCALE, pixel_scroll_delta};
+
+    #[test]
+    fn pixel_scroll_deltas_are_in_points() {
+        let delta = pixel_scroll_delta(winit::dpi::PhysicalPosition::new(4.0, -20.0), 2.0);
+        assert_eq!(
+            delta,
+            egui::vec2(2.0, -10.0) * WAYLAND_TOUCHPAD_SCALE,
+            "physical pixels become points before the touchpad scale"
+        );
+    }
+
+    #[test]
+    #[cfg(all(feature = "wayland", target_os = "linux"))]
+    fn wayland_touchpads_scroll_as_far_as_gtk() {
+        // A swipe the compositor reports as 10 surface pixels scrolls 25 points,
+        // as far as a GTK 4 scrolled window goes.
+        let delta = pixel_scroll_delta(winit::dpi::PhysicalPosition::new(0.0, 10.0), 1.0);
+        assert_eq!(delta, egui::vec2(0.0, 25.0));
+    }
+
+    #[test]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    fn other_platforms_keep_their_own_pixel_deltas() {
+        let delta = pixel_scroll_delta(winit::dpi::PhysicalPosition::new(0.0, 10.0), 1.0);
+        assert_eq!(delta, egui::vec2(0.0, 10.0));
     }
 }
