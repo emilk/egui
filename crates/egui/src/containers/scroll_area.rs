@@ -875,6 +875,27 @@ impl ScrollArea {
             }
         }
 
+        // A scroll target whose animation has run out (as one asked for without an
+        // animation has by the next frame) lands before the content is placed, so
+        // this frame shows the content at the target instead of the next one.
+        // It lands only as far as last frame's content reached: the rest of a target
+        // past that (the content may have grown) is left to the step below and to
+        // `end`, which know this frame's size.
+        if state.offset_target.iter().any(Option::is_some) {
+            let now = ui.input(|i| i.time);
+            for d in 0..2 {
+                if let Some(target) = state.offset_target[d]
+                    && target.animation_time_span.1 <= now
+                {
+                    state.offset[d] =
+                        scroll_bounds(state.max_offset[d]).clamp(target.target_offset);
+                    if state.offset[d] == target.target_offset {
+                        state.offset_target[d] = None;
+                    }
+                }
+            }
+        }
+
         let content_max_rect = Rect::from_min_size(inner_rect.min - state.offset, content_max_size);
 
         // Round to pixels to avoid widgets appearing to "float" when scrolling fractional amounts:
@@ -1808,5 +1829,83 @@ mod tests {
         };
         assert_eq!(state.clamped_offset(), Vec2::new(0.0, 100.0));
         assert_eq!(state.overscroll(), Vec2::new(-10.0, 50.0));
+    }
+
+    /// Show a scroll area of 20 rows 50 points high, 100 points tall, at `time`.
+    ///
+    /// Asks for row 10 to be scrolled to the top with `scroll_to` (if any), and
+    /// returns how far row 10 is placed below the top of the scroll area.
+    fn row_10_from_top(
+        ctx: &Context,
+        time: f64,
+        scroll_to: Option<crate::style::ScrollAnimation>,
+    ) -> f32 {
+        let input = crate::RawInput {
+            time: Some(time),
+            ..Default::default()
+        };
+        let mut from_top = None;
+        let output = ctx.run_ui(input, |ui| {
+            let scroll = ScrollArea::vertical().max_height(100.0).show(ui, |ui| {
+                ui.spacing_mut().item_spacing = Vec2::ZERO;
+                let mut row_10 = Rect::NOTHING;
+                for row in 0..20 {
+                    let (rect, response) =
+                        ui.allocate_exact_size(Vec2::new(100.0, 50.0), Sense::hover());
+                    if row == 10 {
+                        row_10 = rect;
+                        if let Some(animation) = scroll_to {
+                            response.scroll_to_me_animation(Some(crate::Align::TOP), animation);
+                        }
+                    }
+                }
+                row_10
+            });
+            from_top = Some(scroll.inner.min.y - scroll.inner_rect.min.y);
+        });
+        output.drop_without_applying_deltas();
+        from_top.expect("the ui closure runs")
+    }
+
+    /// A scroll target asked for without an animation shows on the next frame.
+    #[test]
+    fn scroll_target_without_animation_lands_on_next_frame() {
+        let ctx = Context::default();
+        let frame = 1.0 / 64.0;
+
+        let before = row_10_from_top(&ctx, 0.0, None);
+        assert!(before >= 100.0, "row 10 starts out of view, at {before}");
+        assert_eq!(
+            row_10_from_top(&ctx, frame, Some(crate::style::ScrollAnimation::none())),
+            before
+        );
+        let landed = row_10_from_top(&ctx, 2.0 * frame, None);
+        assert!(landed < 100.0, "row 10 is in view, at {landed}");
+        assert_eq!(row_10_from_top(&ctx, 3.0 * frame, None), landed);
+    }
+
+    /// The first frame after a scroll animation's time is up shows the target.
+    #[test]
+    fn finished_scroll_animation_lands_on_its_last_frame() {
+        let ctx = Context::default();
+
+        let before = row_10_from_top(&ctx, 0.0, None);
+        assert!(before >= 100.0, "row 10 starts out of view, at {before}");
+        assert_eq!(
+            row_10_from_top(
+                &ctx,
+                0.25,
+                Some(crate::style::ScrollAnimation::duration(0.25))
+            ),
+            before
+        );
+        row_10_from_top(&ctx, 0.375, None);
+        let halfway = row_10_from_top(&ctx, 0.4375, None);
+        let landed = row_10_from_top(&ctx, 0.5, None);
+        assert!(
+            landed < halfway && halfway < before,
+            "row 10 moves up from {before} through {halfway} to {landed}"
+        );
+        assert_eq!(row_10_from_top(&ctx, 0.625, None), landed);
     }
 }
