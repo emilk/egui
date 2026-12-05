@@ -5015,11 +5015,11 @@ fn flatten_labelled_by(nodes: &mut [(accesskit::NodeId, accesskit::Node)]) {
     let mut flattened: Vec<(usize, Vec<accesskit::NodeId>)> = Vec::new();
 
     for (i, (id, node)) in nodes.iter().enumerate() {
-        let has_chain = node
+        let needs_resolving = node
             .labelled_by()
             .iter()
-            .any(|target| get(target).is_some_and(is_link));
-        if !has_chain {
+            .any(|target| get(target).is_none_or(is_link));
+        if !needs_resolving {
             continue;
         }
 
@@ -5035,6 +5035,7 @@ fn flatten_labelled_by(nodes: &mut [(accesskit::NodeId, accesskit::Node)]) {
                 Some(link) if is_link(link) => {
                     stack.extend(link.labelled_by().iter().rev().copied());
                 }
+                None => log::warn!("{id:?} is labelled by {target:?}, which has no node"),
                 _ => resolved.push(target),
             }
         }

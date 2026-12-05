@@ -116,6 +116,18 @@ fn labelled_by_wins_over_drag_value_suffix() {
     );
 }
 
+/// A `labelled_by` to an unknown `Id` names nothing, instead of making AccessKit panic.
+#[test]
+fn labelled_by_unknown_id_names_nothing() {
+    let harness = Harness::builder()
+        .with_accessibility_check(false)
+        .build_ui(|ui| {
+            ui.button("OK").labelled_by(egui::Id::unique("missing"));
+        });
+
+    assert_eq!(names_of(&harness, Role::Button), [None]);
+}
+
 #[test]
 fn accessible_name_names_a_widget_without_a_label() {
     let mut text = String::new();
