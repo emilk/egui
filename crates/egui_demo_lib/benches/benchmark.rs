@@ -143,6 +143,35 @@ pub fn criterion_benchmark(c: &mut Criterion) {
         output.drop_without_applying_deltas();
     }
 
+    // The bookkeeping every widget does, without layout or text:
+    // a pass of 100 child `Ui`s holding 10 interactive rects each.
+    for accesskit in [false, true] {
+        let ctx = egui::Context::default();
+        if accesskit {
+            ctx.enable_accesskit();
+        }
+        let name = if accesskit {
+            "1000_interact_accesskit_on"
+        } else {
+            "1000_interact_accesskit_off"
+        };
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::splat(10.0));
+        c.bench_function(name, |b| {
+            b.iter(|| {
+                let output = ctx.run_ui(RawInput::default(), |ui| {
+                    for child in 0..100 {
+                        ui.scope(|ui| {
+                            for i in 0..10 {
+                                ui.interact(rect, Id::unique((child, i)), egui::Sense::click());
+                            }
+                        });
+                    }
+                });
+                output.drop_without_applying_deltas();
+            });
+        });
+    }
+
     {
         let ctx = egui::Context::default();
         ctx.begin_pass(RawInput::default());
