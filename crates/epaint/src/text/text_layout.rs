@@ -2045,7 +2045,7 @@ mod tests {
             .with_glyph_rasterizer(rasterizer);
 
         // Returns the tessellated vertex color of 'a' (a normal glyph) and '한' (a color glyph).
-        let mut glyph_colors = |text_color: Color32, override_text_color: Option<Color32>| {
+        let mut colors = |text_color: Color32, override_color: Option<Color32>, opacity: f32| {
             let job = LayoutJob::simple(
                 "a한".into(),
                 FontId::proportional(14.0),
@@ -2063,31 +2063,42 @@ mod tests {
 
             let mut text_shape =
                 crate::TextShape::new(Pos2::ZERO, Arc::new(galley), Color32::GREEN);
-            text_shape.override_text_color = override_text_color;
+            text_shape.override_text_color = override_color;
+            text_shape.opacity_factor = opacity;
             let mut mesh = crate::Mesh::default();
             crate::Tessellator::new(1.0, Default::default(), [1024, 1024], vec![])
                 .tessellate_text(&text_shape, &mut mesh);
             first_vertices.map(|i| mesh.vertices[i].color)
         };
 
+        let override_color = Color32::from_black_alpha(128);
         let half_alpha = Color32::from_white_alpha(128);
 
         // Explicit text color:
         assert_eq!(
-            glyph_colors(Color32::BLUE, None),
+            colors(Color32::BLUE, None, 1.0),
             [Color32::BLUE, Color32::WHITE]
         );
 
         // Delayed text color, resolved by the tessellator (used by most widgets):
         assert_eq!(
-            glyph_colors(Color32::PLACEHOLDER, None),
+            colors(Color32::PLACEHOLDER, None, 1.0),
             [Color32::GREEN, Color32::WHITE]
         );
 
         // Override, e.g. for disabled widgets. The alpha should still apply:
         assert_eq!(
-            glyph_colors(Color32::BLUE, Some(Color32::from_black_alpha(128))),
-            [Color32::from_black_alpha(128), half_alpha]
+            colors(Color32::BLUE, Some(override_color), 1.0),
+            [override_color, half_alpha]
+        );
+
+        // Opacity applies once to both normal and color glyphs:
+        assert_eq!(
+            colors(Color32::BLUE, Some(override_color), 0.5),
+            [
+                override_color.gamma_multiply(0.5),
+                half_alpha.gamma_multiply(0.5),
+            ]
         );
     }
 

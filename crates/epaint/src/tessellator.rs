@@ -2306,8 +2306,7 @@ impl Tessellator {
             // Rows rarely have any, so check once per row before searching per vertex.
             let row_has_color_glyphs = row.glyphs.iter().any(|glyph| glyph.is_color);
             let is_color_glyph_vertex = |vertex_index: usize| {
-                if !row_has_color_glyphs || !row.visuals.glyph_vertex_range.contains(&vertex_index)
-                {
+                if !row.visuals.glyph_vertex_range.contains(&vertex_index) {
                     return false;
                 }
                 // `first_vertex` is non-decreasing along `glyphs`, so binary search for
@@ -2348,11 +2347,6 @@ impl Tessellator {
                             color = *fallback_color;
                         }
 
-                        if is_color_glyph_vertex(i) {
-                            // Don't tint: keep the glyph's own color, but respect the text alpha.
-                            color = Color32::from_white_alpha(color.a());
-                        }
-
                         if *opacity_factor < 1.0 {
                             color = color.gamma_multiply(*opacity_factor);
                         }
@@ -2372,6 +2366,33 @@ impl Tessellator {
                         }
                     }),
             );
+
+            // Keep the color-glyph check out of the common vertex loop above.
+            if row_has_color_glyphs {
+                for (i, vertex) in row.visuals.mesh.vertices.iter().enumerate() {
+                    if !is_color_glyph_vertex(i) {
+                        continue;
+                    }
+
+                    let color = if let Some(override_text_color) = override_text_color {
+                        *override_text_color
+                    } else if vertex.color == Color32::PLACEHOLDER {
+                        *fallback_color
+                    } else {
+                        vertex.color
+                    };
+
+                    // Don't tint: keep the glyph's own color, but respect the text alpha.
+                    let mut color = Color32::from_white_alpha(color.a());
+                    if *opacity_factor < 1.0 {
+                        color = color.gamma_multiply(*opacity_factor);
+                    }
+
+                    if let Some(output_vertex) = out.vertices.get_mut(index_offset as usize + i) {
+                        output_vertex.color = color;
+                    }
+                }
+            }
 
             if *underline != Stroke::NONE {
                 self.tessellate_line_segment(
