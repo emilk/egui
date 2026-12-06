@@ -5,6 +5,30 @@ This file is updated upon each release.
 Changes since the last release can be found at <https://github.com/emilk/egui/compare/latest...HEAD> or by running the `scripts/generate_changelog.py` script.
 
 
+## 0.38.0 - 2026-12-01
+### ⭐ Added
+* Add `LayoutSection::wrap_indent` for hanging indents [#8939](https://github.com/emilk/egui/pull/8939) by [@emilk](https://github.com/emilk)
+* Add `CodeVisuals::stroke` and `TextFormat::background_stroke` [#8940](https://github.com/emilk/egui/pull/8940) by [@emilk](https://github.com/emilk)
+* Add `LayoutSection::new` [#8956](https://github.com/emilk/egui/pull/8956) by [@emilk](https://github.com/emilk)
+
+### 🔧 Changed
+* Make the internals of `ColorImage` private [#8714](https://github.com/emilk/egui/pull/8714) by [@emilk](https://github.com/emilk)
+* Derive `Copy` for more small plain-data types [#8869](https://github.com/emilk/egui/pull/8869) by [@emilk](https://github.com/emilk)
+* Export types that were reachable but could not be named [#8870](https://github.com/emilk/egui/pull/8870) by [@emilk](https://github.com/emilk)
+
+### 🐛 Fixed
+* Don't break lines at narrow no-break space (U+202F) or figure space (U+2007) [#8845](https://github.com/emilk/egui/pull/8845) by [@emilk](https://github.com/emilk)
+* Fix rendering with `vello_cpu` `multithreading` feature [#8641](https://github.com/emilk/egui/pull/8641) by [@Quackdoc](https://github.com/Quackdoc)
+* Fix missing fullwidth forms and CJK punctuation from system fonts [#8849](https://github.com/emilk/egui/pull/8849) by [@TakahiroNago](https://github.com/TakahiroNago)
+* Fix CJK glyphs sitting too high and getting clipped [#8804](https://github.com/emilk/egui/pull/8804) by [@lixk](https://github.com/lixk)
+* Fix text background, underline and strikethrough leaving the row when `TextFormat::line_height` is set [#8941](https://github.com/emilk/egui/pull/8941) by [@iamseeley](https://github.com/iamseeley)
+* Fix slow glyph rasterization when `vello_cpu` `multithreading` is enabled [#8935](https://github.com/emilk/egui/pull/8935) by [@caarlosdcc](https://github.com/caarlosdcc)
+* Don't indent a wrapped row twice when the first row broke normally [#8986](https://github.com/emilk/egui/pull/8986) by [@atishay-kasliwal](https://github.com/atishay-kasliwal)
+
+### 🚀 Performance
+* Speed up glyph rasterizer [#8789](https://github.com/emilk/egui/pull/8789) by [@qarmin](https://github.com/qarmin)
+
+
 ## 0.37.0 - 2026-10-15
 ### ⭐ Added
 * Add `epaint::RoundedRect` primitive [#8440](https://github.com/emilk/egui/pull/8440) by [@emilk](https://github.com/emilk)

@@ -47,26 +47,23 @@ impl Default for PaintBezier {
 impl PaintBezier {
     pub fn ui_control(&mut self, ui: &mut egui::Ui) {
         ui.collapsing("Colors", |ui| {
-            Grid::new("colors")
-                .num_columns(2)
-                .striped(true)
-                .show(ui, |ui| {
-                    ui.label("Fill color");
-                    ui.color_edit_button_srgba(&mut self.fill);
-                    ui.end_row();
+            Grid::new("colors").num_columns(2).show(ui, |ui| {
+                ui.label("Fill color");
+                ui.color_edit_button_srgba(&mut self.fill);
+                ui.end_row();
 
-                    ui.label("Curve Stroke");
-                    ui.add(&mut self.stroke);
-                    ui.end_row();
+                ui.label("Curve Stroke");
+                ui.add(&mut self.stroke);
+                ui.end_row();
 
-                    ui.label("Auxiliary Stroke");
-                    ui.add(&mut self.aux_stroke);
-                    ui.end_row();
+                ui.label("Auxiliary Stroke");
+                ui.add(&mut self.aux_stroke);
+                ui.end_row();
 
-                    ui.label("Bounding Box Stroke");
-                    ui.add(&mut self.bounding_box_stroke);
-                    ui.end_row();
-                });
+                ui.label("Bounding Box Stroke");
+                ui.add(&mut self.bounding_box_stroke);
+                ui.end_row();
+            });
         });
 
         ui.collapsing("Global tessellation options", |ui| {

@@ -31,6 +31,9 @@ pub struct HarnessBuilder<State = ()> {
     #[cfg(feature = "snapshot")]
     pub(crate) default_snapshot_options: crate::SnapshotOptions,
 
+    #[cfg(feature = "snapshot")]
+    pub(crate) check_painted_vertical_alignment: bool,
+
     #[cfg(feature = "wgpu")]
     pub(crate) render_options: egui_wgpu::RendererOptions,
 }
@@ -60,6 +63,10 @@ impl<State> Default for HarnessBuilder<State> {
 
             #[cfg(feature = "snapshot")]
             default_snapshot_options: crate::SnapshotOptions::default(),
+
+            #[cfg(feature = "snapshot")]
+            check_painted_vertical_alignment: crate::config::config()
+                .check_painted_vertical_alignment(),
 
             #[cfg(feature = "wgpu")]
             render_options: egui_wgpu::RendererOptions::PREDICTABLE,
@@ -155,6 +162,18 @@ impl<State> HarnessBuilder<State> {
     #[inline]
     pub fn with_accessibility_check(mut self, check_accessibility: bool) -> Self {
         self.check_accessibility = check_accessibility;
+        self
+    }
+
+    /// Check painted vertical alignment before taking a snapshot.
+    ///
+    /// Failing snapshots include a PNG crop of each flagged row.
+    /// See [`Harness::assert_painted_vertical_alignment`].
+    /// Default is `true`, unless overridden in `kittest.toml`.
+    #[cfg(feature = "snapshot")]
+    #[inline]
+    pub fn with_painted_vertical_alignment_check(mut self, check: bool) -> Self {
+        self.check_painted_vertical_alignment = check;
         self
     }
 

@@ -172,30 +172,27 @@ fn fonts_in_family(ui: &egui::Ui, family: &egui::FontFamily) -> Vec<String> {
 fn char_info_ui(ui: &mut egui::Ui, chr: char, glyph_info: &GlyphInfo, font_id: egui::FontId) {
     let resp = ui.label(egui::RichText::new(chr.to_string()).font(font_id));
 
-    egui::Grid::new("char_info")
-        .num_columns(2)
-        .striped(true)
-        .show(ui, |ui| {
-            ui.label("Name");
-            ui.label(glyph_info.name.clone());
-            ui.end_row();
+    egui::Grid::new("char_info").num_columns(2).show(ui, |ui| {
+        ui.label("Name");
+        ui.label(glyph_info.name.clone());
+        ui.end_row();
 
-            ui.label("Hex");
-            ui.label(format!("{:X}", chr as u32));
-            ui.end_row();
+        ui.label("Hex");
+        ui.label(format!("{:X}", chr as u32));
+        ui.end_row();
 
-            ui.label("Width");
-            ui.label(format!("{:.1} pts", resp.rect.width()));
-            ui.end_row();
+        ui.label("Width");
+        ui.label(format!("{:.1} pts", resp.rect.width()));
+        ui.end_row();
 
-            ui.label("Fonts");
-            ui.label(
-                format!("{:?}", glyph_info.fonts)
-                    .trim_start_matches('[')
-                    .trim_end_matches(']'),
-            );
-            ui.end_row();
-        });
+        ui.label("Fonts");
+        ui.label(
+            format!("{:?}", glyph_info.fonts)
+                .trim_start_matches('[')
+                .trim_end_matches(']'),
+        );
+        ui.end_row();
+    });
 }
 
 fn available_characters(ui: &egui::Ui, family: &egui::FontFamily) -> BTreeMap<char, GlyphInfo> {

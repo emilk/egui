@@ -127,7 +127,7 @@ pub const SHORTCUT_INDENT: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::CTRL.plus(Modifiers::SHIFT), Key::E);
 
 fn nested_hotkeys_ui(ui: &mut egui::Ui) {
-    egui::Grid::new("shortcuts").striped(true).show(ui, |ui| {
+    egui::Grid::new("shortcuts").show(ui, |ui| {
         let mut label = |shortcut, what| {
             ui.label(what);
             ui.weak(ui.ctx().format_shortcut(&shortcut));
