@@ -2,7 +2,6 @@
 //! IME and mobile keyboard input events.
 
 use core::cell::RefCell;
-use core::str::FromStr as _;
 use std::rc::Rc;
 
 use egui::KeyboardType;
@@ -513,9 +512,6 @@ impl InputState {
         let input_state = &mut input_ref.borrow_mut();
 
         let input = &input_state.input;
-        let keyboard_type =
-            KeyboardType::from_str(&input.get_attribute("inputmode").unwrap_or_default())
-                .unwrap_or_default();
 
         let special_case = input_state.keydown_special_case;
 
