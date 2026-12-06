@@ -421,6 +421,9 @@ pub fn paint_fill(ui: &Ui, rail_rect: Rect, span: Rangef, orientation: SliderOri
 /// Paints one handle centered on `center`, in whatever shape the style asks for.
 pub fn paint_handle(ui: &Ui, geom: &SliderGeometry, center: Pos2, visuals: &style::WidgetVisuals) {
     let radius = geom.handle_radius();
+    // Match the fill opacity so transparent styles hide the handle outline too.
+    let mut fg_stroke = visuals.fg_stroke;
+    fg_stroke.color = fg_stroke.color.gamma_multiply_u8(visuals.bg_fill.a());
 
     match geom.handle_shape {
         HandleShape::Circle => {
@@ -428,7 +431,7 @@ pub fn paint_handle(ui: &Ui, geom: &SliderGeometry, center: Pos2, visuals: &styl
                 center,
                 radius: radius + visuals.expansion,
                 fill: visuals.bg_fill,
-                stroke: visuals.fg_stroke,
+                stroke: fg_stroke,
             });
         }
         HandleShape::Rect { .. } => {
@@ -437,7 +440,7 @@ pub fn paint_handle(ui: &Ui, geom: &SliderGeometry, center: Pos2, visuals: &styl
                 rect,
                 visuals.corner_radius,
                 visuals.bg_fill,
-                visuals.fg_stroke,
+                fg_stroke,
                 epaint::StrokeKind::Inside,
             );
         }
@@ -737,9 +740,9 @@ fn logarithmic_zero_cutoff(min: f64, max: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{SliderGeometry, SliderSpec};
+    use super::{SliderGeometry, SliderSpec, paint_handle};
     use crate::widgets::slider::SliderOrientation;
-    use crate::{Rect, pos2};
+    use crate::{Color32, Context, Rect, Shape, Stroke, pos2};
 
     fn geometry(orientation: SliderOrientation) -> SliderGeometry {
         SliderGeometry {
@@ -752,6 +755,52 @@ mod tests {
                 largest_finite: f64::INFINITY,
             },
             rect: Rect::from_min_max(pos2(0.0, 0.0), pos2(200.0, 20.0)),
+        }
+    }
+
+    #[test]
+    fn handle_stroke_respects_bg_fill_opacity() {
+        let bg_fill = Color32::from_rgba_unmultiplied(20, 40, 60, 128);
+        let fg_stroke = Stroke::new(3.0, Color32::from_rgb(200, 100, 50));
+        let expected_stroke = Stroke {
+            color: fg_stroke.color.gamma_multiply_u8(bg_fill.a()),
+            ..fg_stroke
+        };
+
+        for handle_shape in [
+            crate::style::HandleShape::Circle,
+            crate::style::HandleShape::Rect { aspect_ratio: 1.0 },
+        ] {
+            let ctx = Context::default();
+            ctx.set_fonts(crate::FontDefinitions::empty());
+            let output = ctx.run_ui(Default::default(), |ui| {
+                let mut geom = geometry(SliderOrientation::Horizontal);
+                geom.handle_shape = handle_shape;
+                let visuals = crate::style::WidgetVisuals {
+                    bg_fill,
+                    fg_stroke,
+                    ..ui.visuals().widgets.inactive
+                };
+                paint_handle(ui, &geom, pos2(100.0, 10.0), &visuals);
+            });
+
+            let (fill, stroke) = output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    Shape::Circle(circle) if circle.stroke.width == fg_stroke.width => {
+                        Some((circle.fill, circle.stroke))
+                    }
+                    Shape::Rect(rect) if rect.stroke.width == fg_stroke.width => {
+                        Some((rect.fill, rect.stroke))
+                    }
+                    _ => None,
+                })
+                .expect("the slider handle should be painted");
+            output.drop_without_applying_deltas();
+
+            assert_eq!(fill, bg_fill, "{handle_shape:?}");
+            assert_eq!(stroke, expected_stroke, "{handle_shape:?}");
         }
     }
 
