@@ -329,12 +329,28 @@ impl Painter {
     }
 
     /// Paints a horizontal line.
+    ///
+    /// [`Rangef::EVERYTHING`] spans the full clip rectangle.
     pub fn hline(&self, x: impl Into<Rangef>, y: f32, stroke: impl Into<Stroke>) -> ShapeIdx {
+        let x = x.into();
+        let x = if x == Rangef::EVERYTHING {
+            self.clip_rect.x_range()
+        } else {
+            x
+        };
         self.add(Shape::hline(x, y, stroke))
     }
 
     /// Paints a vertical line.
+    ///
+    /// [`Rangef::EVERYTHING`] spans the full clip rectangle.
     pub fn vline(&self, x: f32, y: impl Into<Rangef>, stroke: impl Into<Stroke>) -> ShapeIdx {
+        let y = y.into();
+        let y = if y == Rangef::EVERYTHING {
+            self.clip_rect.y_range()
+        } else {
+            y
+        };
         self.add(Shape::vline(x, y, stroke))
     }
 
@@ -566,4 +582,36 @@ fn multiply_opacity(shape: &mut Shape, opacity: f32) {
             *color = color.gamma_multiply(opacity);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::emath::pos2;
+
+    #[test]
+    fn infinite_lines_span_the_clip_rect() {
+        crate::__run_test_ctx(|ctx| {
+            let clip_rect = Rect::from_min_max(pos2(10.0, 20.0), pos2(110.0, 220.0));
+            let painter = Painter::new(ctx.clone(), LayerId::background(), clip_rect);
+
+            painter.hline(Rangef::EVERYTHING, 50.0, Stroke::NONE);
+            painter.vline(60.0, Rangef::EVERYTHING, Stroke::NONE);
+
+            let mut lines = Vec::new();
+            painter.for_each_shape(|clipped| {
+                if let Shape::LineSegment { points, .. } = &clipped.shape {
+                    lines.push(*points);
+                }
+            });
+
+            assert_eq!(
+                lines,
+                vec![
+                    [pos2(10.0, 50.0), pos2(110.0, 50.0)],
+                    [pos2(60.0, 20.0), pos2(60.0, 220.0)],
+                ]
+            );
+        });
+    }
 }
