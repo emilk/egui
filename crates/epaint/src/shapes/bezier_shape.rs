@@ -1080,6 +1080,17 @@ mod tests {
             None
         );
 
+        // Rounding must not make this transformed convex curve cross its base line.
+        assert_eq!(
+            cross_t([
+                pos2(431.135_65, 352.672_1),
+                pos2(497.807_74, 419.344_18),
+                pos2(497.807_74, 152.655_82),
+                pos2(431.135_65, 219.327_91),
+            ]),
+            None
+        );
+
         // Straight line and fully degenerate curve (a == 0): no crossing.
         assert_eq!(
             cross_t([
