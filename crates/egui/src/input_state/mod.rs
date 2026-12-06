@@ -1131,7 +1131,7 @@ impl PointerState {
 
         self.pointer_events.clear();
 
-        let old_pos = self.latest_pos;
+        let mut old_pos = self.latest_pos;
         self.interact_pos = self.latest_pos;
         if self.motion.is_some() {
             self.motion = Some(Vec2::ZERO);
@@ -1169,6 +1169,9 @@ impl PointerState {
                     self.interact_pos = Some(pos);
 
                     if pressed {
+                        // A press starts a new gesture at its own position.
+                        old_pos = Some(pos);
+
                         // Start of a drag: we want to track the velocity for during the drag
                         // and ignore any incoming movement
                         self.pos_history.clear();
@@ -1750,5 +1753,45 @@ impl PointerState {
         ui.label(format!("last_last_click_time: {last_last_click_time:#?}"));
         ui.label(format!("last_move_time: {last_move_time:#?}"));
         ui.label(format!("pointer_events: {pointer_events:?}"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pos2;
+
+    fn pointer_button(pos: Pos2, pressed: bool) -> Event {
+        Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        }
+    }
+
+    fn pointer_pass(pointer: PointerState, time: f64, events: Vec<Event>) -> PointerState {
+        let input = RawInput {
+            events,
+            ..Default::default()
+        };
+        pointer.begin_pass(time, &input, InputOptions::default())
+    }
+
+    #[test]
+    fn new_press_starts_with_zero_delta() {
+        let pointer = pointer_pass(
+            PointerState::default(),
+            0.0,
+            vec![pointer_button(pos2(10.0, 10.0), true)],
+        );
+        let pointer = pointer_pass(pointer, 0.1, vec![Event::PointerMoved(pos2(20.0, 20.0))]);
+        let pointer = pointer_pass(pointer, 0.2, vec![pointer_button(pos2(20.0, 20.0), false)]);
+
+        let pointer = pointer_pass(pointer, 0.3, vec![pointer_button(pos2(120.0, 140.0), true)]);
+        assert_eq!(pointer.delta(), Vec2::ZERO);
+
+        let pointer = pointer_pass(pointer, 0.4, vec![Event::PointerMoved(pos2(125.0, 145.0))]);
+        assert_eq!(pointer.delta(), vec2(5.0, 5.0));
     }
 }
