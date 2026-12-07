@@ -49,6 +49,15 @@ impl Callback {
 /// * [`CallbackTrait::finish_prepare`]: called for all registered callbacks after all callbacks finished calling prepare.
 /// * [`CallbackTrait::paint`]: called for all registered callbacks during the main egui render pass.
 ///
+/// # Sizing passes
+///
+/// A callback is only executed if it is part of a visible paint pass. In particular, a newly
+/// opened `egui::Window` may first run a sizing pass with an invisible `egui::Ui`, which
+/// discards paint callbacks.
+///
+/// When adding a callback to an `egui::Window`, use `egui::Ui::is_visible` to avoid consuming
+/// one-shot data during sizing passes; retain that data for a later visible pass.
+///
 /// Each callback has access to an instance of [`CallbackResources`] that is stored in the [`Renderer`].
 /// This can be used to store wgpu resources that need to be accessed during the [`CallbackTrait::paint`] step.
 ///
