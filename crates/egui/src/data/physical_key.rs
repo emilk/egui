@@ -5,6 +5,7 @@ pub use keyboard_types::Code as KeyCode;
 pub enum PhysicalKey {
     /// A known key code
     Code(KeyCode),
+
     /// This variant is used when the key cannot be translated to a [`KeyCode`]
     ///
     /// The native keycode is provided (if available) so you're able to more reliably match
