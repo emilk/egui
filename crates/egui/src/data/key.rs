@@ -9,7 +9,10 @@ use smol_str::SmolStr;
 /// and `Shift+1` reports `"!"`. To match regardless of Shift or Caps Lock, use
 /// [`crate::ShortcutKey`] or [`crate::PhysicalKey`].
 ///
+/// - On supported desktop platforms, `egui-winit` also reports the unmodified key
+///   (`"a"` and `"1"`) as [`crate::FullKey::unmodified`].
 /// - On the web, `eframe` uses [`KeyboardEvent.key`](https://developer.mozilla.org/en-US/docs/Web/API/KeyboardEvent/key).
+///   Browsers generally do not provide the unmodified key.
 /// - Other integrations and platforms may report different values.
 ///
 /// See [`crate::KeyboardShortcut::matches`] for shortcut matching.

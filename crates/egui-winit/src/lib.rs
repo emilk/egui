@@ -1119,6 +1119,9 @@ impl State {
         let physical_key = physical_key_from_winit(*physical_key);
 
         let logical_key = key_from_winit_key(winit_logical_key);
+        let unmodified_key = logical_key_without_modifiers(event)
+            .as_ref()
+            .map(key_from_winit_key);
 
         // Helpful logging to enable when adding new key support
         log::trace!(
@@ -1131,6 +1134,7 @@ impl State {
 
         let key = egui::FullKey {
             logical: logical_key,
+            unmodified: unmodified_key,
             physical: physical_key,
             location: key_location_from_winit(*location),
         };
@@ -1599,6 +1603,56 @@ fn key_location_from_winit(location: winit::keyboard::KeyLocation) -> egui::KeyL
         winit::keyboard::KeyLocation::Right => egui::KeyLocation::Right,
         winit::keyboard::KeyLocation::Numpad => egui::KeyLocation::Numpad,
     }
+}
+
+/// The logical key without modifiers, if the platform provides it.
+///
+/// On a US layout, `Shift+A` is `"a"` and `Shift+1` is `"1"`.
+/// Returns `None` without `key_without_modifiers`, including on Android and iOS.
+#[cfg(any(
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "redox",
+    all(
+        any(feature = "x11", feature = "wayland"),
+        unix,
+        not(any(
+            target_os = "ios",
+            target_os = "macos",
+            target_os = "android",
+            target_os = "emscripten",
+            target_os = "redox"
+        ))
+    )
+))]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "returns `None` on platforms without `key_without_modifiers`"
+)]
+fn logical_key_without_modifiers(event: &winit::event::KeyEvent) -> Option<winit::keyboard::Key> {
+    use winit::platform::modifier_supplement::KeyEventExtModifierSupplement as _;
+    Some(event.key_without_modifiers())
+}
+
+/// `winit::platform::modifier_supplement` is unavailable on this target/feature set.
+#[cfg(not(any(
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "redox",
+    all(
+        any(feature = "x11", feature = "wayland"),
+        unix,
+        not(any(
+            target_os = "ios",
+            target_os = "macos",
+            target_os = "android",
+            target_os = "emscripten",
+            target_os = "redox"
+        ))
+    )
+)))]
+fn logical_key_without_modifiers(_event: &winit::event::KeyEvent) -> Option<winit::keyboard::Key> {
+    None
 }
 
 /// Keys egui can't represent become [`egui::NamedKey::Unidentified`].

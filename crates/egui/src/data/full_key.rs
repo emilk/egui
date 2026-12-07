@@ -18,6 +18,18 @@ pub struct FullKey {
     /// (but it may still know the [`Self::physical`] key).
     pub logical: Key,
 
+    /// The logical key without modifiers, if known.
+    ///
+    /// For example, `Shift+=` on a US layout has logical key `"+"` and unmodified key `"="`.
+    /// Shortcuts can match either; see [`crate::KeyboardShortcut::matches`].
+    ///
+    /// `None` on platforms that only report the modified key, such as the web.
+    ///
+    /// For [`KeyLocation::Numpad`] keys, some platforms treat Num Lock as a modifier and report
+    /// e.g. `End` as the unmodified key of `1`. Shortcut matching therefore ignores this field
+    /// for numpad keys.
+    pub unmodified: Option<Key>,
+
     /// The physical key, corresponding to the actual position on the keyboard.
     ///
     /// This ignores keymaps, so it is generally not recommended for text or shortcuts.
@@ -40,9 +52,16 @@ impl FullKey {
     pub fn new(logical: Key, physical: Option<PhysicalKey>) -> Self {
         Self {
             logical,
+            unmodified: None,
             physical,
             location: KeyLocation::Standard,
         }
+    }
+
+    #[inline]
+    pub fn with_unmodified(mut self, unmodified: Key) -> Self {
+        self.unmodified = Some(unmodified);
+        self
     }
 
     #[inline]
