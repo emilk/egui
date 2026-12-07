@@ -384,7 +384,7 @@ pub fn serve(ctx: &Context, addr: &str) -> std::io::Result<()> {
                 std::thread::Builder::new()
                     .name("egui_inspection_conn".into())
                     .spawn(move || {
-                        if let Err(err) = serve_connection(stream, &ctx) {
+                        if let Err(err) = serve_connection(&stream, &ctx) {
                             log::warn!("egui_inspection: connection ended: {err}");
                         }
                     })
@@ -401,10 +401,12 @@ pub fn serve(ctx: &Context, addr: &str) -> std::io::Result<()> {
 /// # Errors
 /// On any socket I/O failure.
 #[cfg(not(target_arch = "wasm32"))]
-fn serve_connection(stream: std::net::TcpStream, ctx: &Context) -> std::io::Result<()> {
+fn serve_connection(stream: &std::net::TcpStream, ctx: &Context) -> std::io::Result<()> {
     use crate::protocol::{read_message, write_handshake, write_message};
 
-    let mut reader = std::io::BufReader::new(stream.try_clone()?);
+    // Use one handle for both directions: `try_clone` creates an inheritable handle on Windows,
+    // which a child process can keep alive after this connection is closed.
+    let mut reader = std::io::BufReader::new(stream);
     let mut writer = std::io::BufWriter::new(stream);
 
     // Identify ourselves and our protocol version before any framed messages.
