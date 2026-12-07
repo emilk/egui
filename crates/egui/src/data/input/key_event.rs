@@ -4,6 +4,8 @@ use crate::{KeyboardShortcut, Modifiers, data::FullKey};
 #[cfg_attr(feature = "serde", derive(serde::Deserialize, serde::Serialize))]
 pub struct KeyEvent {
     /// The logical and, if available, physical key that was pressed or released.
+    ///
+    /// See [`crate::Key`] for platform differences in logical keys.
     pub key: FullKey,
 
     /// Was it pressed or released?

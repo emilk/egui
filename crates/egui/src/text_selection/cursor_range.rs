@@ -1,6 +1,9 @@
 use epaint::{Galley, text::CharIndex, text::cursor::CCursor};
 
-use crate::{Event, Id, Key, KeyEvent, KeyboardShortcut, Modifiers, os::OperatingSystem};
+use crate::{
+    Event, Id, Key, KeyEvent, KeyboardShortcut, Modifiers, NamedKey, data::ShortcutKey,
+    os::OperatingSystem,
+};
 
 use super::text_cursor_state::{ccursor_next_word, ccursor_previous_word, slice_char_range};
 
@@ -113,7 +116,10 @@ impl CCursorRange {
     /// Returns `true` if we did mutate `self`.
     pub fn on_key_press(&mut self, os: OperatingSystem, galley: &Galley, event: &KeyEvent) -> bool {
         // Extra Shift or Alt is ignored here.
-        if event.matches_shortcut_logically(&KeyboardShortcut::new(Modifiers::COMMAND, Key::A)) {
+        if event.matches_shortcut_logically(&KeyboardShortcut::new(
+            Modifiers::COMMAND,
+            ShortcutKey::simple("a"),
+        )) {
             *self = Self::select_all(galley);
             return true;
         }
@@ -121,11 +127,17 @@ impl CCursorRange {
         if event.modifiers.is_none() && !self.is_empty() {
             // A plain arrow key collapses the selection to one of its ends.
             let [min, max] = self.sorted_cursors();
-            if event.matches_shortcut(&KeyboardShortcut::new(Modifiers::NONE, Key::ArrowLeft)) {
+            if event.matches_shortcut(&KeyboardShortcut::new(
+                Modifiers::NONE,
+                NamedKey::ArrowLeft.into(),
+            )) {
                 *self = Self::one(min);
                 return true;
             }
-            if event.matches_shortcut(&KeyboardShortcut::new(Modifiers::NONE, Key::ArrowRight)) {
+            if event.matches_shortcut(&KeyboardShortcut::new(
+                Modifiers::NONE,
+                NamedKey::ArrowRight.into(),
+            )) {
                 *self = Self::one(max);
                 return true;
             }
@@ -185,17 +197,19 @@ impl CCursorRange {
         galley: &Galley,
         event: &KeyEvent,
     ) -> bool {
-        let key = event.key.logical;
+        let shortcut_key = event.key.shortcut_key();
 
         if os == OperatingSystem::Mac && event.modifiers.ctrl && !event.modifiers.shift {
             let is_cursor_key = matches!(
-                key,
-                Key::ArrowLeft
-                    | Key::ArrowRight
-                    | Key::ArrowUp
-                    | Key::ArrowDown
-                    | Key::Home
-                    | Key::End
+                shortcut_key.key(),
+                Key::Named(
+                    NamedKey::ArrowLeft
+                        | NamedKey::ArrowRight
+                        | NamedKey::ArrowUp
+                        | NamedKey::ArrowDown
+                        | NamedKey::Home
+                        | NamedKey::End
+                )
             );
             if is_cursor_key {
                 // These only deselect here, without moving the cursor.
@@ -203,14 +217,21 @@ impl CCursorRange {
                 return true;
             }
 
-            let (new_cursor, new_h_pos) = match key {
-                Key::A => (galley.cursor_begin_of_row(&self.primary), None),
-                Key::E => (galley.cursor_end_of_row(&self.primary), None),
-                Key::P => galley.cursor_up_one_row(&self.primary, self.h_pos),
-                Key::N => galley.cursor_down_one_row(&self.primary, self.h_pos),
-                Key::B => (galley.cursor_left_one_character(&self.primary), None),
-                Key::F => (galley.cursor_right_one_character(&self.primary), None),
-                _ => return false,
+            let is = |c: &'static str| event.key.matches_shortcut_key(&ShortcutKey::simple(c));
+            let (new_cursor, new_h_pos) = if is("a") {
+                (galley.cursor_begin_of_row(&self.primary), None)
+            } else if is("e") {
+                (galley.cursor_end_of_row(&self.primary), None)
+            } else if is("p") {
+                galley.cursor_up_one_row(&self.primary, self.h_pos)
+            } else if is("n") {
+                galley.cursor_down_one_row(&self.primary, self.h_pos)
+            } else if is("b") {
+                (galley.cursor_left_one_character(&self.primary), None)
+            } else if is("f") {
+                (galley.cursor_right_one_character(&self.primary), None)
+            } else {
+                return false;
             };
 
             self.primary = new_cursor;
@@ -219,8 +240,8 @@ impl CCursorRange {
             return true;
         }
 
-        let (new_cursor, new_h_pos) = match key {
-            Key::ArrowLeft => {
+        let (new_cursor, new_h_pos) = match shortcut_key.key() {
+            Key::Named(NamedKey::ArrowLeft) => {
                 if event.modifiers.alt || event.modifiers.ctrl {
                     // alt on mac, ctrl on windows
                     (ccursor_previous_word(galley, self.primary), None)
@@ -230,7 +251,7 @@ impl CCursorRange {
                     (galley.cursor_left_one_character(&self.primary), None)
                 }
             }
-            Key::ArrowRight => {
+            Key::Named(NamedKey::ArrowRight) => {
                 if event.modifiers.alt || event.modifiers.ctrl {
                     // alt on mac, ctrl on windows
                     (ccursor_next_word(galley, self.primary), None)
@@ -240,7 +261,7 @@ impl CCursorRange {
                     (galley.cursor_right_one_character(&self.primary), None)
                 }
             }
-            Key::ArrowUp => {
+            Key::Named(NamedKey::ArrowUp) => {
                 if event.modifiers.command {
                     // mac and windows behavior
                     (galley.begin(), None)
@@ -248,7 +269,7 @@ impl CCursorRange {
                     galley.cursor_up_one_row(&self.primary, self.h_pos)
                 }
             }
-            Key::ArrowDown => {
+            Key::Named(NamedKey::ArrowDown) => {
                 if event.modifiers.command {
                     // mac and windows behavior
                     (galley.end(), None)
@@ -257,7 +278,7 @@ impl CCursorRange {
                 }
             }
 
-            Key::Home => {
+            Key::Named(NamedKey::Home) => {
                 if event.modifiers.ctrl {
                     // windows behavior
                     (galley.begin(), None)
@@ -265,7 +286,7 @@ impl CCursorRange {
                     (galley.cursor_begin_of_row(&self.primary), None)
                 }
             }
-            Key::End => {
+            Key::Named(NamedKey::End) => {
                 if event.modifiers.ctrl {
                     // windows behavior
                     (galley.end(), None)

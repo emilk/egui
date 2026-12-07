@@ -1102,10 +1102,7 @@ impl State {
             // layout. (This value is `KeyCode::KeyW` for the Z key on an AZERTY layout.)
             physical_key,
 
-            // Represents the results of a keymap, i.e. what character a certain key press represents.
-            // When telling users "Press Ctrl-F to find", this is where we should
-            // look for the "F" key, because they may have a dvorak layout on
-            // a qwerty keyboard, and so the logical "F" character may not be located on the physical `KeyCode::KeyF` position.
+            // The key with modifiers applied, e.g. `+` for `Shift+=` on a US layout.
             logical_key: winit_logical_key,
 
             text,
@@ -1132,19 +1129,20 @@ impl State {
             physical_key
         );
 
-        // "Logical OR physical key" is a fallback mechanism for keyboard layouts without Latin characters: it lets them
-        // emit events as if the corresponding keys from the Latin layout were pressed. In this case, clipboard shortcuts
-        // are mapped to the physical keys that normally contain C, X, V, etc.
-        // See also: https://github.com/emilk/egui/issues/3653
-        if let Some(active_key) = logical_key.or_else(|| physical_key?.try_into().ok()) {
+        let key = egui::FullKey::new(logical_key, physical_key);
+        if key.is_identified() {
             if pressed && self.clipboard_shortcuts {
-                if is_cut_command(self.modifiers, active_key) {
+                // On non-Latin layouts, clipboard shortcuts use the physical keys
+                // that normally contain C, X, V, etc. (see `Key::shortcut_key`).
+                // See also: https://github.com/emilk/egui/issues/3653
+                let shortcut_key = key.shortcut_key();
+                if is_cut_command(self.modifiers, &shortcut_key) {
                     self.egui_input.events.push(egui::Event::Cut);
                     return;
-                } else if is_copy_command(self.modifiers, active_key) {
+                } else if is_copy_command(self.modifiers, &shortcut_key) {
                     self.egui_input.events.push(egui::Event::Copy);
                     return;
-                } else if is_paste_command(self.modifiers, active_key) {
+                } else if is_paste_command(self.modifiers, &shortcut_key) {
                     if let Some(contents) = self.clipboard.get() {
                         let contents = contents.replace("\r\n", "\n");
                         if !contents.is_empty() {
@@ -1166,7 +1164,7 @@ impl State {
             self.egui_input
                 .events
                 .push(egui::Event::Key(egui::KeyEvent {
-                    key: egui::FullKey::new(active_key, physical_key),
+                    key,
                     pressed,
                     repeat: false, // egui will fill this in for us!
                     modifiers: self.modifiers,
@@ -1546,7 +1544,7 @@ fn open_url_in_browser(_url: &str) {
 /// Winit sends special keys (backspace, delete, F1, …) as characters.
 /// Ignore those.
 /// We also ignore '\r', '\n', '\t'.
-/// Newlines are handled by the `Key::Enter` event.
+/// Newlines are handled by the `NamedKey::Enter` event.
 fn is_printable_char(chr: char) -> bool {
     let is_in_private_use_area = '\u{e000}' <= chr && chr <= '\u{f8ff}'
         || '\u{f0000}' <= chr && chr <= '\u{ffffd}'
@@ -1555,22 +1553,28 @@ fn is_printable_char(chr: char) -> bool {
     !is_in_private_use_area && !chr.is_ascii_control()
 }
 
-fn is_cut_command(modifiers: egui::Modifiers, keycode: egui::Key) -> bool {
-    keycode == egui::Key::Cut
-        || (modifiers.command_only() && keycode == egui::Key::X)
-        || (cfg!(target_os = "windows") && modifiers.shift && keycode == egui::Key::Delete)
+fn is_cut_command(modifiers: egui::Modifiers, keycode: &egui::ShortcutKey) -> bool {
+    use egui::{NamedKey, ShortcutKey};
+
+    *keycode.key() == NamedKey::Cut
+        || (modifiers.command_only() && *keycode == ShortcutKey::simple("x"))
+        || (cfg!(target_os = "windows") && modifiers.shift && *keycode.key() == NamedKey::Delete)
 }
 
-fn is_copy_command(modifiers: egui::Modifiers, keycode: egui::Key) -> bool {
-    keycode == egui::Key::Copy
-        || (modifiers.command_only() && keycode == egui::Key::C)
-        || (cfg!(target_os = "windows") && modifiers.ctrl && keycode == egui::Key::Insert)
+fn is_copy_command(modifiers: egui::Modifiers, keycode: &egui::ShortcutKey) -> bool {
+    use egui::{NamedKey, ShortcutKey};
+
+    *keycode.key() == NamedKey::Copy
+        || (modifiers.command_only() && *keycode == ShortcutKey::simple("c"))
+        || (cfg!(target_os = "windows") && modifiers.ctrl && *keycode.key() == NamedKey::Insert)
 }
 
-fn is_paste_command(modifiers: egui::Modifiers, keycode: egui::Key) -> bool {
-    keycode == egui::Key::Paste
-        || (modifiers.command_only() && keycode == egui::Key::V)
-        || (cfg!(target_os = "windows") && modifiers.shift && keycode == egui::Key::Insert)
+fn is_paste_command(modifiers: egui::Modifiers, keycode: &egui::ShortcutKey) -> bool {
+    use egui::{NamedKey, ShortcutKey};
+
+    *keycode.key() == NamedKey::Paste
+        || (modifiers.command_only() && *keycode == ShortcutKey::simple("v"))
+        || (cfg!(target_os = "windows") && modifiers.shift && *keycode.key() == NamedKey::Insert)
 }
 
 fn translate_mouse_button(button: winit::event::MouseButton) -> Option<egui::PointerButton> {
@@ -1584,113 +1588,87 @@ fn translate_mouse_button(button: winit::event::MouseButton) -> Option<egui::Poi
     }
 }
 
-fn key_from_winit_key(key: &winit::keyboard::Key) -> Option<egui::Key> {
+/// Keys egui can't represent become [`egui::NamedKey::Unidentified`].
+fn key_from_winit_key(key: &winit::keyboard::Key) -> egui::Key {
     match key {
         winit::keyboard::Key::Named(named_key) => key_from_named_key(*named_key),
-        winit::keyboard::Key::Character(str) => egui::Key::from_name(str.as_str()),
-        winit::keyboard::Key::Unidentified(_) | winit::keyboard::Key::Dead(_) => None,
+        winit::keyboard::Key::Character(str) => egui::Key::Character(str.as_str().into()),
+        winit::keyboard::Key::Unidentified(_) => egui::Key::Named(egui::NamedKey::Unidentified),
+        winit::keyboard::Key::Dead(_) => egui::Key::Named(egui::NamedKey::Dead),
     }
 }
 
-fn key_from_named_key(named_key: winit::keyboard::NamedKey) -> Option<egui::Key> {
-    use egui::Key;
-    use winit::keyboard::NamedKey;
+/// winit's `NamedKey` is a fork of `keyboard-types`' [`egui::NamedKey`],
+/// so apart from `Space`, `Super` and `Meta` this maps identically named variants.
+#[expect(
+    deprecated,
+    reason = "egui::NamedKey::Hyper and egui::NamedKey::Super are deprecated, but winit still reports them"
+)]
+fn key_from_named_key(named_key: winit::keyboard::NamedKey) -> egui::Key {
+    use winit::keyboard::NamedKey as W;
 
-    Some(match named_key {
-        NamedKey::Enter => Key::Enter,
-        NamedKey::Tab => Key::Tab,
-        NamedKey::ArrowDown => Key::ArrowDown,
-        NamedKey::ArrowLeft => Key::ArrowLeft,
-        NamedKey::ArrowRight => Key::ArrowRight,
-        NamedKey::ArrowUp => Key::ArrowUp,
-        NamedKey::End => Key::End,
-        NamedKey::Home => Key::Home,
-        NamedKey::PageDown => Key::PageDown,
-        NamedKey::PageUp => Key::PageUp,
-        NamedKey::Backspace => Key::Backspace,
-        NamedKey::Delete => Key::Delete,
-        NamedKey::Insert => Key::Insert,
-        NamedKey::Escape => Key::Escape,
-        NamedKey::Cut => Key::Cut,
-        NamedKey::Copy => Key::Copy,
-        NamedKey::Paste => Key::Paste,
+    macro_rules! map_named_key {
+        ($($variant:ident)*) => {
+            match named_key {
+                // In the W3C spec (and egui), space is the character it produces.
+                W::Space => return egui::Key::character(" "),
 
-        NamedKey::Space => Key::Space,
+                // winit calls the W3C `Meta` key (Windows logo / `⌘`) `Super`,
+                // and the legacy W3C `Super` key `Meta`.
+                W::Super => egui::NamedKey::Meta,
+                W::Meta => egui::NamedKey::Super,
+                W::Hyper => egui::NamedKey::Hyper,
 
-        NamedKey::F1 => Key::F1,
-        NamedKey::F2 => Key::F2,
-        NamedKey::F3 => Key::F3,
-        NamedKey::F4 => Key::F4,
-        NamedKey::F5 => Key::F5,
-        NamedKey::F6 => Key::F6,
-        NamedKey::F7 => Key::F7,
-        NamedKey::F8 => Key::F8,
-        NamedKey::F9 => Key::F9,
-        NamedKey::F10 => Key::F10,
-        NamedKey::F11 => Key::F11,
-        NamedKey::F12 => Key::F12,
-        NamedKey::F13 => Key::F13,
-        NamedKey::F14 => Key::F14,
-        NamedKey::F15 => Key::F15,
-        NamedKey::F16 => Key::F16,
-        NamedKey::F17 => Key::F17,
-        NamedKey::F18 => Key::F18,
-        NamedKey::F19 => Key::F19,
-        NamedKey::F20 => Key::F20,
-        NamedKey::F21 => Key::F21,
-        NamedKey::F22 => Key::F22,
-        NamedKey::F23 => Key::F23,
-        NamedKey::F24 => Key::F24,
-        NamedKey::F25 => Key::F25,
-        NamedKey::F26 => Key::F26,
-        NamedKey::F27 => Key::F27,
-        NamedKey::F28 => Key::F28,
-        NamedKey::F29 => Key::F29,
-        NamedKey::F30 => Key::F30,
-        NamedKey::F31 => Key::F31,
-        NamedKey::F32 => Key::F32,
-        NamedKey::F33 => Key::F33,
-        NamedKey::F34 => Key::F34,
-        NamedKey::F35 => Key::F35,
+                $(W::$variant => egui::NamedKey::$variant,)*
 
-        NamedKey::BrowserBack => Key::BrowserBack,
-        NamedKey::BrowserForward => Key::BrowserForward,
-        NamedKey::BrowserRefresh => Key::BrowserRefresh,
-        NamedKey::BrowserSearch => Key::BrowserSearch,
-        NamedKey::BrowserHome => Key::BrowserHome,
-        NamedKey::BrowserFavorites => Key::BrowserFavorites,
-        NamedKey::BrowserStop => Key::BrowserStop,
+                // `winit::keyboard::NamedKey` is `#[non_exhaustive]`.
+                _ => {
+                    log::trace!("Unknown key: {named_key:?}");
+                    egui::NamedKey::Unidentified
+                }
+            }
+        };
+    }
 
-        NamedKey::MediaPlayPause => Key::MediaPlayPause,
-        NamedKey::MediaTrackNext => Key::MediaTrackNext,
-        NamedKey::MediaTrackPrevious => Key::MediaTrackPrevious,
-        NamedKey::MediaStop => Key::MediaStop,
-        NamedKey::AudioVolumeMute => Key::AudioVolumeMute,
-        NamedKey::AudioVolumeDown => Key::AudioVolumeDown,
-        NamedKey::AudioVolumeUp => Key::AudioVolumeUp,
-
-        NamedKey::LaunchMail => Key::LaunchMail,
-        NamedKey::LaunchApplication1 => Key::LaunchApp1,
-        NamedKey::LaunchApplication2 => Key::LaunchApp2,
-
-        NamedKey::CapsLock => Key::CapsLock,
-        NamedKey::NumLock => Key::NumLock,
-        NamedKey::ScrollLock => Key::ScrollLock,
-        NamedKey::PrintScreen => Key::PrintScreen,
-        NamedKey::Pause => Key::Pause,
-        NamedKey::ContextMenu => Key::Menu,
-
-        NamedKey::Fn => Key::Fn,
-        NamedKey::Eject => Key::Eject,
-        NamedKey::Help => Key::Help,
-        NamedKey::Power => Key::Power,
-        NamedKey::Standby => Key::Sleep,
-        NamedKey::Clear => Key::Clear,
-
-        _ => {
-            log::trace!("Unknown key: {named_key:?}");
-            return None;
-        }
+    egui::Key::Named(map_named_key! {
+        Alt AltGraph CapsLock Control Fn FnLock NumLock ScrollLock Shift Symbol SymbolLock Enter
+        Tab ArrowDown ArrowLeft ArrowRight ArrowUp End Home PageDown PageUp Backspace Clear Copy
+        CrSel Cut Delete EraseEof ExSel Insert Paste Redo Undo Accept Again Attn Cancel ContextMenu
+        Escape Execute Find Help Pause Play Props Select ZoomIn ZoomOut BrightnessDown BrightnessUp
+        Eject LogOff Power PowerOff PrintScreen Hibernate Standby WakeUp AllCandidates Alphanumeric
+        CodeInput Compose Convert FinalMode GroupFirst GroupLast GroupNext GroupPrevious ModeChange
+        NextCandidate NonConvert PreviousCandidate Process SingleCandidate HangulMode HanjaMode
+        JunjaMode Eisu Hankaku Hiragana HiraganaKatakana KanaMode KanjiMode Katakana Romaji Zenkaku
+        ZenkakuHankaku Soft1 Soft2 Soft3 Soft4 ChannelDown ChannelUp Close MailForward MailReply
+        MailSend MediaClose MediaFastForward MediaPause MediaPlay MediaPlayPause MediaRecord
+        MediaRewind MediaStop MediaTrackNext MediaTrackPrevious New Open Print Save SpellCheck
+        Key11 Key12 AudioBalanceLeft AudioBalanceRight AudioBassBoostDown AudioBassBoostToggle
+        AudioBassBoostUp AudioFaderFront AudioFaderRear AudioSurroundModeNext AudioTrebleDown
+        AudioTrebleUp AudioVolumeDown AudioVolumeUp AudioVolumeMute MicrophoneToggle
+        MicrophoneVolumeDown MicrophoneVolumeUp MicrophoneVolumeMute SpeechCorrectionList
+        SpeechInputToggle LaunchApplication1 LaunchApplication2 LaunchCalendar LaunchContacts
+        LaunchMail LaunchMediaPlayer LaunchMusicPlayer LaunchPhone LaunchScreenSaver
+        LaunchSpreadsheet LaunchWebBrowser LaunchWebCam LaunchWordProcessor BrowserBack
+        BrowserFavorites BrowserForward BrowserHome BrowserRefresh BrowserSearch BrowserStop
+        AppSwitch Call Camera CameraFocus EndCall GoBack GoHome HeadsetHook LastNumberRedial
+        Notification MannerMode VoiceDial TV TV3DMode TVAntennaCable TVAudioDescription
+        TVAudioDescriptionMixDown TVAudioDescriptionMixUp TVContentsMenu TVDataService TVInput
+        TVInputComponent1 TVInputComponent2 TVInputComposite1 TVInputComposite2 TVInputHDMI1
+        TVInputHDMI2 TVInputHDMI3 TVInputHDMI4 TVInputVGA1 TVMediaContext TVNetwork TVNumberEntry
+        TVPower TVRadioService TVSatellite TVSatelliteBS TVSatelliteCS TVSatelliteToggle
+        TVTerrestrialAnalog TVTerrestrialDigital TVTimer AVRInput AVRPower ColorF0Red ColorF1Green
+        ColorF2Yellow ColorF3Blue ColorF4Grey ColorF5Brown ClosedCaptionToggle Dimmer DisplaySwap
+        DVR Exit FavoriteClear0 FavoriteClear1 FavoriteClear2 FavoriteClear3 FavoriteRecall0
+        FavoriteRecall1 FavoriteRecall2 FavoriteRecall3 FavoriteStore0 FavoriteStore1 FavoriteStore2
+        FavoriteStore3 Guide GuideNextDay GuidePreviousDay Info InstantReplay Link ListProgram
+        LiveContent Lock MediaApps MediaAudioTrack MediaLast MediaSkipBackward MediaSkipForward
+        MediaStepBackward MediaStepForward MediaTopMenu NavigateIn NavigateNext NavigateOut
+        NavigatePrevious NextFavoriteChannel NextUserProfile OnDemand Pairing PinPDown PinPMove
+        PinPToggle PinPUp PlaySpeedDown PlaySpeedReset PlaySpeedUp RandomToggle RcLowBattery
+        RecordSpeedNext RfBypass ScanChannelsToggle ScreenModeNext Settings SplitScreenToggle
+        STBInput STBPower Subtitle Teletext VideoModeNext Wink ZoomToggle F1 F2 F3 F4 F5 F6 F7
+        F8 F9 F10 F11 F12 F13 F14 F15 F16 F17 F18 F19 F20 F21 F22 F23 F24 F25 F26 F27 F28 F29
+        F30 F31 F32 F33 F34 F35
     })
 }
 
