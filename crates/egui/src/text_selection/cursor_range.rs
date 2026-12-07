@@ -183,12 +183,12 @@ impl CCursorRange {
         _widget_id: Id,
     ) -> bool {
         match event {
-            Event::Key {
+            Event::Key(crate::KeyEvent {
                 modifiers,
                 key,
                 pressed: true,
                 ..
-            } => self.on_key_press(os, galley, modifiers, *key),
+            }) => self.on_key_press(os, galley, modifiers, key.logical),
 
             Event::AccessKitActionRequest(accesskit::ActionRequest {
                 action: accesskit::Action::SetTextSelection,

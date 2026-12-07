@@ -3,6 +3,7 @@ mod wheel_state;
 
 use crate::{
     MouseWheelSource, SafeAreaInsets,
+    data::input::KeyEvent,
     emath::{NumExt as _, Pos2, Rect, Vec2, vec2},
     util::History,
 };
@@ -399,17 +400,17 @@ impl InputState {
 
         for event in &mut new.events {
             match event {
-                Event::Key {
+                Event::Key(KeyEvent {
                     key,
                     pressed,
                     repeat,
                     ..
-                } => {
+                }) => {
                     if *pressed {
-                        let first_press = keys_down.insert(*key);
+                        let first_press = keys_down.insert(key.logical);
                         *repeat = !first_press;
                     } else {
-                        keys_down.remove(key);
+                        keys_down.remove(&key.logical);
                     }
                 }
                 Event::MouseWheel {
@@ -714,12 +715,12 @@ impl InputState {
         self.events.retain(|event| {
             let is_match = matches!(
                 event,
-                Event::Key {
+                Event::Key(KeyEvent {
                     key: ev_key,
                     modifiers: ev_mods,
                     pressed: true,
                     ..
-                } if *ev_key == logical_key && ev_mods.matches_logically(modifiers)
+                }) if *ev_key == logical_key && ev_mods.matches_logically(modifiers)
             );
 
             count += is_match as usize;
@@ -776,7 +777,7 @@ impl InputState {
             .filter(|event| {
                 matches!(
                     event,
-                    Event::Key { key, pressed: true, .. }
+                    Event::Key(KeyEvent { key, pressed: true, .. })
                     if *key == desired_key
                 )
             })
@@ -795,11 +796,11 @@ impl InputState {
         self.events.iter().any(|event| {
             matches!(
                 event,
-                Event::Key {
+                Event::Key(KeyEvent {
                     key,
                     pressed: false,
                     ..
-                } if *key == desired_key
+                }) if *key == desired_key
             )
         })
     }

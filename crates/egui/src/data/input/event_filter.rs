@@ -48,8 +48,8 @@ impl Default for EventFilter {
 
 impl EventFilter {
     pub fn matches(&self, event: &Event) -> bool {
-        if let Event::Key { key, .. } = event {
-            match key {
+        if let Event::Key(crate::KeyEvent { key, .. }) = event {
+            match key.logical {
                 crate::Key::Tab => self.tab,
                 crate::Key::ArrowUp | crate::Key::ArrowDown => self.vertical_arrows,
                 crate::Key::ArrowRight | crate::Key::ArrowLeft => self.horizontal_arrows,

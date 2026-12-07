@@ -219,13 +219,12 @@ pub(crate) fn on_keydown(event: web_sys::KeyboardEvent, runner: &mut AppRunner) 
     // Fall back to the physical key so that modifier keys (which have no logical
     // `egui::Key`) and non-Latin layouts still produce a `Key` event.
     if let Some(active_key) = logical_key.or_else(|| physical_key?.try_into().ok()) {
-        let egui_event = egui::Event::Key {
-            key: active_key,
-            physical_key,
+        let egui_event = egui::Event::Key(egui::KeyEvent {
+            key: egui::FullKey::new(active_key, physical_key),
             pressed: true,
             repeat: false, // egui will fill this in for us!
             modifiers,
-        };
+        });
         let should_stop_propagation = (runner.web_options.should_stop_propagation)(&egui_event);
         runner.input.raw.events.push(egui_event);
         runner.needs_repaint.repaint_asap();
@@ -312,13 +311,12 @@ pub(crate) fn on_keyup(event: web_sys::KeyboardEvent, runner: &mut AppRunner) {
     let physical_key = translate_code(&event.code());
 
     if let Some(active_key) = logical_key.or_else(|| physical_key?.try_into().ok()) {
-        let egui_event = egui::Event::Key {
-            key: active_key,
-            physical_key,
+        let egui_event = egui::Event::Key(egui::KeyEvent {
+            key: egui::FullKey::new(active_key, physical_key),
             pressed: false,
             repeat: false,
             modifiers,
-        };
+        });
         should_stop_propagation &= (runner.web_options.should_stop_propagation)(&egui_event);
         runner.input.raw.events.push(egui_event);
     }
@@ -333,13 +331,12 @@ pub(crate) fn on_keyup(event: web_sys::KeyboardEvent, runner: &mut AppRunner) {
 
         #[expect(clippy::iter_over_hash_type)]
         for key in keys_down {
-            let egui_event = egui::Event::Key {
-                key,
-                physical_key: None,
+            let egui_event = egui::Event::Key(egui::KeyEvent {
+                key: key.into(),
                 pressed: false,
                 repeat: false,
                 modifiers,
-            };
+            });
             should_stop_propagation &= (runner.web_options.should_stop_propagation)(&egui_event);
             runner.input.raw.events.push(egui_event);
         }
