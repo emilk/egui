@@ -188,7 +188,7 @@ impl FontCell {
         })
     }
 
-    /// Does this glyph have a color bitmap (`sbix`, `CBDT`) or a `COLR` paint graph?
+    /// Does this glyph have a color bitmap (`sbix`, color `CBDT`) or a `COLR` paint graph?
     #[cfg(feature = "color_fonts")]
     fn has_color_glyph(&self, glyph_id: GlyphId, size: skrifa::instance::Size) -> bool {
         let font_data = self.borrow_dependent();
@@ -198,7 +198,9 @@ impl FontCell {
                     .skrifa
                     .bitmap_strikes()
                     .glyph_for_size(size, glyph_id)
-                    .is_some())
+                    .is_some_and(|glyph| {
+                        !matches!(glyph.data, skrifa::bitmap::BitmapData::Mask(_))
+                    }))
     }
 
     /// Rasterize a bitmap (`sbix`, `CBDT`) or `COLR` glyph, e.g. a color emoji.
