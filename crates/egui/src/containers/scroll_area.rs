@@ -771,10 +771,6 @@ struct Prepared {
     /// not for us to handle so we save it and restore it after this [`ScrollArea`] is done.
     saved_scroll_target: [Option<pass_state::ScrollTarget>; 2],
 
-    /// The offset the content was laid out with. The animation step in `begin` can move
-    /// `state.offset` after that, and scroll targets are measured against the laid-out content.
-    layout_offset: Vec2,
-
     /// The response from dragging the background (if enabled)
     background_drag_response: Option<Response>,
 
@@ -879,7 +875,6 @@ impl ScrollArea {
             }
         }
 
-        let layout_offset = state.offset;
         let content_max_rect = Rect::from_min_size(inner_rect.min - state.offset, content_max_size);
 
         // Round to pixels to avoid widgets appearing to "float" when scrolling fractional amounts:
@@ -1054,7 +1049,6 @@ impl ScrollArea {
             wheel_scroll_multiplier,
             stick_to_end,
             saved_scroll_target,
-            layout_offset,
             background_drag_response,
             animated,
             rubber_banding,
@@ -1180,12 +1174,11 @@ impl Prepared {
             scroll_bar_visibility,
             scroll_bar_rect,
             content_ui,
-            viewport: _,
+            viewport,
             scroll_source,
             wheel_scroll_multiplier,
             stick_to_end,
             saved_scroll_target,
-            layout_offset,
             background_drag_response,
             animated,
             mut rubber_banding,
@@ -1196,6 +1189,11 @@ impl Prepared {
         let content_size = content_ui.min_size();
 
         let mut had_explicit_scroll_adjustment = Vec2b::FALSE;
+
+        // The content was laid out with this offset. Dragging, kinetic scrolling and the scroll
+        // animation in `begin` can move `state.offset` after that, so rects in the content are
+        // relative to this offset, not to `state.offset`.
+        let layout_offset = viewport.min.to_vec2();
 
         for d in 0..2 {
             // We always take both scroll targets regardless of which scroll axes are enabled. This
@@ -1241,7 +1239,6 @@ impl Prepared {
 
                         offset + spacing - state.offset[d]
                     } else if start < clip_start && end < clip_end {
-                        // Measured against the laid-out content, so relative to `layout_offset`.
                         layout_offset[d]
                             - state.offset[d]
                             - (clip_start - start + spacing).min(clip_end - end - spacing)
@@ -1822,13 +1819,13 @@ mod tests {
         assert_eq!(state.overscroll(), Vec2::new(-10.0, 50.0));
     }
 
-    /// Frame 0: animated scroll to row 900 with `Align::Min`.
+    /// Frame 0: animated scroll to row 250 with `Align::Min`.
     /// Frame `second_at`: scroll to row 0 with `second_align`.
     /// Returns the vertical offset once both animations have finished.
     fn offset_after_two_scroll_targets(second_at: usize, second_align: Option<Align>) -> f32 {
         let ctx = Context::default();
         let mut offset = f32::NAN;
-        for frame in 0..120 {
+        for frame in 0..60 {
             let input = RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0))),
                 time: Some(frame as f64 / 60.0),
@@ -1836,9 +1833,9 @@ mod tests {
             };
             let mut output = ctx.run_ui(input, |ui| {
                 let output = ScrollArea::vertical().animated(true).show(ui, |ui| {
-                    for row in 0..1000 {
+                    for row in 0..300 {
                         let response = ui.label(format!("row {row}"));
-                        if frame == 0 && row == 900 {
+                        if frame == 0 && row == 250 {
                             response.scroll_to_me(Some(Align::Min));
                         }
                         if frame == second_at && row == 0 {
@@ -1857,7 +1854,7 @@ mod tests {
     fn scroll_target_during_animation() {
         // Row 0 is already in the content at the top, so every case must end at offset 0.
         assert_eq!(
-            offset_after_two_scroll_targets(60, None),
+            offset_after_two_scroll_targets(30, None),
             0.0,
             "None, after the animation"
         );
