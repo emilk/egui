@@ -499,7 +499,7 @@ impl fmt::Debug for Vec2 {
         if let Some(precision) = f.precision() {
             write!(f, "[{1:.0$} {2:.0$}]", precision, self.x, self.y)
         } else {
-            write!(f, "[{:.1} {:.1}]", self.x, self.y)
+            write!(f, "[{:?} {:?}]", self.x, self.y)
         }
     }
 }
@@ -525,6 +525,15 @@ mod test {
             let right = $right;
             assert!((left - right).abs() < 1e-6, "{} != {}", left, right);
         };
+    }
+
+    #[test]
+    fn test_debug_formatting() {
+        assert_eq!(alloc::format!("{:?}", vec2(0.01, -0.01)), "[0.01 -0.01]");
+        assert_eq!(
+            alloc::format!("{:.2?}", vec2(1.234, -5.678)),
+            "[1.23 -5.68]"
+        );
     }
 
     #[test]
