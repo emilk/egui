@@ -3,8 +3,8 @@
 use egui::accesskit::Role;
 use egui::os::OperatingSystem;
 use egui::{
-    Event, FullKey, Key, KeyCode, KeyEvent, KeyboardShortcut, Modifiers, NamedKey, PhysicalKey,
-    ShortcutKey,
+    Event, FullKey, Key, KeyCode, KeyEvent, KeyLocation, KeyboardShortcut, Modifiers, NamedKey,
+    PhysicalKey, ShortcutKey,
 };
 use egui_kittest::{Harness, kittest::Queryable as _};
 
@@ -147,12 +147,34 @@ fn triggers(
 }
 
 #[test]
+fn shortcut_can_name_the_key_with_or_without_shift() {
+    // US layout: `Shift+=` types `+`.
+    let plus = key("+", KeyCode::Equal).with_unmodified(Key::character("="));
+    assert!(triggers(CMD_SHIFT, &plus, CMD, "+"));
+    assert!(triggers(CMD_SHIFT, &plus, CMD_SHIFT, "="));
+    assert!(
+        !triggers(CMD_SHIFT, &plus, CMD, "="),
+        "Shift was needed to type `+`, so this is not `Cmd+=`"
+    );
+
+    // Japanese layout: `Shift+-` types `=`, so `Cmd+=` must not also be `Cmd+-`.
+    let equals = key("=", KeyCode::Minus).with_unmodified(Key::character("-"));
+    assert!(triggers(CMD_SHIFT, &equals, CMD, "="));
+    assert!(!triggers(CMD_SHIFT, &equals, CMD, "-"));
+
+    // Shift only changes the case of letters, so it is still ignored for them.
+    let s = key("s", KeyCode::KeyS).with_unmodified(Key::character("s"));
+    assert!(triggers(CMD_SHIFT, &s, CMD, "s"));
+    assert!(triggers(CMD_SHIFT, &s, CMD_SHIFT, "s"));
+}
+
+#[test]
 fn shortcut_can_name_the_us_layout_key_in_the_same_position() {
     // AZERTY: the `1` key types `&` without Shift.
-    let ampersand = key("&", KeyCode::Digit1);
+    let ampersand = key("&", KeyCode::Digit1).with_unmodified(Key::character("&"));
     assert!(triggers(CMD, &ampersand, CMD, "1"));
     assert!(triggers(CMD, &ampersand, CMD, "&"));
-    let one = key("1", KeyCode::Digit1);
+    let one = key("1", KeyCode::Digit1).with_unmodified(Key::character("&"));
     assert!(triggers(CMD_SHIFT, &one, CMD, "1"));
 
     // US International: the `` ` `` key is a dead key.
@@ -163,9 +185,58 @@ fn shortcut_can_name_the_us_layout_key_in_the_same_position() {
     assert!(triggers(CMD, &dead, CMD, "`"));
 
     // German: a shortcut can name `ö` itself, or the US key in its position.
-    let o_umlaut = key("ö", KeyCode::Semicolon);
+    let o_umlaut = key("ö", KeyCode::Semicolon).with_unmodified(Key::character("ö"));
     assert!(triggers(CMD, &o_umlaut, CMD, "ö"));
     assert!(triggers(CMD, &o_umlaut, CMD, ";"));
+}
+
+/// Web and mobile do not report the unmodified key, but shortcuts should work as on desktop.
+#[test]
+fn shortcuts_work_without_an_unmodified_key() {
+    // US layout: `Shift+=` types `+`.
+    let plus = key("+", KeyCode::Equal);
+    assert!(triggers(CMD_SHIFT, &plus, CMD, "+"));
+    assert!(triggers(CMD_SHIFT, &plus, CMD_SHIFT, "="));
+    assert!(!triggers(CMD_SHIFT, &plus, CMD, "="));
+
+    // US layout: `Shift+1` types `!`.
+    let exclamation = key("!", KeyCode::Digit1);
+    assert!(triggers(CMD_SHIFT, &exclamation, CMD, "!"));
+    assert!(triggers(CMD_SHIFT, &exclamation, CMD_SHIFT, "1"));
+    assert!(
+        !triggers(CMD_SHIFT, &exclamation, CMD, "1"),
+        "Shift was needed to type `!`, so this is not `Cmd+1`"
+    );
+
+    // AZERTY: `Shift+1` types `1`, which is what the US layout has there without Shift.
+    let one = key("1", KeyCode::Digit1);
+    assert!(triggers(CMD_SHIFT, &one, CMD, "1"));
+
+    // Russian layout: Shift only changes the case of letters, so it is still ignored for them.
+    let ya = key("Я", KeyCode::KeyZ);
+    assert!(triggers(CMD_SHIFT, &ya, CMD, "z"));
+    assert!(triggers(CMD_SHIFT, &ya, CMD_SHIFT, "z"));
+}
+
+#[test]
+fn numpad_shortcuts_follow_num_lock() {
+    // With Num Lock on, some platforms report `End` as the unmodified key of numpad `1`.
+    let numpad_1 = key("1", KeyCode::Numpad1)
+        .with_unmodified(NamedKey::End.into())
+        .with_location(KeyLocation::Numpad);
+    assert!(triggers(CMD, &numpad_1, CMD, "1"));
+    assert_eq!(numpad_1.shortcut_key(), ShortcutKey::simple("1"));
+    assert!(!numpad_1.matches_shortcut_key(&ShortcutKey::named(NamedKey::End)));
+
+    // With Num Lock off, the same key is `End`.
+    let numpad_end = FullKey::new(
+        NamedKey::End.into(),
+        Some(PhysicalKey::Code(KeyCode::Numpad1)),
+    )
+    .with_unmodified(NamedKey::End.into())
+    .with_location(KeyLocation::Numpad);
+    assert!(numpad_end.matches_shortcut_key(&ShortcutKey::named(NamedKey::End)));
+    assert!(!triggers(CMD, &numpad_end, CMD, "1"));
 }
 
 #[test]
@@ -183,7 +254,7 @@ fn matches_shortcut_rejects_extra_modifiers() {
         KeyboardShortcut::new(modifiers, ShortcutKey::new(Key::Character(key.into())))
     }
 
-    let s = key("S", KeyCode::KeyS);
+    let s = key("S", KeyCode::KeyS).with_unmodified(Key::character("s"));
     let cmd_shift_s = pressed(CMD_SHIFT, s.clone());
     assert!(cmd_shift_s.matches_shortcut(&shortcut(CMD_SHIFT, "s")));
     assert!(!cmd_shift_s.matches_shortcut(&shortcut(CMD, "s")));
@@ -194,6 +265,26 @@ fn matches_shortcut_rejects_extra_modifiers() {
     assert!(cmd_alt_s.matches_shortcut_logically(&shortcut(CMD, "s")));
 
     assert!(!pressed(CMD, s).matches_shortcut(&shortcut(CMD_SHIFT, "s")));
+
+    // Hebrew layout: Shift turns `ש` into `A`. For a letter, that is still an extra modifier.
+    let a = key("A", KeyCode::KeyA).with_unmodified(Key::character("ש"));
+    let cmd_shift_a = pressed(CMD_SHIFT, a);
+    assert!(cmd_shift_a.matches_shortcut(&shortcut(CMD_SHIFT, "a")));
+    assert!(!cmd_shift_a.matches_shortcut(&shortcut(CMD, "a")));
+    assert!(cmd_shift_a.matches_shortcut_logically(&shortcut(CMD, "a")));
+
+    // US layout: Shift is needed to type `+`, so it is not an extra modifier for `Cmd` + `"+"`.
+    let plus = key("+", KeyCode::Equal).with_unmodified(Key::character("="));
+    let cmd_plus = pressed(CMD_SHIFT, plus);
+    assert!(cmd_plus.matches_shortcut(&shortcut(CMD, "+")));
+    assert!(cmd_plus.matches_shortcut(&shortcut(CMD_SHIFT, "=")));
+    assert!(!cmd_plus.matches_shortcut(&shortcut(CMD, "=")));
+
+    // The same without an unmodified key (web, mobile).
+    let cmd_plus = pressed(CMD_SHIFT, key("+", KeyCode::Equal));
+    assert!(cmd_plus.matches_shortcut(&shortcut(CMD, "+")));
+    assert!(cmd_plus.matches_shortcut(&shortcut(CMD_SHIFT, "=")));
+    assert!(!cmd_plus.matches_shortcut(&shortcut(CMD, "=")));
 
     let arrow_left = KeyboardShortcut::new(Modifiers::NONE, NamedKey::ArrowLeft.into());
     assert!(pressed(Modifiers::NONE, NamedKey::ArrowLeft.into()).matches_shortcut(&arrow_left));

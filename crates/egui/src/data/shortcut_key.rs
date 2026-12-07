@@ -1,11 +1,12 @@
 use smol_str::StrExt as _;
 
-use crate::{Key, NamedKey, PhysicalKey, data::FullKey};
+use crate::{Key, KeyLocation, Modifiers, NamedKey, PhysicalKey, data::FullKey};
 
 /// A key used to match keyboard shortcuts.
 ///
-/// Character values are lowercased. A shortcut can match the logical key or,
-/// for some keys, the US QWERTY key at the same position.
+/// Character values are lowercased. A shortcut can match the logical key, the
+/// unmodified key, or, for some keys, the US QWERTY key at the same position.
+/// For example, `Shift+=` on a US layout can match `"+"` or `"="`.
 /// See [`Self::matches`] for how keys are matched,
 /// [`crate::KeyboardShortcut::matches`] for how modifiers are, and [`Key`] for
 /// platform differences.
@@ -71,7 +72,8 @@ impl ShortcutKey {
     /// - [`NamedKey::Dead`] and [`NamedKey::Unidentified`]
     ///   (e.g. the `` ` `` key on a US International layout).
     ///
-    /// The result is lowercased.
+    /// The result is lowercased. Modifiers can affect the logical key (see [`Key`]),
+    /// which is why [`Self::from_full_key`] prefers [`FullKey::unmodified`].
     ///
     /// ```
     /// # use egui::{Key, KeyCode, NamedKey, PhysicalKey, ShortcutKey};
@@ -113,21 +115,61 @@ impl ShortcutKey {
 
     /// The layout-independent shortcut key for a pressed key.
     ///
-    /// Uses [`Self::from_logical_and_physical`] on [`FullKey::logical`].
-    /// See [`Self::matches`] for the other keys a press can match.
+    /// Uses [`Self::from_logical_and_physical`] on [`FullKey::unmodified`] if known, or
+    /// [`FullKey::logical`] otherwise. See [`Self::matches`] for the other keys a press can match.
+    ///
+    /// Numpad keys always use [`FullKey::logical`], so that shortcuts follow Num Lock.
     pub fn from_full_key(key: &FullKey) -> Self {
-        Self::from_logical_and_physical(&key.logical, key.physical)
+        Self::from_logical_and_physical(
+            unmodified_for_shortcuts(key).unwrap_or(&key.logical),
+            key.physical,
+        )
     }
 
     /// Whether this is the given key, ignoring modifiers.
     ///
     /// Matches any of:
-    /// - [`FullKey::logical`], ignoring case.
+    /// - [`FullKey::logical`], e.g. `"+"` for `Shift+=` on a US layout.
+    /// - [`FullKey::unmodified`], e.g. `"="` for `Shift+=`.
     /// - [`Self::from_full_key`], e.g. `";"` for `"ö"` on a German layout.
     ///
     /// Use [`crate::KeyboardShortcut::matches`] to also check modifiers.
     pub fn matches(&self, key: &FullKey) -> bool {
-        *self == Self::new(key.logical.clone()) || *self == Self::from_full_key(key)
+        *self == Self::new(key.logical.clone())
+            || unmodified_for_shortcuts(key)
+                .is_some_and(|unmodified| *self == Self::new(unmodified.clone()))
+            || *self == Self::from_full_key(key)
+    }
+
+    /// The key without Shift applied, if it is known or can be guessed.
+    ///
+    /// Used by [`crate::KeyboardShortcut::matches`] to tell whether Shift changed the key.
+    pub(crate) fn unshifted(key: &FullKey, modifiers: Modifiers) -> Option<Self> {
+        if let Some(unmodified) = unmodified_for_shortcuts(key) {
+            return Some(Self::new(unmodified.clone()));
+        }
+        if key.location == KeyLocation::Numpad {
+            return None; // See `unmodified_for_shortcuts`.
+        }
+
+        // The platform did not report the unmodified key, so guess what Shift changed.
+        if !modifiers.shift {
+            return None;
+        }
+        let Key::Character(character) = &key.logical else {
+            return None;
+        };
+        if is_letter(character) {
+            return None; // Shift only changes the case of letters.
+        }
+        let us_character = key.physical?.us_layout_character()?;
+        // Safe to directly construct, since us_layout_character always returns lowercase.
+        Some(Self(Key::character(us_character)))
+    }
+
+    /// Is this a letter, rather than e.g. a digit, a symbol or a named key?
+    pub(crate) fn is_letter(&self) -> bool {
+        matches!(&self.0, Key::Character(character) if is_letter(character))
     }
 }
 
@@ -135,4 +177,20 @@ impl From<NamedKey> for ShortcutKey {
     fn from(value: NamedKey) -> Self {
         Self::named(value)
     }
+}
+
+/// [`FullKey::unmodified`], unless this is a numpad key.
+///
+/// Num Lock decides what a numpad key is, but some platforms treat it as a modifier,
+/// so the unmodified key of `1` can be `End`. A shortcut on `End` must not match that.
+fn unmodified_for_shortcuts(key: &FullKey) -> Option<&Key> {
+    if key.location == KeyLocation::Numpad {
+        None
+    } else {
+        key.unmodified.as_ref()
+    }
+}
+
+fn is_letter(character: &str) -> bool {
+    character.chars().any(char::is_alphabetic)
 }
