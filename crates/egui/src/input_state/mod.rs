@@ -3,7 +3,7 @@ mod wheel_state;
 
 use crate::{
     MouseWheelSource, SafeAreaInsets,
-    data::input::KeyEvent,
+    data::{FullKey, input::KeyEvent},
     emath::{NumExt as _, Pos2, Rect, Vec2, vec2},
     util::History,
 };
@@ -16,7 +16,6 @@ use crate::{
 };
 use alloc::collections::BTreeMap;
 use core::time::Duration;
-use std::collections::HashSet;
 
 pub use crate::Key;
 pub use touch_state::MultiTouchInfo;
@@ -318,10 +317,14 @@ pub struct InputState {
     /// Which modifier keys are down at the start of the frame?
     pub modifiers: Modifiers,
 
-    /// The keys that are currently being held down.
+    /// The keys that are currently being held down, in the order they were pressed.
     ///
     /// Keys released this frame are NOT considered down.
-    pub keys_down: HashSet<Key>,
+    ///
+    /// Each entry retains the logical key from its initial press, even if modifiers change.
+    /// Releases are paired with presses via [`FullKey::is_same_key`], using physical keys when
+    /// both are available.
+    pub keys_down: Vec<FullKey>,
 
     /// In-order events received this frame
     pub events: Vec<Event>,
@@ -406,11 +409,16 @@ impl InputState {
                     repeat,
                     ..
                 }) => {
+                    let held = keys_down.iter().position(|held| held.is_same_key(key));
                     if *pressed {
-                        let first_press = keys_down.insert(key.logical);
-                        *repeat = !first_press;
-                    } else {
-                        keys_down.remove(&key.logical);
+                        *repeat = held.is_some();
+                        if held.is_none() {
+                            keys_down.push(key.clone());
+                        }
+                    } else if let Some(held) = held {
+                        // Report the release with the key as it was pressed,
+                        // in case the logical key changed in between (e.g. `Shift` was pressed).
+                        *key = keys_down.remove(held);
                     }
                 }
                 Event::MouseWheel {
@@ -787,11 +795,16 @@ impl InputState {
     /// Is the given key currently held down?
     ///
     /// Keys released this frame are NOT considered down.
+    ///
+    /// Matching uses the key recorded at the initial press, not the current modifier state.
     pub fn key_down(&self, desired_key: Key) -> bool {
-        self.keys_down.contains(&desired_key)
+        self.keys_down.iter().any(|key| *key == desired_key)
     }
 
     /// Was the given key released this frame?
+    ///
+    /// When a release matches a held key, its key is replaced by the key recorded at the
+    /// initial press. See [`FullKey::is_same_key`] for how releases are paired with presses.
     pub fn key_released(&self, desired_key: Key) -> bool {
         self.events.iter().any(|event| {
             matches!(
