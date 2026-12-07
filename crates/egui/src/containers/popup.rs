@@ -29,6 +29,9 @@ pub enum PopupAnchor {
     Pointer,
 
     /// Remember the mouse position and show the popup relative to that (like a context menu).
+    ///
+    /// Use [`Popup::open_memory`] with `SetOpenCommand::Bool(true)` when opening
+    /// the popup to record the pointer position. See [`Popup::at_pointer_fixed`] for an example.
     PointerFixed,
 
     /// Show the popup relative to a specific position.
@@ -342,8 +345,26 @@ impl<'a> Popup<'a> {
         self
     }
 
-    /// Remember the pointer position at the time of opening the popup, and show the popup
-    /// relative to that.
+    /// Remember the pointer position when opening the popup with [`Self::open_memory`] and
+    /// `SetOpenCommand::Bool(true)`, and show the popup relative to that.
+    ///
+    /// Opening the popup in any other way does not record a pointer position.
+    ///
+    /// ```
+    /// # egui::__run_test_ui(|ui| {
+    /// let response = ui.button("Right-click me");
+    /// egui::Popup::from_response(&response)
+    ///     .at_pointer_fixed()
+    ///     .open_memory(
+    ///         response
+    ///             .secondary_clicked()
+    ///             .then_some(egui::SetOpenCommand::Bool(true)),
+    ///     )
+    ///     .show(|ui| {
+    ///         ui.label("Popup contents");
+    ///     });
+    /// # });
+    /// ```
     #[inline]
     pub fn at_pointer_fixed(mut self) -> Self {
         self.anchor = PopupAnchor::PointerFixed;
