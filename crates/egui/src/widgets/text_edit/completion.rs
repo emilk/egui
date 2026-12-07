@@ -431,12 +431,12 @@ fn consume_unmodified_key(input: &mut InputState, key: Key) -> usize {
     input.events.retain(|event| {
         let is_match = matches!(
             event,
-            Event::Key {
+            Event::Key(crate::KeyEvent {
                 key: event_key,
                 modifiers,
                 pressed: true,
                 ..
-            } if *event_key == key && modifiers.is_none()
+            }) if *event_key == key && modifiers.is_none()
         );
         count += usize::from(is_match);
         !is_match
