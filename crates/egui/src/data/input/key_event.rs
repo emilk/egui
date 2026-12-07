@@ -1,4 +1,4 @@
-use crate::{Modifiers, data::FullKey};
+use crate::{KeyboardShortcut, Modifiers, data::FullKey};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Deserialize, serde::Serialize))]
@@ -20,4 +20,23 @@ pub struct KeyEvent {
 
     /// The state of the modifier keys at the time of the event.
     pub modifiers: Modifiers,
+}
+
+impl KeyEvent {
+    /// Whether this event is exactly the given shortcut: the key matches,
+    /// and no modifiers other than the shortcut's are held.
+    ///
+    /// See [`KeyboardShortcut::matches`] for the matching rules.
+    #[inline]
+    pub fn matches_shortcut(&self, shortcut: &KeyboardShortcut) -> bool {
+        shortcut.matches(&self.key, self.modifiers)
+    }
+
+    /// Like [`Self::matches_shortcut`], but ignores extra Shift and Alt modifiers.
+    ///
+    /// See [`KeyboardShortcut::matches_logically`] for the matching rules.
+    #[inline]
+    pub fn matches_shortcut_logically(&self, shortcut: &KeyboardShortcut) -> bool {
+        shortcut.matches_logically(&self.key, self.modifiers)
+    }
 }
