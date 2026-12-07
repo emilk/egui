@@ -2,7 +2,7 @@ use jiff::civil::{Date, Weekday};
 
 use egui::{Align, Button, Color32, ComboBox, Direction, Id, Layout, RichText, Ui, Vec2};
 
-use super::{button::DatePickerButtonState, month_data};
+use super::{button::DatePickerButtonState, month_data, weekday_headers};
 
 use crate::{Column, Size, StripBuilder, TableBuilder};
 
@@ -32,6 +32,7 @@ pub(crate) struct DatePickerPopup<'a> {
     pub calendar: bool,
     pub calendar_week: bool,
     pub highlight_weekends: bool,
+    pub first_weekday: Weekday,
     pub start_end_years: Option<core::ops::RangeInclusive<i16>>,
     pub reverse_years: bool,
     pub year_scroll_to: Option<i16>,
@@ -54,7 +55,7 @@ impl DatePickerPopup<'_> {
             ui.data_mut(|data| data.insert_persisted(id, popup_state.clone()));
         }
 
-        let weeks = month_data(popup_state.year, popup_state.month);
+        let weeks = month_data(popup_state.year, popup_state.month, self.first_weekday);
         let (mut close, mut saved) = (false, false);
         let height = 20.0;
         let spacing = 2.0;
@@ -299,7 +300,7 @@ impl DatePickerPopup<'_> {
                                 }
 
                                 //TODO(elwerene): Locale
-                                for name in ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"] {
+                                for name in weekday_headers(self.first_weekday) {
                                     header.col(|ui| {
                                         ui.with_layout(
                                             Layout::centered_and_justified(Direction::TopDown),
