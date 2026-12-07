@@ -189,6 +189,16 @@ pub fn translate_code(code: &str) -> Option<egui::PhysicalKey> {
     }
 }
 
+/// Translate a [`KeyboardEvent.location`](https://developer.mozilla.org/en-US/docs/Web/API/KeyboardEvent/location).
+pub fn translate_location(location: u32) -> egui::KeyLocation {
+    match location {
+        web_sys::KeyboardEvent::DOM_KEY_LOCATION_LEFT => egui::KeyLocation::Left,
+        web_sys::KeyboardEvent::DOM_KEY_LOCATION_RIGHT => egui::KeyLocation::Right,
+        web_sys::KeyboardEvent::DOM_KEY_LOCATION_NUMPAD => egui::KeyLocation::Numpad,
+        _ => egui::KeyLocation::Standard,
+    }
+}
+
 pub fn modifiers_from_kb_event(event: &web_sys::KeyboardEvent) -> egui::Modifiers {
     egui::Modifiers {
         alt: event.alt_key(),

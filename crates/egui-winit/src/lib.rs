@@ -1109,8 +1109,8 @@ impl State {
 
             state,
 
-            location: _, // e.g. is it on the numpad?
-            repeat: _,   // egui will figure this out for us
+            location,
+            repeat: _, // egui will figure this out for us
             ..
         } = event;
 
@@ -1129,7 +1129,11 @@ impl State {
             physical_key
         );
 
-        let key = egui::FullKey::new(logical_key, physical_key);
+        let key = egui::FullKey {
+            logical: logical_key,
+            physical: physical_key,
+            location: key_location_from_winit(*location),
+        };
         if key.is_identified() {
             if pressed && self.clipboard_shortcuts {
                 // On non-Latin layouts, clipboard shortcuts use the physical keys
@@ -1585,6 +1589,15 @@ fn translate_mouse_button(button: winit::event::MouseButton) -> Option<egui::Poi
         winit::event::MouseButton::Back => Some(egui::PointerButton::Extra1),
         winit::event::MouseButton::Forward => Some(egui::PointerButton::Extra2),
         winit::event::MouseButton::Other(_) => None,
+    }
+}
+
+fn key_location_from_winit(location: winit::keyboard::KeyLocation) -> egui::KeyLocation {
+    match location {
+        winit::keyboard::KeyLocation::Standard => egui::KeyLocation::Standard,
+        winit::keyboard::KeyLocation::Left => egui::KeyLocation::Left,
+        winit::keyboard::KeyLocation::Right => egui::KeyLocation::Right,
+        winit::keyboard::KeyLocation::Numpad => egui::KeyLocation::Numpad,
     }
 }
 

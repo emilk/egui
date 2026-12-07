@@ -4,7 +4,7 @@ use super::{
     AppRunner, Closure, DEBUG_RESIZE, JsCast as _, JsValue, WebRunner, button_from_mouse_event,
     location_hash, modifiers_from_kb_event, modifiers_from_mouse_event, modifiers_from_wheel_event,
     native_pixels_per_point, pos_from_mouse_event, prefers_color_scheme, primary_touch_pos,
-    push_touches, text_from_keyboard_event, translate_code, translate_key,
+    push_touches, text_from_keyboard_event, translate_code, translate_key, translate_location,
 };
 
 use js_sys::Reflect;
@@ -215,7 +215,8 @@ pub(crate) fn on_keydown(event: web_sys::KeyboardEvent, runner: &mut AppRunner) 
     let key = egui::FullKey::new(
         translate_key(&event.key()).unwrap_or(egui::Key::Named(egui::NamedKey::Unidentified)),
         translate_code(&event.code()),
-    );
+    )
+    .with_location(translate_location(event.location()));
 
     if key.is_identified() {
         let shortcut_key = key.shortcut_key();
@@ -315,7 +316,8 @@ pub(crate) fn on_keyup(event: web_sys::KeyboardEvent, runner: &mut AppRunner) {
     let key = egui::FullKey::new(
         translate_key(&event.key()).unwrap_or(egui::Key::Named(egui::NamedKey::Unidentified)),
         translate_code(&event.code()),
-    );
+    )
+    .with_location(translate_location(event.location()));
 
     if key.is_identified() {
         let egui_event = egui::Event::Key(egui::KeyEvent {
