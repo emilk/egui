@@ -1,3 +1,5 @@
+pub use keyboard_types::Location as KeyLocation;
+
 use crate::{Key, NamedKey, PhysicalKey, ShortcutKey};
 
 /// A key's logical and, if known, physical identity.
@@ -22,17 +24,36 @@ pub struct FullKey {
     /// It can be useful for things like games, where e.g. the physical location of WASD on
     /// QWERTY should always map to movement, even if the user is using Dvorak or AZERTY.
     pub physical: Option<PhysicalKey>,
+
+    /// Where the key is on the keyboard.
+    ///
+    /// This tells apart keys with the same logical key, e.g. the left and right Shift keys,
+    /// or `1` on the digit row and on the numpad.
+    ///
+    /// [`KeyLocation::Standard`] if the key only exists in one place,
+    /// or if the integration can't tell.
+    pub location: KeyLocation,
 }
 
 impl FullKey {
     #[inline]
     pub fn new(logical: Key, physical: Option<PhysicalKey>) -> Self {
-        Self { logical, physical }
+        Self {
+            logical,
+            physical,
+            location: KeyLocation::Standard,
+        }
     }
 
     #[inline]
     pub fn with_physical(mut self, physical: PhysicalKey) -> Self {
         self.physical = Some(physical);
+        self
+    }
+
+    #[inline]
+    pub fn with_location(mut self, location: KeyLocation) -> Self {
+        self.location = location;
         self
     }
 
