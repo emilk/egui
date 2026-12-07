@@ -596,13 +596,13 @@ impl Focus {
 
         for event in &new_input.events {
             if !event_filter.matches(event)
-                && let crate::Event::Key {
+                && let crate::Event::Key(crate::KeyEvent {
                     key,
                     pressed: true,
                     modifiers,
                     ..
-                } = event
-                && let Some(cardinality) = match key {
+                }) = event
+                && let Some(cardinality) = match key.logical {
                     crate::Key::ArrowUp if !modifiers.any() => Some(FocusDirection::Up),
                     crate::Key::ArrowRight if !modifiers.any() => Some(FocusDirection::Right),
                     crate::Key::ArrowDown if !modifiers.any() => Some(FocusDirection::Down),
