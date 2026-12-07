@@ -704,7 +704,8 @@ impl<'a, State> Harness<'a, State> {
 
     /// Press a key, without releasing it.
     ///
-    /// Accepts a [`egui::Key`], or an [`egui::FullKey`] to also specify the physical key.
+    /// Accepts a [`Key`], [`egui::NamedKey`], or an [`egui::FullKey`] to also specify the physical key,
+    /// e.g. `FullKey::new(Key::character("я"), Some(PhysicalKey::Code(KeyCode::KeyZ)))` for a Russian layout.
     pub fn key_down(&self, key: impl Into<egui::FullKey>) {
         self.event(egui::Event::Key(egui::KeyEvent {
             key: key.into(),
@@ -750,11 +751,11 @@ impl<'a, State> Harness<'a, State> {
 
     /// Press the given keys in combination.
     ///
-    /// For e.g. `Key::A` + `Key::B` this would generate:
-    /// - Press `A`
-    /// - Press `B`
-    /// - Release `B`
-    /// - Release `A`
+    /// For e.g. `Key::character("a")` + `Key::character("b")` this would generate:
+    /// - Press `a`
+    /// - Press `b`
+    /// - Release `b`
+    /// - Release `a`
     pub fn key_combination(&self, keys: &[impl Clone + Into<egui::FullKey>]) {
         for key in keys {
             self.key_down(key.clone());
@@ -766,12 +767,12 @@ impl<'a, State> Harness<'a, State> {
 
     /// Press the given keys in combination, with modifiers.
     ///
-    /// For e.g. [`Modifiers::COMMAND`] + `Key::A` + `Key::B` this would generate:
+    /// For e.g. [`Modifiers::COMMAND`] + `Key::character("a")` + `Key::character("b")` this would generate:
     /// - Press [`Modifiers::COMMAND`]
-    /// - Press `A`
-    /// - Press `B`
-    /// - Release `B`
-    /// - Release `A`
+    /// - Press `a`
+    /// - Press `b`
+    /// - Release `b`
+    /// - Release `a`
     /// - Release [`Modifiers::COMMAND`]
     pub fn key_combination_modifiers(
         &self,

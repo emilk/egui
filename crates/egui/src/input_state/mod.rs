@@ -322,7 +322,7 @@ pub struct InputState {
     ///
     /// Each entry retains the logical key from its initial press, even if modifiers change.
     /// Releases are paired with presses via [`FullKey::is_same_key`], using physical keys when
-    /// both are available.
+    /// both are available. See [`crate::Key`] for platform differences in logical keys.
     pub keys_down: Vec<FullKey>,
 
     /// In-order events received this frame
@@ -712,8 +712,11 @@ impl InputState {
     /// Includes key-repeat events.
     ///
     /// The key variant determines how each press is matched:
-    /// - [`KeyVariant::Logical`] compares logical keys.
+    /// - [`KeyVariant::Logical`] compares logical keys exactly, including character case.
     /// - [`KeyVariant::Physical`] compares physical keys when available.
+    /// - [`KeyVariant::Shortcut`] uses [`KeyboardShortcut::matches_logically`].
+    ///
+    /// Logical keys may depend on modifiers and platform; see [`crate::Key`].
     ///
     /// This uses [`Modifiers::matches_logically`] to match modifiers,
     /// meaning extra Shift and Alt modifiers are ignored.
@@ -729,15 +732,17 @@ impl InputState {
         let mut count = 0usize;
 
         self.events.retain(|event| {
-            let is_match = matches!(
-                event,
-                Event::Key(KeyEvent {
-                    key: ev_key,
-                    modifiers: ev_mods,
-                    pressed: true,
-                    ..
-                }) if key.equivalent(ev_key) && ev_mods.matches_logically(modifiers)
-            );
+            let is_match = match event {
+                Event::Key(event @ KeyEvent { pressed: true, .. }) => match &key {
+                    KeyVariant::Shortcut(shortcut_key) => event.matches_shortcut_logically(
+                        &KeyboardShortcut::new(modifiers, shortcut_key.clone()),
+                    ),
+                    key => {
+                        event.modifiers.matches_logically(modifiers) && key.equivalent(&event.key)
+                    }
+                },
+                _ => false,
+            };
 
             count += is_match as usize;
 
@@ -765,6 +770,7 @@ impl InputState {
     /// Check if the given shortcut has been pressed.
     ///
     /// If so, `true` is returned and the key pressed is consumed, so that this will only return `true` once.
+    /// See [`KeyboardShortcut::matches_logically`] for matching rules.
     ///
     /// This uses [`Modifiers::matches_logically`] to match modifiers,
     /// meaning extra Shift and Alt modifiers are ignored.
@@ -772,11 +778,7 @@ impl InputState {
     /// i.e. check for `Cmd-Shift-S` ("Save as…") before `Cmd-S` ("Save"),
     /// so that a user pressing `Cmd-Shift-S` won't trigger the wrong command!
     pub fn consume_shortcut(&mut self, shortcut: &KeyboardShortcut) -> bool {
-        let KeyboardShortcut {
-            modifiers,
-            logical_key,
-        } = *shortcut;
-        self.consume_key(modifiers, logical_key)
+        self.consume_key(shortcut.modifiers, shortcut.shortcut_key.clone())
     }
 
     /// Was the given key pressed this frame?
@@ -798,7 +800,7 @@ impl InputState {
             .filter(|event| {
                 matches!(
                     event,
-                    Event::Key(KeyEvent { key, pressed: true, .. })
+                    Event::Key (KeyEvent{ key, pressed: true, .. })
                     if desired_key.equivalent(key)
                 )
             })
@@ -810,7 +812,8 @@ impl InputState {
     /// Keys released this frame are NOT considered down.
     ///
     /// Matching uses the key recorded at the initial press, not the current modifier state.
-    /// See [`Self::count_and_consume_key`] for key matching.
+    /// See [`Self::count_and_consume_key`] for key matching and [`crate::Key`] for platform
+    /// differences in logical keys.
     pub fn key_down(&self, desired_key: impl Into<KeyVariant>) -> bool {
         let desired_key = desired_key.into();
         self.keys_down.iter().any(|key| desired_key.equivalent(key))
@@ -825,7 +828,7 @@ impl InputState {
         self.events.iter().any(|event| {
             matches!(
                 event,
-                Event::Key(KeyEvent {
+                Event::Key (KeyEvent{
                     key,
                     pressed: false,
                     ..

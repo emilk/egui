@@ -1,16 +1,24 @@
-use crate::{FullKey, Key, PhysicalKey};
+use crate::{FullKey, Key, NamedKey, PhysicalKey, ShortcutKey};
 
 /// The different ways to refer to a key, e.g. in [`crate::InputState::key_pressed`].
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Deserialize, serde::Serialize))]
 pub enum KeyVariant {
-    /// The logical key, heeding the active keymap. See [`FullKey::logical`].
+    /// The key as typed, compared exactly.
+    ///
+    /// This includes the effect of Shift and Caps Lock:
+    /// `Key::character("a")` does not match a press that types `A`.
     Logical(Key),
 
     /// The position of the key on the keyboard, independent of layout and modifiers.
     ///
     /// Never matches a key that the platform reports without a physical key.
     Physical(PhysicalKey),
+
+    /// The key independent of Shift and Caps Lock, with fallbacks for non-Latin layouts.
+    ///
+    /// See [`ShortcutKey::matches`].
+    Shortcut(ShortcutKey),
 }
 
 impl KeyVariant {
@@ -19,6 +27,7 @@ impl KeyVariant {
             Self::Logical(logical) => *logical == key.logical,
             Self::Physical(a) if let Some(b) = &key.physical => a == b,
             Self::Physical(_) => false,
+            Self::Shortcut(shortcut) => key.matches_shortcut_key(shortcut),
         }
     }
 }
@@ -29,8 +38,20 @@ impl From<Key> for KeyVariant {
     }
 }
 
+impl From<NamedKey> for KeyVariant {
+    fn from(value: NamedKey) -> Self {
+        Self::Logical(value.into())
+    }
+}
+
 impl From<PhysicalKey> for KeyVariant {
     fn from(value: PhysicalKey) -> Self {
         Self::Physical(value)
+    }
+}
+
+impl From<ShortcutKey> for KeyVariant {
+    fn from(value: ShortcutKey) -> Self {
+        Self::Shortcut(value)
     }
 }
