@@ -1541,7 +1541,11 @@ impl Ui {
         self.placer.cursor()
     }
 
-    pub(crate) fn set_cursor(&mut self, cursor: Rect) {
+    /// Set the cursor, which controls where the next widget will be placed.
+    ///
+    /// This is a low-level function for implementing custom layouts.
+    /// See [`Ui::cursor`] for the meaning of the cursor rectangle.
+    pub fn set_cursor(&mut self, cursor: Rect) {
         self.placer.set_cursor(cursor);
     }
 
