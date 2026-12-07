@@ -1,17 +1,19 @@
-use crate::{Key, PhysicalKey};
+use crate::{Key, NamedKey, PhysicalKey, ShortcutKey};
 
 /// A key's logical and, if known, physical identity.
 ///
-/// Comparing a [`FullKey`] with a [`Key`] compares only the logical key.
+/// Comparing a [`FullKey`] with a [`Key`] or [`NamedKey`] compares only the logical key.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Deserialize, serde::Serialize))]
 pub struct FullKey {
-    /// Most of the time, it's the logical key, heeding the active keymap -- for instance, if the user has Dvorak
+    /// The logical key, heeding the active keymap -- for instance, if the user has a Dvorak
     /// keyboard layout, it will be taken into account.
     ///
-    /// If it's impossible to determine the logical key on desktop platforms (say, in case of non-Latin letters),
-    /// this falls back to the value of the corresponding physical key. This is necessary for proper work of
-    /// standard shortcuts that only respond to Latin-based bindings (such as `Ctrl` + `V`).
+    /// Includes modifiers: on a US layout, `Shift+1` is `"!"` and `Shift+A` is `"A"`.
+    /// See [`Key`] for details.
+    ///
+    /// [`NamedKey::Unidentified`] if the integration couldn't determine the logical key
+    /// (but it may still know the [`Self::physical`] key).
     pub logical: Key,
 
     /// The physical key, corresponding to the actual position on the keyboard.
@@ -34,17 +36,49 @@ impl FullKey {
         self
     }
 
+    /// Is anything known about this key, i.e. is either the logical key not
+    /// [`NamedKey::Unidentified`], or the physical key known?
+    ///
+    /// Integrations should only send key events for identified keys.
+    #[inline]
+    pub fn is_identified(&self) -> bool {
+        self.logical != NamedKey::Unidentified || self.physical.is_some()
+    }
+
+    /// The key to use for layout-independent shortcut matching.
+    ///
+    /// See [`ShortcutKey::from_full_key`].
+    #[inline]
+    pub fn shortcut_key(&self) -> ShortcutKey {
+        ShortcutKey::from_full_key(self)
+    }
+
+    /// Whether `shortcut_key` matches this key, ignoring modifiers.
+    ///
+    /// See [`ShortcutKey::matches`].
+    #[inline]
+    pub fn matches_shortcut_key(&self, shortcut_key: &ShortcutKey) -> bool {
+        shortcut_key.matches(self)
+    }
+
     /// Whether these keys refer to the same keyboard key.
     ///
-    /// Compares physical keys if both are known; otherwise compares logical keys.
-    /// egui uses this to pair releases with presses when the logical key changes,
-    /// for example when Shift changes a number into a symbol.
-    /// Without a physical key, such changes cannot be matched.
+    /// Compares physical keys if both are known; otherwise compares logical keys,
+    /// ignoring letter case. egui uses this to pair releases with presses when the
+    /// logical key changes, for example when Shift changes a number into a symbol.
+    /// Without a physical key, changes other than letter case cannot be matched.
     #[inline]
     pub fn is_same_key(&self, other: &Self) -> bool {
         match (self.physical, other.physical) {
             (Some(a), Some(b)) => a == b,
-            _ => self.logical == other.logical,
+            _ => match (&self.logical, &other.logical) {
+                // Shift and Caps Lock change the case of a letter key, but not which key it is.
+                (Key::Character(a), Key::Character(b)) => a
+                    .chars()
+                    .flat_map(char::to_lowercase)
+                    .eq(b.chars().flat_map(char::to_lowercase)),
+                (a, b) => a == b,
+            },
         }
     }
 }
@@ -55,8 +89,20 @@ impl PartialEq<Key> for FullKey {
     }
 }
 
+impl PartialEq<NamedKey> for FullKey {
+    fn eq(&self, other: &NamedKey) -> bool {
+        self.logical == *other
+    }
+}
+
 impl From<Key> for FullKey {
     fn from(logical: Key) -> Self {
         Self::new(logical, None)
+    }
+}
+
+impl From<NamedKey> for FullKey {
+    fn from(logical: NamedKey) -> Self {
+        Key::Named(logical).into()
     }
 }
