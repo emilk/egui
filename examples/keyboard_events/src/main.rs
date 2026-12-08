@@ -2,7 +2,7 @@
 #![expect(rustdoc::missing_crate_level_docs)] // it's an example
 
 use eframe::egui;
-use egui::{Key, ScrollArea};
+use egui::{ScrollArea, ShortcutKey};
 
 fn main() -> eframe::Result {
     env_logger::init(); // Log to stderr (if you run with `RUST_LOG=debug`).
@@ -33,14 +33,16 @@ impl eframe::App for Content {
                     ui.label(&self.text);
                 });
 
-            if ui.input(|i| i.key_pressed(Key::A)) {
+            // A shortcut key matches the A key whether or not Shift or Caps Lock is active.
+            // `Key::character("a")` would only match a lowercase "a".
+            if ui.input(|i| i.key_pressed(ShortcutKey::simple("a"))) {
                 self.text.push_str("\nPressed");
             }
-            if ui.input(|i| i.key_down(Key::A)) {
+            if ui.input(|i| i.key_down(ShortcutKey::simple("a"))) {
                 self.text.push_str("\nHeld");
                 ui.request_repaint(); // make sure we note the holding.
             }
-            if ui.input(|i| i.key_released(Key::A)) {
+            if ui.input(|i| i.key_released(ShortcutKey::simple("a"))) {
                 self.text.push_str("\nReleased");
             }
         });
