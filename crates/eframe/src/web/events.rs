@@ -329,10 +329,9 @@ pub(crate) fn on_keyup(event: web_sys::KeyboardEvent, runner: &mut AppRunner) {
 
         let keys_down = runner.egui_ctx().input(|i| i.keys_down.clone());
 
-        #[expect(clippy::iter_over_hash_type)]
         for key in keys_down {
             let egui_event = egui::Event::Key(egui::KeyEvent {
-                key: key.into(),
+                key,
                 pressed: false,
                 repeat: false,
                 modifiers,
