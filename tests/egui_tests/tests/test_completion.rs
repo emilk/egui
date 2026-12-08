@@ -349,13 +349,12 @@ fn popup_grows_when_suggestions_are_added() {
     harness.key_press(Key::Backspace);
     harness.run();
     // Check the frame in which the suggestions are added, so the popup doesn't blink:
-    harness.event(egui::Event::Key {
-        key: Key::Backspace,
-        physical_key: None,
+    harness.event(egui::Event::Key(egui::KeyEvent {
+        key: Key::Backspace.into(),
         pressed: true,
         repeat: false,
         modifiers: Modifiers::NONE,
-    });
+    }));
     harness.step();
     assert_eq!(harness.state().text, "/");
     assert_eq!(popup_height(&harness), all_commands_height);

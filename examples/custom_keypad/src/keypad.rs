@@ -33,26 +33,24 @@ impl State {
     fn queue_char(&mut self, c: char) {
         let events = self.events.get_or_insert(vec![]);
         if let Some(key) = egui::Key::from_name(&c.to_string()) {
-            events.push(egui::Event::Key {
-                key,
-                physical_key: None,
+            events.push(egui::Event::Key(egui::KeyEvent {
+                key: key.into(),
                 pressed: true,
                 repeat: false,
                 modifiers: Default::default(),
-            });
+            }));
         }
         events.push(egui::Event::Text(c.to_string()));
     }
 
     fn queue_key(&mut self, key: egui::Key) {
         let events = self.events.get_or_insert(vec![]);
-        events.push(egui::Event::Key {
-            key,
-            physical_key: None,
+        events.push(egui::Event::Key(egui::KeyEvent {
+            key: key.into(),
             pressed: true,
             repeat: false,
             modifiers: Default::default(),
-        });
+        }));
     }
 }
 
