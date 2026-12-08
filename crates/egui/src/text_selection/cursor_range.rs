@@ -1,6 +1,6 @@
 use epaint::{Galley, text::CharIndex, text::cursor::CCursor};
 
-use crate::{Event, Id, Key, Modifiers, os::OperatingSystem};
+use crate::{Event, Id, Key, KeyEvent, KeyboardShortcut, Modifiers, os::OperatingSystem};
 
 use super::text_cursor_state::{ccursor_next_word, ccursor_previous_word, slice_char_range};
 
@@ -111,65 +111,27 @@ impl CCursorRange {
     /// Check for key presses that are moving the cursor.
     ///
     /// Returns `true` if we did mutate `self`.
-    pub fn on_key_press(
-        &mut self,
-        os: OperatingSystem,
-        galley: &Galley,
-        modifiers: &Modifiers,
-        key: Key,
-    ) -> bool {
-        match key {
-            Key::A if modifiers.command => {
-                *self = Self::select_all(galley);
-                true
-            }
-
-            Key::ArrowLeft | Key::ArrowRight if modifiers.is_none() && !self.is_empty() => {
-                if key == Key::ArrowLeft {
-                    *self = Self::one(self.sorted_cursors()[0]);
-                } else {
-                    *self = Self::one(self.sorted_cursors()[1]);
-                }
-                true
-            }
-
-            Key::ArrowLeft
-            | Key::ArrowRight
-            | Key::ArrowUp
-            | Key::ArrowDown
-            | Key::Home
-            | Key::End => {
-                move_single_cursor(
-                    os,
-                    &mut self.primary,
-                    &mut self.h_pos,
-                    galley,
-                    key,
-                    modifiers,
-                );
-                if !modifiers.shift {
-                    self.secondary = self.primary;
-                }
-                true
-            }
-
-            Key::P | Key::N | Key::B | Key::F | Key::A | Key::E
-                if os == OperatingSystem::Mac && modifiers.ctrl && !modifiers.shift =>
-            {
-                move_single_cursor(
-                    os,
-                    &mut self.primary,
-                    &mut self.h_pos,
-                    galley,
-                    key,
-                    modifiers,
-                );
-                self.secondary = self.primary;
-                true
-            }
-
-            _ => false,
+    pub fn on_key_press(&mut self, os: OperatingSystem, galley: &Galley, event: &KeyEvent) -> bool {
+        // Extra Shift or Alt is ignored here.
+        if event.matches_shortcut_logically(&KeyboardShortcut::new(Modifiers::COMMAND, Key::A)) {
+            *self = Self::select_all(galley);
+            return true;
         }
+
+        if event.modifiers.is_none() && !self.is_empty() {
+            // A plain arrow key collapses the selection to one of its ends.
+            let [min, max] = self.sorted_cursors();
+            if event.matches_shortcut(&KeyboardShortcut::new(Modifiers::NONE, Key::ArrowLeft)) {
+                *self = Self::one(min);
+                return true;
+            }
+            if event.matches_shortcut(&KeyboardShortcut::new(Modifiers::NONE, Key::ArrowRight)) {
+                *self = Self::one(max);
+                return true;
+            }
+        }
+
+        self.check_and_move_cursors(os, galley, event)
     }
 
     /// Check for events that modify the cursor range.
@@ -183,12 +145,9 @@ impl CCursorRange {
         _widget_id: Id,
     ) -> bool {
         match event {
-            Event::Key(crate::KeyEvent {
-                modifiers,
-                key,
-                pressed: true,
-                ..
-            }) => self.on_key_press(os, galley, modifiers, key.logical),
+            Event::Key(event @ crate::KeyEvent { pressed: true, .. }) => {
+                self.on_key_press(os, galley, event)
+            }
 
             Event::AccessKitActionRequest(accesskit::ActionRequest {
                 action: accesskit::Action::SetTextSelection,
@@ -217,6 +176,113 @@ impl CCursorRange {
 
             _ => false,
         }
+    }
+
+    /// Try to move the text cursor(s) based on keyboard. Returns `false` if no keyboard shortcut matched.
+    fn check_and_move_cursors(
+        &mut self,
+        os: OperatingSystem,
+        galley: &Galley,
+        event: &KeyEvent,
+    ) -> bool {
+        let key = event.key.logical;
+
+        if os == OperatingSystem::Mac && event.modifiers.ctrl && !event.modifiers.shift {
+            let is_cursor_key = matches!(
+                key,
+                Key::ArrowLeft
+                    | Key::ArrowRight
+                    | Key::ArrowUp
+                    | Key::ArrowDown
+                    | Key::Home
+                    | Key::End
+            );
+            if is_cursor_key {
+                // These only deselect here, without moving the cursor.
+                self.secondary = self.primary;
+                return true;
+            }
+
+            let (new_cursor, new_h_pos) = match key {
+                Key::A => (galley.cursor_begin_of_row(&self.primary), None),
+                Key::E => (galley.cursor_end_of_row(&self.primary), None),
+                Key::P => galley.cursor_up_one_row(&self.primary, self.h_pos),
+                Key::N => galley.cursor_down_one_row(&self.primary, self.h_pos),
+                Key::B => (galley.cursor_left_one_character(&self.primary), None),
+                Key::F => (galley.cursor_right_one_character(&self.primary), None),
+                _ => return false,
+            };
+
+            self.primary = new_cursor;
+            self.secondary = new_cursor;
+            self.h_pos = new_h_pos;
+            return true;
+        }
+
+        let (new_cursor, new_h_pos) = match key {
+            Key::ArrowLeft => {
+                if event.modifiers.alt || event.modifiers.ctrl {
+                    // alt on mac, ctrl on windows
+                    (ccursor_previous_word(galley, self.primary), None)
+                } else if event.modifiers.mac_cmd {
+                    (galley.cursor_begin_of_row(&self.primary), None)
+                } else {
+                    (galley.cursor_left_one_character(&self.primary), None)
+                }
+            }
+            Key::ArrowRight => {
+                if event.modifiers.alt || event.modifiers.ctrl {
+                    // alt on mac, ctrl on windows
+                    (ccursor_next_word(galley, self.primary), None)
+                } else if event.modifiers.mac_cmd {
+                    (galley.cursor_end_of_row(&self.primary), None)
+                } else {
+                    (galley.cursor_right_one_character(&self.primary), None)
+                }
+            }
+            Key::ArrowUp => {
+                if event.modifiers.command {
+                    // mac and windows behavior
+                    (galley.begin(), None)
+                } else {
+                    galley.cursor_up_one_row(&self.primary, self.h_pos)
+                }
+            }
+            Key::ArrowDown => {
+                if event.modifiers.command {
+                    // mac and windows behavior
+                    (galley.end(), None)
+                } else {
+                    galley.cursor_down_one_row(&self.primary, self.h_pos)
+                }
+            }
+
+            Key::Home => {
+                if event.modifiers.ctrl {
+                    // windows behavior
+                    (galley.begin(), None)
+                } else {
+                    (galley.cursor_begin_of_row(&self.primary), None)
+                }
+            }
+            Key::End => {
+                if event.modifiers.ctrl {
+                    // windows behavior
+                    (galley.end(), None)
+                } else {
+                    (galley.cursor_end_of_row(&self.primary), None)
+                }
+            }
+
+            _ => return false,
+        };
+
+        self.primary = new_cursor;
+        if !event.modifiers.shift {
+            self.secondary = new_cursor;
+        }
+        self.h_pos = new_h_pos;
+        true
     }
 }
 
@@ -257,87 +323,3 @@ fn ccursor_from_accesskit_text_position(
 }
 
 // ----------------------------------------------------------------------------
-
-/// Move a text cursor based on keyboard
-fn move_single_cursor(
-    os: OperatingSystem,
-    cursor: &mut CCursor,
-    h_pos: &mut Option<f32>,
-    galley: &Galley,
-    key: Key,
-    modifiers: &Modifiers,
-) {
-    let (new_cursor, new_h_pos) =
-        if os == OperatingSystem::Mac && modifiers.ctrl && !modifiers.shift {
-            match key {
-                Key::A => (galley.cursor_begin_of_row(cursor), None),
-                Key::E => (galley.cursor_end_of_row(cursor), None),
-                Key::P => galley.cursor_up_one_row(cursor, *h_pos),
-                Key::N => galley.cursor_down_one_row(cursor, *h_pos),
-                Key::B => (galley.cursor_left_one_character(cursor), None),
-                Key::F => (galley.cursor_right_one_character(cursor), None),
-                _ => return,
-            }
-        } else {
-            match key {
-                Key::ArrowLeft => {
-                    if modifiers.alt || modifiers.ctrl {
-                        // alt on mac, ctrl on windows
-                        (ccursor_previous_word(galley, *cursor), None)
-                    } else if modifiers.mac_cmd {
-                        (galley.cursor_begin_of_row(cursor), None)
-                    } else {
-                        (galley.cursor_left_one_character(cursor), None)
-                    }
-                }
-                Key::ArrowRight => {
-                    if modifiers.alt || modifiers.ctrl {
-                        // alt on mac, ctrl on windows
-                        (ccursor_next_word(galley, *cursor), None)
-                    } else if modifiers.mac_cmd {
-                        (galley.cursor_end_of_row(cursor), None)
-                    } else {
-                        (galley.cursor_right_one_character(cursor), None)
-                    }
-                }
-                Key::ArrowUp => {
-                    if modifiers.command {
-                        // mac and windows behavior
-                        (galley.begin(), None)
-                    } else {
-                        galley.cursor_up_one_row(cursor, *h_pos)
-                    }
-                }
-                Key::ArrowDown => {
-                    if modifiers.command {
-                        // mac and windows behavior
-                        (galley.end(), None)
-                    } else {
-                        galley.cursor_down_one_row(cursor, *h_pos)
-                    }
-                }
-
-                Key::Home => {
-                    if modifiers.ctrl {
-                        // windows behavior
-                        (galley.begin(), None)
-                    } else {
-                        (galley.cursor_begin_of_row(cursor), None)
-                    }
-                }
-                Key::End => {
-                    if modifiers.ctrl {
-                        // windows behavior
-                        (galley.end(), None)
-                    } else {
-                        (galley.cursor_end_of_row(cursor), None)
-                    }
-                }
-
-                _ => unreachable!(),
-            }
-        };
-
-    *cursor = new_cursor;
-    *h_pos = new_h_pos;
-}
