@@ -604,7 +604,7 @@ impl Slider<'_> {
             ui,
             response.id,
             value,
-            &self.core.range,
+            &self.core.sorted_range(),
             &self.core.editable_range(),
             self.core.step,
         );
