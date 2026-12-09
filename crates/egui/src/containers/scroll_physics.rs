@@ -226,7 +226,13 @@ impl AxisPhysics {
 
         if rubber_band && self.overscroll(*offset) * delta < 0.0 {
             // Heading back towards the content:
-            *offset += delta;
+            // move 1:1, but stop at the far edge instead of jumping across the content.
+            let unclamped = *offset + delta;
+            *offset = if delta < 0.0 {
+                unclamped.max(self.bounds.min)
+            } else {
+                unclamped.min(self.bounds.max)
+            };
             *vel = 0.0;
         } else if rubber_band && is_momentum {
             let unclamped = *offset + delta;
@@ -540,6 +546,46 @@ mod tests {
             &mut bounced
         ));
         assert!(!bounced);
+    }
+
+    #[test]
+    fn wheel_back_from_overscroll_stops_at_the_far_edge() {
+        let p = physics(true);
+        let mut bounced = false;
+        let trackpad = Some(MouseWheelSource::Trackpad);
+
+        // The fingers pulled us past the top edge:
+        let (mut offset, mut vel) = (-40.0, 0.0);
+
+        // A delta back towards the content moves us 1:1, without resistance:
+        assert!(p.wheel(
+            &mut offset,
+            &mut vel,
+            wheel(15.0, trackpad, false),
+            &mut bounced
+        ));
+        assert_eq!(offset, -25.0);
+
+        // A larger one must stop at the far edge, not jump across the whole content:
+        assert!(p.wheel(
+            &mut offset,
+            &mut vel,
+            wheel(250.0, trackpad, false),
+            &mut bounced
+        ));
+        assert_eq!(offset, p.bounds.max);
+        assert_eq!(vel, 0.0);
+
+        // Same at the other edge:
+        let (mut offset, mut vel) = (140.0, 0.0);
+        assert!(p.wheel(
+            &mut offset,
+            &mut vel,
+            wheel(-250.0, trackpad, false),
+            &mut bounced
+        ));
+        assert_eq!(offset, p.bounds.min);
+        assert_eq!(vel, 0.0);
     }
 
     #[test]
