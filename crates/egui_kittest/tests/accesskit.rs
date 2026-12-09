@@ -849,3 +849,32 @@ fn only_editable_text_edits_offer_text_actions() {
     assert!(!read_only.supports_action(Action::SetValue));
     assert!(!read_only.supports_action(Action::ReplaceSelectedText));
 }
+
+/// A heading is exposed as a heading to a screen reader, not as a plain label.
+#[test]
+fn heading_is_exposed_as_a_heading() {
+    let output = accesskit_output_single_egui_frame(|ui| {
+        CentralPanel::default().show(ui, |ui| {
+            ui.heading("A heading");
+            ui.label("A plain label");
+        });
+    });
+
+    let (_, heading) = output
+        .nodes
+        .iter()
+        .find(|(_, node)| node.role() == Role::Heading)
+        .expect("The heading should be exposed with the heading role");
+
+    assert_eq!(heading.label(), Some("A heading"));
+
+    assert_eq!(
+        output
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.role() == Role::Label)
+            .count(),
+        1,
+        "Only the plain label should be a label; found: {output:#?}"
+    );
+}
