@@ -1731,8 +1731,8 @@ impl Tessellator {
         // Create an ease ratio based the ellipses a and b
         let ratio = ((radius.y / radius.x) * 0.5).clamp(0.0, 1.0);
 
-        // Generate points between the 0 to pi/2
-        let quarter: Vec<Vec2> = (1..num_points)
+        // Generate points between the 0 to pi/2, with their exact outward normals
+        let quarter: Vec<(Vec2, Vec2)> = (1..num_points)
             .map(|i| {
                 let percent = i as f32 / num_points as f32;
 
@@ -1741,33 +1741,43 @@ impl Tessellator {
 
                 // Scale the ease to the quarter
                 let t = eased * core::f32::consts::FRAC_PI_2;
-                Vec2::new(radius.x * f32::cos(t), radius.y * f32::sin(t))
+                let pos = Vec2::new(radius.x * f32::cos(t), radius.y * f32::sin(t));
+                let normal = Vec2::new(f32::cos(t) / radius.x, f32::sin(t) / radius.y).normalized();
+                (pos, normal)
             })
             .collect();
 
         // Build the ellipse from the 4 known vertices filling arcs between
         // them by mirroring the points between 0 and pi/2
         let mut points = Vec::new();
-        points.push(center + Vec2::new(radius.x, 0.0));
-        points.extend(quarter.iter().map(|p| center + *p));
-        points.push(center + Vec2::new(0.0, radius.y));
-        points.extend(quarter.iter().rev().map(|p| center + Vec2::new(-p.x, p.y)));
-        points.push(center + Vec2::new(-radius.x, 0.0));
-        points.extend(quarter.iter().map(|p| center - *p));
-        points.push(center + Vec2::new(0.0, -radius.y));
-        points.extend(quarter.iter().rev().map(|p| center + Vec2::new(p.x, -p.y)));
+        points.push((Vec2::new(radius.x, 0.0), Vec2::new(1.0, 0.0)));
+        points.extend(quarter.iter().copied());
+        points.push((Vec2::new(0.0, radius.y), Vec2::new(0.0, 1.0)));
+        points.extend(
+            quarter
+                .iter()
+                .rev()
+                .map(|(p, n)| (Vec2::new(-p.x, p.y), Vec2::new(-n.x, n.y))),
+        );
+        points.push((Vec2::new(-radius.x, 0.0), Vec2::new(-1.0, 0.0)));
+        points.extend(quarter.iter().map(|(p, n)| (-*p, -*n)));
+        points.push((Vec2::new(0.0, -radius.y), Vec2::new(0.0, -1.0)));
+        points.extend(
+            quarter
+                .iter()
+                .rev()
+                .map(|(p, n)| (Vec2::new(p.x, -p.y), Vec2::new(n.x, -n.y))),
+        );
 
-        // Apply rotation if angle is non-zero
-        if angle != 0.0 {
-            let rot = emath::Rot2::from_angle(angle);
-            for point in &mut points {
-                *point = center + rot * (*point - center);
-            }
-        }
+        // Rotate both the points and their normals around the center
+        let rot = emath::Rot2::from_angle(angle);
 
         let path_stroke = PathStroke::from(stroke).outside();
         self.scratchpad_path.clear();
-        self.scratchpad_path.add_line_loop(&points);
+        for (offset, normal) in points {
+            self.scratchpad_path
+                .add_point(center + rot * offset, rot * normal);
+        }
         self.scratchpad_path
             .fill_and_stroke(self.feathering, fill, &path_stroke, out);
     }
@@ -2961,4 +2971,38 @@ fn tessellate_band_stroke_kind() {
         tessellate(StrokeKind::Outside).calc_bounds().y_range(),
         -2.0..=12.0
     );
+}
+
+#[test]
+fn tessellate_extreme_ellipse_stays_within_stroke_bounds() {
+    use crate::*;
+
+    // A very eccentric ellipse used to produce a near-cusp at the tip of the
+    // major axis, where the miter join of the flattened polygon shot the stroke
+    // far outside the ellipse - further than the whole stroke width.
+    let center = pos2(10.0, 20.0);
+    let stroke_width = 4.0;
+    let options = TessellationOptions {
+        feathering: false,
+        ..Default::default()
+    };
+
+    // Both orientations exercise the two branches of the point-distribution
+    // easing (wide ellipses and tall ellipses).
+    for radius in [Vec2::new(100.0, 0.5), Vec2::new(0.5, 100.0)] {
+        let shape = EllipseShape::stroke(center, radius, Stroke::new(stroke_width, Color32::WHITE));
+
+        let mut mesh = Mesh::default();
+        Tessellator::new(1.0, options, [1, 1], vec![]).tessellate_shape(shape.into(), &mut mesh);
+
+        // An outside stroke reaches at most one stroke width from the ellipse,
+        // so it must fit in the ellipse bounds expanded by the stroke width.
+        let max_bounds =
+            Rect::from_center_size(center, radius * 2.0 + Vec2::splat(2.0 * stroke_width));
+        let stroke_bounds = mesh.calc_bounds();
+        assert!(
+            max_bounds.contains_rect(stroke_bounds),
+            "stroke of {radius:?} reached {stroke_bounds:?}, outside {max_bounds:?}"
+        );
+    }
 }
