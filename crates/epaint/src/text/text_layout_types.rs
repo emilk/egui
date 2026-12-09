@@ -5,6 +5,7 @@ use super::{
     cursor::{CCursor, LayoutCursor},
     glyph_atlas::UvRect,
     index::{ByteIndex, ByteRange, ByteRangeExt as _, CharIndex},
+    unicode::is_combining_mark,
 };
 use crate::{Color32, CornerRadius, FontId, Margin, Mesh, Stroke, text::FontsView};
 use emath::{Align, GuiRounding as _, NumExt as _, OrderedFloat, Pos2, Rect, Vec2, pos2, vec2};
@@ -1048,8 +1049,22 @@ impl Row {
         self.char_count_excluding_newline()
     }
 
+    /// The x coordinate of the cursor placed before the char at `column`,
+    /// in row-relative coordinates.
+    ///
+    /// Returns the right edge of the row for columns past the last char.
     pub fn x_offset(&self, column: CharIndex) -> f32 {
         if let Some(glyph) = self.glyphs.get(column.0) {
+            if is_cluster_continuation(glyph) {
+                // The glyph is positioned relative to the base glyph of its cluster,
+                // so its own x is an ink position, not a cursor position: a combining
+                // mark can be a pixel to the right of the glyph that follows it.
+                // Put the cursor after the cluster instead.
+                return self.glyphs[column.0 + 1..]
+                    .iter()
+                    .find(|glyph| !is_cluster_continuation(glyph))
+                    .map_or(self.size.x, |next| next.pos.x);
+            }
             glyph.pos.x
         } else {
             self.size.x
@@ -1060,6 +1075,14 @@ impl Row {
     pub fn height(&self) -> f32 {
         self.size.y
     }
+}
+
+/// Is this glyph part of the same grapheme cluster as the glyph before it?
+///
+/// A combining mark, or a glyph without advance (such as the continuation glyphs
+/// of a cluster that shapes to several glyphs), is positioned relative to its base glyph.
+fn is_cluster_continuation(glyph: &Glyph) -> bool {
+    glyph.advance_width == 0.0 || is_combining_mark(glyph.chr)
 }
 
 impl PlacedRow {

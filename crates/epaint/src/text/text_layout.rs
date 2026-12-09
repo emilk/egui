@@ -2987,6 +2987,42 @@ mod tests {
         }
     }
 
+    /// Moving the cursor right must never move it left on the screen.
+    ///
+    /// A combining mark is positioned relative to its base glyph, and its own x is
+    /// an ink position rather than a cursor position: it can end up a pixel to the
+    /// right of the glyph that follows it. Cursor positions must stay ordered.
+    #[test]
+    #[cfg(feature = "default_fonts")]
+    fn cursor_x_never_moves_backwards_within_a_row() {
+        let mut fonts = test_fonts();
+
+        for text in [
+            "W\u{301}a",
+            "e\u{301}x",
+            "cafe\u{301} x",
+            "A\u{1F1EF}\u{1F1F5}B",
+        ] {
+            let galley = layout(
+                &mut fonts,
+                1.0,
+                LayoutJob::single_section(text.to_owned(), TextFormat::default()).into(),
+            );
+            for row in &galley.rows {
+                let mut last_x = f32::NEG_INFINITY;
+                for column in 0..=row.char_count_excluding_newline().0 {
+                    let x = row.x_offset(crate::text::CharIndex(column));
+                    assert!(
+                        last_x <= x,
+                        "the cursor moved backwards in {text:?} at column {column}: \
+                         {last_x} -> {x}"
+                    );
+                    last_x = x;
+                }
+            }
+        }
+    }
+
     #[cfg(feature = "default_fonts")]
     fn measure_text(
         fonts: &mut FontsImpl,
