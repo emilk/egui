@@ -49,7 +49,7 @@ pub type CustomRects = SmallVec<[(IdSalt, Rect); 1]>;
 /// painted around them, the sizing constraints (`min_size` / `max_size`), the gap between
 /// atoms, alignment and text styling. It knows nothing about how the widget is shown inside a
 /// [`Ui`] (that is the job of [`crate::WidgetAtom`], which wraps a `ContainerAtom` and adds an
-/// [`Id`](crate::Id) and a [`Sense`](crate::Sense)).
+/// [`Id`] and a [`Sense`](crate::Sense)).
 ///
 /// Painting the atoms is split in two phases:
 /// - [`ContainerAtom::measure`]
