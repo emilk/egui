@@ -754,6 +754,9 @@ fn line_break(
 ) {
     let wrap_width = job.effective_wrap_width();
 
+    // A row may only end between grapheme clusters.
+    let cluster_starts = grapheme_cluster_starts(&paragraph.glyphs);
+
     // Keeps track of good places to insert row break if we exceed `wrap_width`.
     let mut row_break_candidates = RowBreakCandidates::default();
 
@@ -835,7 +838,8 @@ fn line_break(
             }
         }
 
-        row_break_candidates.add(i, &paragraph.glyphs[i..]);
+        let may_end_row = cluster_starts.get(i + 1).is_none_or(|&starts| starts);
+        row_break_candidates.add(i, &paragraph.glyphs[i..], may_end_row);
     }
 
     if row_start_idx < paragraph.glyphs.len() {
@@ -870,6 +874,23 @@ fn line_break(
             });
         }
     }
+}
+
+/// For each glyph, whether it starts a grapheme cluster.
+///
+/// There is one glyph per char, so the cluster starts are the char indices where
+/// a [`unicode_segmentation`] cluster begins.
+fn grapheme_cluster_starts(glyphs: &[Glyph]) -> Vec<bool> {
+    use unicode_segmentation::UnicodeSegmentation as _;
+
+    let text: String = glyphs.iter().map(|glyph| glyph.chr).collect();
+    let mut starts = vec![false; glyphs.len()];
+    let mut char_index = 0;
+    for cluster in text.graphemes(true) {
+        starts[char_index] = true;
+        char_index += cluster.chars().count();
+    }
+    starts
 }
 
 /// Trims the last glyphs in the row and replaces it with an overflow character (e.g. `…`).
@@ -1481,7 +1502,16 @@ struct RowBreakCandidates {
 }
 
 impl RowBreakCandidates {
-    fn add(&mut self, index: usize, glyphs: &[Glyph]) {
+    /// Record the break opportunity after glyph `index`.
+    ///
+    /// `may_end_row` is false when the next glyph continues the grapheme
+    /// cluster, in which case a row must not end here: a row starting with a
+    /// combining mark or half an emoji cannot be rendered correctly.
+    fn add(&mut self, index: usize, glyphs: &[Glyph], may_end_row: bool) {
+        if !may_end_row {
+            return;
+        }
+
         let chr = glyphs[0].chr;
         if is_breaking_space(chr) {
             self.space = Some(index);
@@ -2984,6 +3014,60 @@ mod tests {
                 rect2.min.x,
                 cursor2.index,
             );
+        }
+    }
+
+    /// Wrapping must not split a grapheme cluster.
+    ///
+    /// The row break logic works on chars, so it can break between a base
+    /// character and its combining mark, or inside a flag or ZWJ emoji, leaving
+    /// a row that starts with a dangling mark or half an emoji.
+    #[test]
+    fn wrap_never_splits_a_grapheme_cluster() {
+        use unicode_segmentation::UnicodeSegmentation as _;
+
+        let mut fonts = Fonts::new(TextOptions::default(), FontDefinitions::empty())
+            .with_missing_glyph_policy(MissingGlyphPolicy::Tofu);
+        let mut fonts = fonts.with_pixels_per_point(1.0);
+        let font_id = FontId::proportional(14.0);
+        let one = fonts
+            .layout_no_wrap("e".to_owned(), font_id.clone(), Color32::WHITE)
+            .size()
+            .x;
+
+        for text in [
+            "e\u{0301}e\u{0301}e\u{0301}",                 // base + combining mark
+            "\u{1F1EF}\u{1F1F5}\u{1F1EF}\u{1F1F5}",        // flag emoji (two regional indicators)
+            "\u{1F469}\u{200D}\u{1F469}\u{200D}\u{1F467}", // ZWJ emoji sequence
+        ] {
+            let mut cluster_starts = vec![false; text.chars().count()];
+            let mut char_index = 0;
+            for cluster in text.graphemes(true) {
+                cluster_starts[char_index] = true;
+                char_index += cluster.chars().count();
+            }
+
+            for columns in [0.5, 1.5, 2.5] {
+                let galley = fonts.layout(
+                    text.to_owned(),
+                    font_id.clone(),
+                    Color32::WHITE,
+                    one * columns,
+                );
+                let mut row_start = 0;
+                for (row_index, placed) in galley.rows.iter().enumerate() {
+                    if row_index > 0 {
+                        assert!(
+                            cluster_starts[row_start],
+                            "with {columns} columns, row {row_index} of {text:?} starts \
+                             inside a grapheme cluster: {:?}",
+                            placed.row.text(),
+                        );
+                    }
+                    row_start += placed.row.glyphs.len();
+                }
+                assert_eq!(row_start, text.chars().count());
+            }
         }
     }
 
