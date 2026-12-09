@@ -34,7 +34,7 @@ default = ["dep:mime_guess2"]
 all_loaders = ["file", "http", "image", "svg", "gif", "webp"]
 
 ## Enable [`DatePickerButton`] widget.
-datepicker = ["jiff"]
+datepicker = ["jiff", "serde"]
 
 ## Add support for loading images from `file://` URIs.
 file = ["dep:mime_guess2"]
