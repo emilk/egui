@@ -302,7 +302,13 @@ impl GridLayout {
         let margin = self.cell_margin.sum();
         let outer_size = Vec2::new(self.prev_state.outer_width(margin.x), height + margin.y);
         let content_rect = Rect::from_min_size(cursor.min, outer_size) - self.cell_margin;
-        let rect = content_rect.expand2(0.5 * margin.y * Vec2::Y);
+        let mut rect = content_rect.expand2(0.5 * margin.y * Vec2::Y);
+        if self.num_columns.is_some() {
+            // The last column is stretched to the end of the grid, so the row color must reach it too:
+            let stretched_right =
+                self.initial_available.right() - f32::from(self.cell_margin.right);
+            rect.max.x = rect.max.x.max(stretched_right);
+        }
         let rect = rect.expand2(2.0 * Vec2::X); // HACK: just looks better with some spacing on the sides
 
         painter.rect_filled(rect, 2.0, row_color);
