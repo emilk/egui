@@ -194,8 +194,32 @@ impl<'a> ContainerAtom<'a> {
         let auto_id = ui.next_auto_id();
 
         for (idx, mut item) in atoms.into_iter().enumerate() {
-            if let AtomKind::Widget(widget) = &mut item.kind {
-                widget.id.get_or_insert_with(|| auto_id.with(idx));
+            // A nested layout is measured on its own, so it would fall back to the defaults of
+            // the surrounding `Ui` instead of laying out its text like this container does. Hand
+            // it the options resolved here. `Atom::into_sized` already limits the available size,
+            // but only a wrap mode makes nested text actually truncate or wrap to it.
+            let nested_wrap_mode = if item.max_size.x.is_finite() {
+                TextWrapMode::Truncate
+            } else {
+                wrap_mode
+            };
+            match &mut item.kind {
+                AtomKind::Widget(widget) => {
+                    widget.id.get_or_insert_with(|| auto_id.with(idx));
+                    widget.container.inherit_text_options(
+                        nested_wrap_mode,
+                        fallback_font.clone(),
+                        fallback_text_color,
+                    );
+                }
+                AtomKind::Container(container) => {
+                    container.inherit_text_options(
+                        nested_wrap_mode,
+                        fallback_font.clone(),
+                        fallback_text_color,
+                    );
+                }
+                _ => {}
             }
             if item.grow {
                 grow_count += 1;
@@ -271,6 +295,22 @@ impl<'a> ContainerAtom<'a> {
             gap,
             direction,
         }
+    }
+
+    /// Inherit text layout options that this layout has not set itself.
+    ///
+    /// Used for a layout nested in another atom: the nested layout is measured on its own,
+    /// so without this it would use the defaults of the surrounding [`Ui`] instead of matching
+    /// the text around it.
+    fn inherit_text_options(
+        &mut self,
+        wrap_mode: TextWrapMode,
+        fallback_font: FontSelection,
+        fallback_text_color: Color32,
+    ) {
+        self.wrap_mode.get_or_insert(wrap_mode);
+        self.fallback_font.get_or_insert(fallback_font);
+        self.fallback_text_color.get_or_insert(fallback_text_color);
     }
 }
 
