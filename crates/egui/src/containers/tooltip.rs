@@ -136,6 +136,22 @@ impl Tooltip<'_> {
             ctx.data_mut(|d| d.insert_temp(anchor_id, rect));
         }
 
+        // An interactive tooltip at the pointer can never be interacted with: it moves away
+        // with the pointer as the user tries to reach it. Freeze it in place once it is open.
+        if !is_inspecting && popup.get_anchor() == PopupAnchor::Pointer {
+            let ctx = popup.ctx();
+            let tooltip_id = Self::next_tooltip_id(ctx, parent_widget);
+            let frozen_anchor_id = tooltip_id.with("frozen_anchor");
+            if Self::had_interactive_widgets(ctx, tooltip_id) {
+                if let Some(frozen) = ctx.data(|d| d.get_temp::<Rect>(frozen_anchor_id)) {
+                    rect = frozen;
+                }
+                ctx.data_mut(|d| d.insert_temp(frozen_anchor_id, rect));
+            } else {
+                ctx.data_mut(|d| d.remove::<Rect>(frozen_anchor_id));
+            }
+        }
+
         let mut state = popup.ctx().pass_state_mut(|fs| {
             // Remember that this is the widget showing the tooltip:
             fs.layers
