@@ -1,6 +1,6 @@
 use crate::{
     Id, IdMap, InputState,
-    emath::{NumExt as _, remap_clamp},
+    emath::{lerp, remap_clamp},
 };
 
 #[derive(Clone, Default)]
@@ -11,8 +11,25 @@ pub(crate) struct AnimationManager {
 
 #[derive(Clone, Debug)]
 struct BoolAnim {
-    last_value: f32,
-    last_tick: f64,
+    /// The value the current animation started from.
+    from_value: f32,
+
+    /// The value we are animating towards: `0.0` or `1.0`.
+    to_value: f32,
+
+    /// When the current animation towards [`Self::to_value`] started.
+    start_time: f64,
+}
+
+impl BoolAnim {
+    /// The current value, and whether the animation is still in progress.
+    fn value_at(&self, now: f64, animation_time: f32, easing: fn(f32) -> f32) -> (f32, bool) {
+        if animation_time <= 0.0 {
+            return (self.to_value, false);
+        }
+        let t = (((now - self.start_time) as f32) / animation_time).clamp(0.0, 1.0);
+        (lerp(self.from_value..=self.to_value, easing(t)), t < 1.0)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -26,41 +43,40 @@ struct ValueAnim {
 }
 
 impl AnimationManager {
-    /// See [`crate::Context::animate_bool`] for documentation
+    /// See [`crate::Context::animate_bool`] for documentation.
+    ///
+    /// Returns the current value, and whether the animation is still in progress.
     pub fn animate_bool(
         &mut self,
         input: &InputState,
         animation_time: f32,
         id: Id,
         value: bool,
-    ) -> f32 {
-        let (start, end) = if value { (0.0, 1.0) } else { (1.0, 0.0) };
+        easing: fn(f32) -> f32,
+    ) -> (f32, bool) {
+        let target = if value { 1.0 } else { 0.0 };
         match self.bools.get_mut(&id) {
             None => {
                 self.bools.insert(
                     id,
                     BoolAnim {
-                        last_value: end,
-                        last_tick: input.time - input.stable_dt as f64,
+                        from_value: target,
+                        to_value: target,
+                        start_time: input.time,
                     },
                 );
-                end
+                (target, false)
             }
             Some(anim) => {
-                let BoolAnim {
-                    last_value,
-                    last_tick,
-                } = anim;
-                let current_time = input.time;
-                let elapsed = ((current_time - *last_tick) as f32).at_most(input.stable_dt);
-                let new_value = *last_value + (end - start) * elapsed / animation_time;
-                *last_value = if new_value.is_finite() {
-                    new_value.clamp(0.0, 1.0)
-                } else {
-                    end
-                };
-                *last_tick = current_time;
-                *last_value
+                if anim.to_value != target {
+                    // Reverse the animation from where it is right now,
+                    // so the value doesn't jump when the target changes mid-animation:
+                    let current = anim.value_at(input.time, animation_time, easing).0;
+                    anim.from_value = current;
+                    anim.to_value = target;
+                    anim.start_time = input.time;
+                }
+                anim.value_at(input.time, animation_time, easing)
             }
         }
     }
@@ -115,7 +131,7 @@ impl AnimationManager {
 #[cfg(test)]
 mod tests {
     use super::AnimationManager;
-    use crate::{Id, InputState};
+    use crate::{Id, InputState, emath::easing};
 
     #[test]
     fn zero_duration_value_animation_reaches_target_immediately() {
@@ -126,5 +142,91 @@ mod tests {
         assert_eq!(animations.animate_value(&input, 0.0, id, 0.0), 0.0);
         assert_eq!(animations.animate_value(&input, 0.0, id, 1.0), 1.0);
         assert_eq!(animations.animate_value(&input, 0.0, id, 2.0), 2.0);
+    }
+
+    #[test]
+    fn zero_duration_bool_animation_reaches_target_immediately() {
+        let mut animations = AnimationManager::default();
+        let input = InputState::default();
+        let id = Id::unique("bool_animation");
+
+        assert_eq!(
+            animations
+                .animate_bool(&input, 0.0, id, true, easing::cubic_out)
+                .0,
+            1.0
+        );
+        assert_eq!(
+            animations
+                .animate_bool(&input, 0.0, id, false, easing::cubic_out)
+                .0,
+            0.0
+        );
+        assert_eq!(
+            animations
+                .animate_bool(&input, 0.0, id, true, easing::cubic_out)
+                .0,
+            1.0
+        );
+    }
+
+    /// Reversing an eased bool animation mid-way used to jump, because the
+    /// easing function was mirrored when the target flipped.
+    #[test]
+    fn reversing_eased_bool_animation_does_not_jump() {
+        use crate::{Context, RawInput};
+
+        let ctx = Context::default();
+        let id = Id::unique("bool_animation");
+        let animation_time = 0.2;
+        let frame_time = 1.0 / 60.0;
+
+        let step = |frame: usize, value: bool| {
+            let mut result: f32 = 0.0;
+            let output = ctx.run_ui(
+                RawInput {
+                    time: Some(frame as f64 * frame_time),
+                    ..Default::default()
+                },
+                |ui| {
+                    result = ui.ctx().animate_bool_with_time_and_easing(
+                        id,
+                        value,
+                        animation_time,
+                        easing::cubic_out,
+                    );
+                },
+            );
+            output.drop_without_applying_deltas();
+            result
+        };
+
+        // Start open:
+        assert_eq!(step(0, true), 1.0);
+
+        // Animate half-way towards closed:
+        let mut last: f32 = 0.0;
+        for frame in 1..7 {
+            last = step(frame, false);
+        }
+        assert!(0.0 < last && last < 0.5, "{last}");
+
+        // Reverse: the value must keep moving at the normal frame step,
+        // instead of jumping to the mirrored easing curve.
+        let reversed = step(7, true);
+        assert!(
+            (reversed - last).abs() < 0.15,
+            "jumped from {last} to {reversed}"
+        );
+
+        // It keeps moving smoothly towards one:
+        let mut last = reversed;
+        for frame in 8..28 {
+            let value = step(frame, true);
+            assert!(last <= value + 1e-6, "went back down: {last} -> {value}");
+            assert!((value - last).abs() < 0.35, "jump: {last} -> {value}");
+            last = value;
+        }
+        assert_eq!(last, 1.0);
     }
 }

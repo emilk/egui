@@ -3792,8 +3792,8 @@ impl Context {
     /// Use e.g. [`emath::easing::quadratic_out`]
     /// for a responsive start and a slow end.
     ///
-    /// The easing function flips when `target_value` is `false`,
-    /// so that when going back towards 0.0, we get the reverse behavior.
+    /// The easing function is applied to the progress towards the target value,
+    /// in both directions.
     #[track_caller] // To track repaint cause
     pub fn animate_bool_with_time_and_easing(
         &self,
@@ -3802,25 +3802,21 @@ impl Context {
         animation_time: f32,
         easing: fn(f32) -> f32,
     ) -> f32 {
-        let animated_value = self.write(|ctx| {
+        let (animated_value, animation_in_progress) = self.write(|ctx| {
             ctx.animation_manager.animate_bool(
                 &ctx.viewports.entry(ctx.viewport_id()).or_default().input,
                 animation_time,
                 id,
                 target_value,
+                easing,
             )
         });
 
-        let animation_in_progress = 0.0 < animated_value && animated_value < 1.0;
         if animation_in_progress {
             self.request_repaint();
         }
 
-        if target_value {
-            easing(animated_value)
-        } else {
-            1.0 - easing(1.0 - animated_value)
-        }
+        animated_value
     }
 
     /// Smoothly animate an `f32` value.
