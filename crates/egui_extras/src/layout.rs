@@ -411,6 +411,12 @@ impl<'l> StripLayout<'l> {
 
         let mut child_ui = self.ui.new_child(ui_builder);
 
+        if flags.sizing_pass {
+            // A sizing pass measures how much space the content needs.
+            // Let text take its natural width instead of wrapping it to the trial width.
+            child_ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+        }
+
         if flags.clip {
             child_ui.shrink_clip_rect(outer_rect);
 

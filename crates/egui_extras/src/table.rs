@@ -1559,3 +1559,53 @@ impl Drop for TableRow<'_, '_> {
         self.layout.end_line();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Column, TableBuilder};
+
+    /// An `auto` column should be as wide as its content needs, even if the cell
+    /// layout would wrap the text once the column is narrower than the text.
+    #[test]
+    fn auto_column_measures_unwrapped_text() {
+        let ctx = egui::Context::default();
+        let text = "a long label that has to wrap because it does not fit into one hundred points";
+        let (mut column_width, mut text_width) = (0.0, 0.0);
+        for _ in 0..5 {
+            ctx.run_ui(Default::default(), |ui| {
+                TableBuilder::new(ui)
+                    .column(Column::auto())
+                    .vscroll(false)
+                    .body(|mut body| {
+                        body.row(80.0, |mut row| {
+                            row.col(|ui| {
+                                column_width = ui.available_width();
+                                let font_id = egui::TextStyle::Body.resolve(ui.style());
+                                text_width = ui
+                                    .fonts_mut(|fonts| {
+                                        fonts.layout_no_wrap(
+                                            text.to_owned(),
+                                            font_id,
+                                            egui::Color32::WHITE,
+                                        )
+                                    })
+                                    .size()
+                                    .x;
+                                ui.label(text);
+                            });
+                        });
+                    });
+            })
+            .drop_without_applying_deltas();
+        }
+        assert!(
+            text_width > 300.0,
+            "the text should be much wider than the initial column suggestion, was {text_width}"
+        );
+        // Column widths are rounded to the pixel grid, so allow one point less.
+        assert!(
+            text_width - 1.0 <= column_width,
+            "auto column is {column_width} wide, but the text needs {text_width}"
+        );
+    }
+}
