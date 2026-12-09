@@ -2337,7 +2337,11 @@ impl Ui {
         let mut rgba = Rgba::from_srgba_unmultiplied(srgba[0], srgba[1], srgba[2], srgba[3]);
         let response =
             color_picker::color_edit_button_rgba(self, &mut rgba, color_picker::Alpha::OnlyBlend);
-        *srgba = rgba.to_srgba_unmultiplied();
+        // Converting to premultiplied alpha and back is lossy, so only write back when the
+        // user actually changed the color, and never just because the button was shown:
+        if response.changed() {
+            *srgba = rgba.to_srgba_unmultiplied();
+        }
         response
     }
 
@@ -2375,7 +2379,9 @@ impl Ui {
         );
         let response =
             color_picker::color_edit_button_rgba(self, &mut rgba, color_picker::Alpha::OnlyBlend);
-        *rgba_unmul = rgba.to_rgba_unmultiplied();
+        if response.changed() {
+            *rgba_unmul = rgba.to_rgba_unmultiplied();
+        }
         response
     }
 }
@@ -3262,3 +3268,35 @@ const _: () = {
     const fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<Ui>();
 };
+
+#[cfg(test)]
+mod tests {
+    /// Showing a color edit button must not change the color it is showing.
+    ///
+    /// The unmultiplied variants are converted to premultiplied alpha for the picker, and that
+    /// conversion is lossy, so an idle button used to silently rewrite the caller's color.
+    #[test]
+    fn idle_color_edit_button_does_not_change_the_color() {
+        // A low alpha cannot be represented exactly in premultiplied sRGBA:
+        let srgba_original = [200, 100, 50, 1];
+        let rgba_original = [0.3, 0.6, 0.9, 0.02];
+
+        crate::__run_test_ui(|ui| {
+            let mut srgba = srgba_original;
+            let response = ui.color_edit_button_srgba_unmultiplied(&mut srgba);
+            assert!(!response.changed(), "nothing was clicked");
+            assert_eq!(
+                srgba, srgba_original,
+                "the idle sRGBA color edit button changed the color"
+            );
+
+            let mut rgba = rgba_original;
+            let response = ui.color_edit_button_rgba_unmultiplied(&mut rgba);
+            assert!(!response.changed(), "nothing was clicked");
+            assert_eq!(
+                rgba, rgba_original,
+                "the idle linear RGBA color edit button changed the color"
+            );
+        });
+    }
+}
