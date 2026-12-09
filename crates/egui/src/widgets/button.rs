@@ -269,9 +269,7 @@ impl<'a> Button<'a> {
     pub fn left_text(mut self, left_text: impl IntoAtoms<'a>) -> Self {
         self.layout.push_left(Atom::grow());
 
-        for atom in left_text.into_atoms() {
-            self.layout.push_left(atom);
-        }
+        self.layout.extend_left(left_text.into_atoms());
 
         self
     }
@@ -410,5 +408,37 @@ impl HasClasses for Button<'_> {
 
     fn classes_mut(&mut self) -> &mut Classes {
         &mut self.classes
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Button;
+    use crate::{Atom, IdSalt, Vec2};
+
+    /// `left_text` should lay out its atoms in the order they were given,
+    /// just like `right_text` does.
+    #[test]
+    fn left_text_keeps_atom_order() {
+        crate::__run_test_ui(|ui| {
+            let first = IdSalt::new("first");
+            let second = IdSalt::new("second");
+
+            let response = Button::new("Button")
+                .left_text((
+                    Atom::custom(first, Vec2::splat(10.0)),
+                    Atom::custom(second, Vec2::splat(10.0)),
+                ))
+                .atom_ui(ui);
+
+            let first_rect = response.rect(first).expect("first atom should be painted");
+            let second_rect = response
+                .rect(second)
+                .expect("second atom should be painted");
+            assert!(
+                first_rect.left() < second_rect.left(),
+                "left_text should keep the given atom order, but got {first_rect:?} before {second_rect:?}"
+            );
+        });
     }
 }
