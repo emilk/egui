@@ -1,7 +1,7 @@
 use emath::{GuiRounding as _, Pos2};
 
 use crate::{
-    InnerResponse, LayerId, PointerButton, Rangef, Rect, Response, Sense, Ui, UiBuilder, Vec2,
+    Id, InnerResponse, LayerId, PointerButton, Rangef, Rect, Response, Sense, Ui, UiBuilder, Vec2,
     emath::TSTransform,
 };
 
@@ -160,7 +160,7 @@ impl Scene {
         scene_rect: &mut Rect,
         add_contents: impl FnOnce(&mut Ui) -> R,
     ) -> InnerResponse<R> {
-        let (outer_rect, _outer_response) =
+        let (outer_rect, outer_response) =
             parent_ui.allocate_exact_size(parent_ui.available_size_before_wrap(), Sense::hover());
 
         let mut to_global = fit_to_rect_in_scene(outer_rect, *scene_rect, self.zoom_range);
@@ -170,11 +170,17 @@ impl Scene {
 
         let mut inner_rect = *scene_rect;
 
-        let ret = self.show_global_transform(parent_ui, outer_rect, &mut to_global, |ui| {
-            let r = add_contents(ui);
-            inner_rect = ui.min_rect();
-            r
-        });
+        let ret = self.show_global_transform(
+            parent_ui,
+            outer_rect,
+            outer_response.id,
+            &mut to_global,
+            |ui| {
+                let r = add_contents(ui);
+                inner_rect = ui.min_rect();
+                r
+            },
+        );
 
         if ret.response.changed() {
             // Only update if changed, both to avoid numeric drift,
@@ -196,14 +202,15 @@ impl Scene {
         &self,
         parent_ui: &mut Ui,
         outer_rect: Rect,
+        id: Id,
         to_global: &mut TSTransform,
         add_contents: impl FnOnce(&mut Ui) -> R,
     ) -> InnerResponse<R> {
-        // Create a new egui paint layer, where we can draw our contents:
-        let scene_layer_id = LayerId::new(
-            parent_ui.layer_id().order,
-            parent_ui.scope_id().with("scene_area"),
-        );
+        // Create a new egui paint layer, where we can draw our contents.
+        //
+        // The layer id must be unique per `Scene` instance: sibling scenes can share the
+        // scope of their parent, and a shared layer would share a single transform (#7141).
+        let scene_layer_id = LayerId::new(parent_ui.layer_id().order, id.with("scene_area"));
 
         // Put the layer directly on-top of the main layer of the ui:
         parent_ui
@@ -304,5 +311,64 @@ impl Scene {
             *to_global = TSTransform::from_translation(pan_delta) * *to_global;
             resp.mark_changed();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Color32, Context, Pos2, RawInput, Rect, Scene, Shape, Vec2, vec2};
+
+    /// Two sibling `Scene`s must not share a paint layer, or they would share one transform
+    /// (#7141).
+    #[test]
+    fn sibling_scenes_have_separate_layers() {
+        let ctx = Context::default();
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 100.0))),
+            ..Default::default()
+        };
+
+        let mut left_scene_rect = Rect::from_min_size(Pos2::ZERO, vec2(100.0, 100.0));
+        let mut right_scene_rect = left_scene_rect;
+
+        let mut output = ctx.run_ui(input, |ui| {
+            ui.columns(2, |columns| {
+                Scene::new().show(&mut columns[0], &mut left_scene_rect, |ui| {
+                    ui.painter().rect_filled(
+                        Rect::from_min_size(Pos2::ZERO, Vec2::splat(10.0)),
+                        0.0,
+                        Color32::RED,
+                    );
+                });
+                Scene::new().show(&mut columns[1], &mut right_scene_rect, |ui| {
+                    ui.painter().rect_filled(
+                        Rect::from_min_size(Pos2::ZERO, Vec2::splat(10.0)),
+                        0.0,
+                        Color32::BLUE,
+                    );
+                });
+            });
+        });
+
+        let shapes = core::mem::take(&mut output.shapes);
+        output.drop_without_applying_deltas();
+
+        let find = |color| {
+            shapes.iter().find_map(|clipped| match &clipped.shape {
+                Shape::Rect(rect_shape) if rect_shape.fill == color => Some(rect_shape.rect),
+                _ => None,
+            })
+        };
+        let left = find(Color32::RED).expect("left scene painted a rect");
+        let right = find(Color32::BLUE).expect("right scene painted a rect");
+
+        assert!(
+            left.center().x < 200.0,
+            "left scene content drifted into the right column: {left:?}"
+        );
+        assert!(
+            right.center().x > 200.0,
+            "right scene content drifted into the left column: {right:?}"
+        );
     }
 }
