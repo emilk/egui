@@ -948,7 +948,7 @@ impl Panel {
             let outer_margin = f32::from(side.resize_margin(frame.outer_margin));
             let outline_edge = side.resize_pos(shifted_outer_rect) + side.sign() * outer_margin;
             let line_pos = outline_edge - 0.5 * side.sign() * stroke.width;
-            let cross_range = shifted_outer_rect.range_along(side.cross_axis());
+            let cross_range = visible_outer_rect.range_along(side.cross_axis());
             if axis == 0 {
                 parent_ui.painter().vline(line_pos, cross_range, stroke);
             } else {
