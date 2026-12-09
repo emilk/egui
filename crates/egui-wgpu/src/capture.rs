@@ -199,11 +199,14 @@ impl CaptureState {
         let tex_extent = self.texture.size();
         let padding = self.padding;
         let to_rgba = match format {
-            wgpu::TextureFormat::Rgba8Unorm => [0, 1, 2, 3],
-            wgpu::TextureFormat::Bgra8Unorm => [2, 1, 0, 3],
+            // The sRGB formats share the byte layout of their non-sRGB
+            // counterparts, and `ColorImage` holds gamma-space sRGB bytes,
+            // which is exactly what an sRGB target stores.
+            wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Rgba8UnormSrgb => [0, 1, 2, 3],
+            wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb => [2, 1, 0, 3],
             _ => {
                 log::error!(
-                    "Screen can't be captured unless the surface format is Rgba8Unorm or Bgra8Unorm. Current surface format is {format:?}"
+                    "Screen can't be captured unless the surface format is Rgba8Unorm, Rgba8UnormSrgb, Bgra8Unorm or Bgra8UnormSrgb. Current surface format is {format:?}"
                 );
                 return;
             }
@@ -266,6 +269,88 @@ impl BufferPadding {
         Self {
             unpadded_bytes_per_row,
             padded_bytes_per_row,
+        }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    /// Read a buffer with a known pattern back with [`CaptureState::read_screen_rgba`].
+    fn read_back(format: wgpu::TextureFormat) -> (Vec<u8>, epaint::ColorImage) {
+        let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+        let [width, height] = [3, 2];
+        let size = wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
+        let capture = CaptureState::new(&device, size, format);
+        let padding = BufferPadding::new(width);
+
+        // Give every byte a distinct value, so a wrong row stride or channel
+        // order shows up in the result.
+        let bytes: Vec<u8> = (0..padding.padded_bytes_per_row * height)
+            .map(|i| (i % 251) as u8)
+            .collect();
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("readback"),
+            size: u64::from(padding.padded_bytes_per_row) * u64::from(height),
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&buffer, 0, &bytes);
+
+        let (sender, receiver) = std::sync::mpsc::channel();
+        capture.read_screen_rgba(
+            buffer,
+            vec![ScreenshotCallback::new(move |image| {
+                let _ = sender.send(image);
+            })],
+        );
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("the noop device should not fail to poll");
+
+        let image = match receiver.try_recv() {
+            Ok(image) => image,
+            Err(err) => panic!("the screenshot callback should be called for {format:?}: {err}"),
+        };
+        (bytes, (*image).clone())
+    }
+
+    /// Every 8-bit surface format reads back, with the channels in the right order.
+    #[test]
+    fn read_screen_rgba_handles_all_8bit_surface_formats() {
+        for (format, to_rgba) in [
+            (wgpu::TextureFormat::Rgba8Unorm, [0, 1, 2, 3]),
+            (wgpu::TextureFormat::Rgba8UnormSrgb, [0, 1, 2, 3]),
+            (wgpu::TextureFormat::Bgra8Unorm, [2, 1, 0, 3]),
+            (wgpu::TextureFormat::Bgra8UnormSrgb, [2, 1, 0, 3]),
+        ] {
+            let (bytes, image) = read_back(format);
+            let [width, height] = [3usize, 2];
+            let padded_bytes_per_row =
+                BufferPadding::new(width as u32).padded_bytes_per_row as usize;
+            assert_eq!(image.resolution(), [width, height], "{format:?}");
+
+            for y in 0..height {
+                for x in 0..width {
+                    let offset = y * padded_bytes_per_row + x * 4;
+                    let expected = epaint::Color32::from_rgba_premultiplied(
+                        bytes[offset + to_rgba[0]],
+                        bytes[offset + to_rgba[1]],
+                        bytes[offset + to_rgba[2]],
+                        bytes[offset + to_rgba[3]],
+                    );
+                    assert_eq!(
+                        image.pixels()[y * width + x],
+                        expected,
+                        "{format:?} at ({x}, {y})"
+                    );
+                }
+            }
         }
     }
 }
