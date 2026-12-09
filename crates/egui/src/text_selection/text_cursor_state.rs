@@ -317,7 +317,14 @@ fn select_word_at(text: &str, ccursor: CCursor) -> CCursorRange {
 
 fn select_line_at(text: &str, ccursor: CCursor) -> CCursorRange {
     if ccursor.index == CharIndex::ZERO {
-        CCursorRange::two(ccursor, ccursor_next_line(text, ccursor))
+        let max = if text.starts_with(is_linebreak) {
+            // The first line is empty: select its line break,
+            // as there is nothing else to select (and nothing to see).
+            line_break_at(text, ccursor).1
+        } else {
+            ccursor_next_line(text, ccursor)
+        };
+        CCursorRange::two(ccursor, max)
     } else {
         let it = text.chars();
         let mut it = it.skip(ccursor.index.0 - 1);
@@ -332,8 +339,9 @@ fn select_line_at(text: &str, ccursor: CCursor) -> CCursorRange {
                     let max = ccursor_next_line(text, min);
                     CCursorRange::two(min, max)
                 } else if is_linebreak(char_after_cursor) {
-                    let min = ccursor_previous_line(text, ccursor);
-                    let max = ccursor_next_line(text, ccursor);
+                    // The cursor is on an empty line (between two line breaks):
+                    // select that line's line break, not the lines around it.
+                    let (min, max) = line_break_at(text, ccursor);
                     CCursorRange::two(min, max)
                 } else {
                     let max = ccursor_next_line(text, ccursor);
@@ -347,6 +355,30 @@ fn select_line_at(text: &str, ccursor: CCursor) -> CCursorRange {
             let max = ccursor_next_line(text, ccursor);
             CCursorRange::two(ccursor, max)
         }
+    }
+}
+
+/// The `(min, max)` of the line break at `ccursor`, treating `\r\n` as one line break.
+///
+/// `ccursor` must be on a line break.
+fn line_break_at(text: &str, ccursor: CCursor) -> (CCursor, CCursor) {
+    let mut chars = text.chars().skip(ccursor.index.0);
+    let here = chars.next();
+    let after = chars.next();
+    let before = ccursor
+        .index
+        .0
+        .checked_sub(1)
+        .and_then(|i| text.chars().nth(i));
+
+    if before == Some('\r') && here == Some('\n') {
+        // The cursor is in the middle of a `\r\n`.
+        (ccursor - 1, ccursor + 1)
+    } else if here == Some('\r') && after == Some('\n') {
+        // The cursor is at the start of a `\r\n`.
+        (ccursor, ccursor + 2)
+    } else {
+        (ccursor, ccursor + 1)
     }
 }
 
@@ -423,18 +455,18 @@ fn next_line_boundary_char_index(
     mut index: CharIndex,
 ) -> CharIndex {
     let mut it = it.skip(index.0);
-    if let Some(_first) = it.next() {
-        index += 1;
+    let Some(first) = it.next() else {
+        return index;
+    };
+    index += 1;
 
-        if let Some(second) = it.next() {
-            index += 1;
-            for next in it {
-                if is_linebreak(next) != is_linebreak(second) {
-                    break;
-                }
-                index += 1;
-            }
+    // Skip the rest of the run of line breaks (or of non-line breaks),
+    // e.g. both `\r` and `\n` of a `\r\n`:
+    for next in it {
+        if is_linebreak(next) != is_linebreak(first) {
+            break;
         }
+        index += 1;
     }
     index
 }
@@ -656,6 +688,74 @@ mod test {
 
         let range = extend_granular_select(SelectGranularity::Line, anchor, text, CCursor::new(2));
         assert_eq!(range.slice_str(text), "first\nsecond");
+    }
+
+    #[test]
+    fn test_select_line_at_empty_and_short_lines() {
+        // An empty line is selected as its own line break,
+        // never as the lines around it:
+        let cases = [
+            ("abc\n\ndef", 4, "\n"),
+            ("abc\r\ndef", 4, "\r\n"), // cursor between `\r` and `\n`
+            ("\nabc", 0, "\n"),        // empty first line
+            ("\r\nabc", 0, "\r\n"),    // empty first line
+            ("abc\r\rdef", 4, "\r"),
+            ("a\n\r\nb", 2, "\r\n"), // empty line terminated by `\r\n`
+        ];
+        for (text, cursor, expected) in cases {
+            let range = select_line_at(text, CCursor::new(cursor));
+            assert_eq!(
+                range.slice_str(text),
+                expected,
+                "text={text:?}, cursor={cursor}"
+            );
+        }
+
+        // A one-character line is selected without its line break:
+        for cursor in [0, 1] {
+            assert_eq!(
+                select_line_at("a\nb", CCursor::new(cursor)).slice_str("a\nb"),
+                "a",
+                "cursor={cursor}"
+            );
+        }
+        // ... also when it is followed by an empty line:
+        assert_eq!(
+            select_line_at("a\n\nb\nc", CCursor::new(4)).slice_str("a\n\nb\nc"),
+            "b"
+        );
+
+        // A non-empty line is still selected without its line break:
+        assert_eq!(
+            select_line_at("abc\ndef", CCursor::new(1)).slice_str("abc\ndef"),
+            "abc"
+        );
+        assert_eq!(
+            select_line_at("abc\ndef", CCursor::new(4)).slice_str("abc\ndef"),
+            "def"
+        );
+
+        // The selection always contains the cursor and stays in bounds:
+        for text in [
+            "abc\n\ndef",
+            "abc\r\ndef",
+            "\n\n",
+            "a\rb\n\r\nc",
+            "a\n\nb\nc",
+            "a\r\nb\r\nc",
+        ] {
+            let num_chars = text.chars().count();
+            for cursor in 0..=num_chars {
+                let range = select_line_at(text, CCursor::new(cursor));
+                let [min, max] = range.sorted_cursors();
+                assert!(
+                    min.index.0 <= cursor && cursor <= max.index.0,
+                    "text={text:?}, cursor={cursor}, range={:?}",
+                    (min.index.0, max.index.0)
+                );
+                assert!(max.index.0 <= num_chars, "text={text:?}, cursor={cursor}");
+            }
+        }
     }
 
     #[test]
