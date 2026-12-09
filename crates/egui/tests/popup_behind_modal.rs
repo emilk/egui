@@ -7,10 +7,13 @@ use egui::{
 #[derive(Default)]
 struct TestState {
     show_modal: bool,
+
     /// Show the menu button inside the modal instead of in the background.
     menu_in_modal: bool,
+
     /// Was the menu content shown this frame?
     menu_shown: bool,
+
     /// Did the modal want to close at any point?
     modal_should_close: bool,
     menu_button_pos: Pos2,
