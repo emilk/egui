@@ -16,11 +16,15 @@ struct Entry {
 struct State {
     pass_index: u64,
     cache: HashMap<String, HashMap<SizeHint, Entry>>,
-    options: resvg::usvg::Options<'static>,
+    options: resvg::usvg::Options,
 }
 
 pub struct SvgLoader {
     state: Mutex<State>,
+
+    /// Loads the system fonts the first time an SVG needs one.
+    #[cfg(feature = "svg_text")]
+    fonts: resvg::usvg::FontdbResolver,
 }
 
 impl SvgLoader {
@@ -33,19 +37,14 @@ fn is_supported(uri: &str) -> bool {
 
 impl Default for SvgLoader {
     fn default() -> Self {
-        // opt is mutated when `svg_text` feature flag is enabled
-        #[allow(clippy::allow_attributes, unused_mut)]
-        let mut options = resvg::usvg::Options::default();
-
-        #[cfg(feature = "svg_text")]
-        options.fontdb_mut().load_system_fonts();
-
         Self {
             state: Mutex::new(State {
                 pass_index: 0,
                 cache: HashMap::default(),
-                options,
+                options: resvg::usvg::Options::default(),
             }),
+            #[cfg(feature = "svg_text")]
+            fonts: resvg::usvg::FontdbResolver::system(),
         }
     }
 }
@@ -80,8 +79,17 @@ impl ImageLoader for SvgLoader {
             match ctx.try_load_bytes(uri) {
                 Ok(BytesPoll::Ready { bytes, .. }) => {
                     log::trace!("Started loading {uri:?}");
-                    let result = crate::image::load_svg_bytes_with_size(&bytes, size_hint, options)
-                        .map(Arc::new);
+                    #[cfg(feature = "svg_text")]
+                    let resolvers = resvg::usvg::Resolvers {
+                        font: &self.fonts,
+                        ..Default::default()
+                    };
+                    #[cfg(not(feature = "svg_text"))]
+                    let resolvers = resvg::usvg::Resolvers::default();
+                    let result = crate::image::load_svg_bytes_with_size(
+                        &bytes, size_hint, options, &resolvers,
+                    )
+                    .map(Arc::new);
 
                     log::trace!("Finished loading {uri:?}");
                     bucket.insert(
