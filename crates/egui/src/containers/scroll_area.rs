@@ -1578,6 +1578,10 @@ impl Prepared {
                     remap(new_handle_top, handle_travel, 0.0..=max_offset[d])
                 };
 
+                // The user is now controlling the offset directly,
+                // so any kinetic scrolling must stop:
+                state.vel[d] = 0.0;
+
                 // some manual action taken, scroll not stuck
                 state.scroll_stuck_to_end[d] = false;
                 state.offset_target[d] = None;
@@ -1808,5 +1812,70 @@ mod tests {
         };
         assert_eq!(state.clamped_offset(), Vec2::new(0.0, 100.0));
         assert_eq!(state.overscroll(), Vec2::new(-10.0, 50.0));
+    }
+
+    #[test]
+    fn grabbing_the_scroll_bar_stops_kinetic_scrolling() {
+        use crate::{Event, Modifiers, PointerButton, RawInput};
+
+        let ctx = Context::default();
+        ctx.all_styles_mut(|style| style.animation_time = 0.0);
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(200.0, 200.0));
+
+        let run = |events: Vec<Event>| {
+            let input = RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            let mut id = None;
+            let output = ctx.run_ui(input, |ui| {
+                ui.spacing_mut().scroll = crate::style::ScrollStyle::solid();
+                let output = ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                    for i in 0..200 {
+                        ui.label(format!("Row {i}"));
+                    }
+                });
+                id = Some(output.id);
+            });
+            output.drop_without_applying_deltas();
+            id
+        };
+
+        let id = run(vec![]).expect("The scroll area should have been shown");
+        // Let the scroll bar fade in, so that it has a full-width interaction rect:
+        for _ in 0..30 {
+            run(vec![]);
+        }
+
+        // Pretend a fling is in progress:
+        let mut state =
+            State::load(&ctx, id).expect("The scroll area should have stored its state");
+        state.vel = Vec2::new(0.0, 300.0);
+        state.store(&ctx, id);
+
+        // Grab the vertical scroll bar on the right edge:
+        let offset_before_press = State::load(&ctx, id).unwrap().unclamped_offset();
+        let bar_pos = Pos2::new(screen.right() - 3.0, screen.center().y);
+        run(vec![Event::PointerMoved(bar_pos)]);
+        run(vec![Event::PointerButton {
+            pos: bar_pos,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        }]);
+
+        let state = State::load(&ctx, id).expect("The scroll area should still have its state");
+        assert!(
+            offset_before_press.y + 100.0 < state.unclamped_offset().y,
+            "The scroll bar should have taken over the offset: {} -> {}",
+            offset_before_press.y,
+            state.unclamped_offset().y
+        );
+        assert_eq!(
+            state.vel,
+            Vec2::ZERO,
+            "Grabbing the scroll bar should stop the kinetic scrolling"
+        );
     }
 }
