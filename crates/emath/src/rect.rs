@@ -778,7 +778,12 @@ impl Rect {
         let mut tmin = -f32::INFINITY;
         let mut tmax = f32::INFINITY;
 
-        if d.x != 0.0 {
+        if d.x == 0.0 {
+            if !self.x_range().contains(o.x) {
+                // The ray is parallel to the y axis, and beside the rect.
+                return false;
+            }
+        } else {
             let tx1 = (self.min.x - o.x) / d.x;
             let tx2 = (self.max.x - o.x) / d.x;
 
@@ -786,7 +791,12 @@ impl Rect {
             tmax = tmax.min(tx1.max(tx2));
         }
 
-        if d.y != 0.0 {
+        if d.y == 0.0 {
+            if !self.y_range().contains(o.y) {
+                // The ray is parallel to the x axis, and beside the rect.
+                return false;
+            }
+        } else {
             let ty1 = (self.min.y - o.y) / d.y;
             let ty2 = (self.max.y - o.y) / d.y;
 
@@ -968,6 +978,28 @@ mod tests {
 
         println!("Leftward ray from right:");
         assert!(rect.intersects_ray(pos2(4.0, 2.0), Vec2::LEFT));
+    }
+
+    #[test]
+    fn intersects_ray_missing_a_slab() {
+        let rect = Rect::from_min_max(pos2(1.0, 1.0), pos2(3.0, 3.0));
+
+        // Axis-aligned rays beside the rect never hit it,
+        // no matter where they are along the other axis:
+        assert!(!rect.intersects_ray(pos2(0.0, 2.0), Vec2::UP));
+        assert!(!rect.intersects_ray(pos2(4.0, 2.0), Vec2::DOWN));
+        assert!(!rect.intersects_ray(pos2(2.0, 0.0), Vec2::RIGHT));
+        assert!(!rect.intersects_ray(pos2(2.0, 4.0), Vec2::LEFT));
+
+        // ...but axis-aligned rays that do pass through it still hit it:
+        assert!(rect.intersects_ray(pos2(2.0, 0.0), Vec2::DOWN));
+        assert!(rect.intersects_ray(pos2(2.0, 4.0), Vec2::UP));
+        assert!(rect.intersects_ray(pos2(0.0, 2.0), Vec2::RIGHT));
+        assert!(rect.intersects_ray(pos2(4.0, 2.0), Vec2::LEFT));
+
+        // And a ray starting inside always hits it:
+        assert!(rect.intersects_ray(pos2(2.0, 2.0), Vec2::UP));
+        assert!(rect.intersects_ray(pos2(2.0, 2.0), Vec2::RIGHT));
     }
 
     #[test]
