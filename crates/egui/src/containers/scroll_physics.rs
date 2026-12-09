@@ -294,29 +294,53 @@ fn rubber_band_drag(
         return offset;
     }
 
-    let edge = bounds.clamp(offset);
-    let overscroll = offset - edge;
-
-    // iOS: `overscroll(raw) = d · (1 − 1 / (slope · raw / d + 1))`, with `d = viewport_extent`.
-    // Differentiating gives `d overscroll / d raw = slope · (1 − overscroll / d)²`,
-    // which we integrate incrementally so we don't need to track the raw finger distance.
-    let fraction = if 0.0 < viewport_extent {
-        (overscroll.abs() / viewport_extent).min(1.0)
+    // The resistance is integrated with the slope at the start of each step, so one big
+    // step can jump far past the asymptote (`viewport_extent`). There the slope is zero,
+    // and the content is stuck until the drag ends. Integrate in sub-steps small enough
+    // that each one covers at most half of the remaining distance to the asymptote.
+    let max_step = if 0.0 < viewport_extent && 0.0 < slope {
+        viewport_extent / (2.0 * slope)
     } else {
-        1.0
+        f32::INFINITY
     };
-    let factor = slope * (1.0 - fraction).powi(2);
 
-    let new_overscroll = overscroll + delta * factor;
+    loop {
+        let step = delta.clamp(-max_step, max_step);
+        delta -= step;
 
-    if overscroll != 0.0 && new_overscroll.signum() != overscroll.signum() {
-        // We dragged back past the edge into the valid range.
-        // Spend the rest of the delta moving freely inside the bounds:
-        let delta_to_reach_edge = -overscroll / factor;
-        let remaining = delta - delta_to_reach_edge;
-        bounds.clamp(edge + remaining)
-    } else {
-        edge + new_overscroll
+        let edge = bounds.clamp(offset);
+        let overscroll = offset - edge;
+
+        // iOS: `overscroll(raw) = d · (1 − 1 / (slope · raw / d + 1))`, with `d = viewport_extent`.
+        // Differentiating gives `d overscroll / d raw = slope · (1 − overscroll / d)²`,
+        // which we integrate incrementally so we don't need to track the raw finger distance.
+        let fraction = if 0.0 < viewport_extent {
+            (overscroll.abs() / viewport_extent).min(1.0)
+        } else {
+            1.0
+        };
+        let factor = slope * (1.0 - fraction).powi(2);
+
+        let new_overscroll = overscroll + step * factor;
+
+        if overscroll != 0.0 && new_overscroll.signum() != overscroll.signum() {
+            // We dragged back past the edge into the valid range.
+            // Spend the rest of the delta moving freely inside the bounds:
+            let delta_to_reach_edge = -overscroll / factor;
+            let remaining = step - delta_to_reach_edge + delta;
+            return bounds.clamp(edge + remaining);
+        }
+
+        let new_offset = edge + new_overscroll;
+        if new_offset == offset {
+            // Fully stretched (or rounded away): no step can move us further.
+            return offset;
+        }
+        offset = new_offset;
+
+        if delta == 0.0 {
+            return offset;
+        }
     }
 }
 
@@ -489,6 +513,40 @@ mod tests {
             wheel(-10.0, fingers, true),
             &mut bounced
         ));
+    }
+
+    /// A single big drag must not jump past the asymptote (the viewport extent):
+    /// out there the resistance is zero, so the content would be stuck until release.
+    #[test]
+    fn drag_never_stretches_past_the_asymptote() {
+        let p = physics(true);
+
+        let offset = p.drag(0.0, -1000.0);
+        assert!(
+            offset.abs() <= p.viewport_extent,
+            "Stretched past the viewport: {offset}"
+        );
+        assert!(
+            offset < -p.viewport_extent * 0.5,
+            "Should still stretch a lot: {offset}"
+        );
+        let back = p.drag(offset, 100.0);
+        assert!(
+            back > offset,
+            "Stuck at {offset}, dragging back gave {back}"
+        );
+
+        // Same at the far edge:
+        let offset = p.drag(p.bounds.max, 1000.0);
+        assert!(
+            p.bounds.max <= offset && offset <= p.bounds.max + p.viewport_extent,
+            "Stretched past the viewport: {offset}"
+        );
+        let back = p.drag(offset, -100.0);
+        assert!(
+            back < offset,
+            "Stuck at {offset}, dragging back gave {back}"
+        );
     }
 
     #[test]
