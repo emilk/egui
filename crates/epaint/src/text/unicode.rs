@@ -45,18 +45,22 @@ pub(super) fn invisible_char(c: char) -> bool {
     )
 }
 
-/// Whitespace where a line may be broken.
+/// Characters where a line may be broken.
 ///
 /// Excludes the no-break spaces, which are used e.g. as thousands separators (`1\u{202F}234`).
+///
+/// Includes the zero-width space (`\u{200B}`), which is a line-break opportunity
+/// (UAX #14 class `ZW`) even though it is not `White_Space`.
 #[inline]
 pub(super) fn is_breaking_space(c: char) -> bool {
-    c.is_whitespace()
-        && !matches!(
-            c,
-            '\u{00A0}' // NO-BREAK SPACE
-            | '\u{2007}' // FIGURE SPACE
-            | '\u{202F}' // NARROW NO-BREAK SPACE
-        )
+    c == '\u{200B}' // ZERO WIDTH SPACE
+        || (c.is_whitespace()
+            && !matches!(
+                c,
+                '\u{00A0}' // NO-BREAK SPACE
+                | '\u{2007}' // FIGURE SPACE
+                | '\u{202F}' // NARROW NO-BREAK SPACE
+            ))
 }
 
 #[inline]
@@ -97,4 +101,72 @@ pub(super) fn is_combining_mark(c: char) -> bool {
             | GeneralCategory::SpacingMark
             | GeneralCategory::EnclosingMark
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zero_width_space_is_a_break_opportunity() {
+        assert!(
+            is_breaking_space('\u{200B}'),
+            "ZWSP is a line-break opportunity"
+        );
+
+        // No-break spaces are used e.g. as thousands separators, and joiners
+        // glue clusters together: none of them may break.
+        for no_break in [
+            '\u{00A0}', // NO-BREAK SPACE
+            '\u{2007}', // FIGURE SPACE
+            '\u{202F}', // NARROW NO-BREAK SPACE
+            '\u{200C}', // ZERO WIDTH NON-JOINER
+            '\u{200D}', // ZERO WIDTH JOINER
+            '\u{2060}', // WORD JOINER
+            '\u{FEFF}', // ZERO WIDTH NO-BREAK SPACE
+            'a',
+        ] {
+            assert!(!is_breaking_space(no_break), "{no_break:?}");
+        }
+
+        assert!(is_breaking_space(' '));
+        assert!(is_breaking_space('\t'));
+    }
+
+    /// A wrapping row should break at a zero-width space instead of mid-word.
+    #[test]
+    fn wrapping_prefers_zero_width_space_over_mid_word() {
+        use crate::{
+            Color32, ColorImage,
+            text::{
+                FontDefinitions, Fonts, GlyphBitmap, GlyphRasterizer, GlyphRasterizerRequest,
+                LayoutJob, RasterizedGlyph, TextFormat, TextOptions,
+            },
+        };
+
+        // Every cluster is exactly 10 px wide, so the test needs no font data:
+        let rasterizer = GlyphRasterizer::new("test/10px", |_: &GlyphRasterizerRequest<'_>| {
+            Some(RasterizedGlyph {
+                bitmap: GlyphBitmap {
+                    image: ColorImage::new([1, 1], vec![Color32::WHITE]),
+                    offset_px: Default::default(),
+                    is_color: false,
+                },
+                advance_px: 10.0,
+            })
+        });
+        let mut fonts = Fonts::new(TextOptions::default(), FontDefinitions::empty());
+        fonts.set_glyph_rasterizers(vec![rasterizer]);
+
+        let mut job =
+            LayoutJob::single_section("aaaa\u{200B}bbbbbbbb".to_owned(), TextFormat::default());
+        job.wrap.max_width = 60.0; // Six clusters per row.
+        let galley = fonts.with_pixels_per_point(1.0).layout_job(job);
+
+        let rows: Vec<String> = galley.rows.iter().map(|row| row.text()).collect();
+        assert_eq!(
+            rows[0], "aaaa\u{200B}",
+            "the row should end at the zero-width space, not mid-word: {rows:?}"
+        );
+    }
 }
