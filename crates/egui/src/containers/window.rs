@@ -1680,4 +1680,45 @@ mod tests {
             );
         }
     }
+
+    /// A window without a title bar has nothing to click to re-open it,
+    /// so `default_open(false)` must not hide its body.
+    #[test]
+    fn window_without_title_bar_is_never_collapsed() {
+        let ctx = Context::default();
+        let mut inner = None;
+        let mut rect = None;
+        for _ in 0..3 {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+                ..Default::default()
+            };
+            let output = ctx.run_ui(input, |ui| {
+                let response = Window::new("Window")
+                    .id(window_id())
+                    .title_bar(false)
+                    .default_open(false)
+                    .show(ui.ctx(), |ui| {
+                        ui.label("Hello");
+                        42
+                    });
+                if let Some(response) = response {
+                    rect = Some(response.response.rect);
+                    inner = response.inner;
+                }
+            });
+            output.drop_without_applying_deltas();
+        }
+
+        assert_eq!(
+            inner,
+            Some(42),
+            "The body of a window without a title bar must be shown"
+        );
+        let rect = rect.expect("The window was not shown");
+        assert!(
+            rect.height() > 10.0,
+            "The window collapsed to an empty rect: {rect:?}"
+        );
+    }
 }
