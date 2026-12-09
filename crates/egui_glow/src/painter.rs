@@ -692,6 +692,12 @@ impl Painter {
         profiling::function_scope!();
         let mut pixels = vec![0_u8; (w * h * 3) as usize];
         unsafe {
+            // `pixels` is tightly packed, but `glReadPixels` pads each row to
+            // `PACK_ALIGNMENT` (4 by default), and 3 bytes per pixel is not always a
+            // multiple of 4. Without this the driver both shifts every row after the
+            // first and writes past the end of `pixels`.
+            let pack_alignment = self.gl.get_parameter_i32(glow::PACK_ALIGNMENT);
+            self.gl.pixel_store_i32(glow::PACK_ALIGNMENT, 1);
             self.gl.read_pixels(
                 0,
                 0,
@@ -701,6 +707,8 @@ impl Painter {
                 glow::UNSIGNED_BYTE,
                 glow::PixelPackData::Slice(Some(&mut pixels)),
             );
+            self.gl
+                .pixel_store_i32(glow::PACK_ALIGNMENT, pack_alignment);
         }
         pixels
     }
