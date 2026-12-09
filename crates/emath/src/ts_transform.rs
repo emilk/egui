@@ -53,7 +53,7 @@ impl TSTransform {
 
     /// Is this a valid, invertible transform?
     pub fn is_valid(&self) -> bool {
-        self.scaling.is_finite() && self.translation.x.is_finite() && self.scaling != 0.0
+        self.scaling.is_finite() && self.scaling != 0.0 && self.translation.is_finite()
     }
 
     /// Inverts the transform.
@@ -146,6 +146,38 @@ impl core::ops::Mul<Self> for TSTransform {
         Self {
             scaling: self.scaling * rhs.scaling,
             translation: self.translation + self.scaling * rhs.translation,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TSTransform;
+    use crate::{Vec2, vec2};
+
+    #[test]
+    fn is_valid_requires_a_finite_translation() {
+        assert!(TSTransform::IDENTITY.is_valid());
+        assert!(TSTransform::new(vec2(10.0, -5.0), 2.0).is_valid());
+
+        // A non-finite translation is not invertible, on either axis.
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert!(
+                !TSTransform::new(vec2(bad, 0.0), 1.0).is_valid(),
+                "translation.x = {bad}"
+            );
+            assert!(
+                !TSTransform::new(vec2(0.0, bad), 1.0).is_valid(),
+                "translation.y = {bad}"
+            );
+        }
+
+        // The scaling must be finite and non-zero.
+        for bad in [0.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert!(
+                !TSTransform::new(Vec2::ZERO, bad).is_valid(),
+                "scaling = {bad}"
+            );
         }
     }
 }
