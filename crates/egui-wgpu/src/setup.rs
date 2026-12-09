@@ -61,6 +61,30 @@ pub enum WgpuSetup {
     Existing(WgpuSetupExisting),
 }
 
+/// The limits egui asks an adapter for.
+///
+/// egui wants a texture large enough for 4k+ displays and depth buffers, but
+/// [`wgpu::Adapter::request_device`] rejects a request for more than the adapter
+/// supports, which stopped egui from starting at all on downlevel adapters such
+/// as the Raspberry Pi (see [#8311](https://github.com/emilk/egui/issues/8311)
+/// and [#8651](https://github.com/emilk/egui/issues/8651)).
+fn required_limits(adapter_limits: &wgpu::Limits, backend: wgpu::Backend) -> wgpu::Limits {
+    let base_limits = if backend == wgpu::Backend::Gl {
+        wgpu::Limits::downlevel_webgl2_defaults()
+    } else {
+        wgpu::Limits::default()
+    };
+
+    wgpu::Limits {
+        // When using a depth buffer, we have to be able to create a texture
+        // large enough for the entire surface, and we want to support 4k+ displays.
+        max_texture_dimension_2d: 8192,
+        ..base_limits
+    }
+    // Never ask for more than the adapter has.
+    .or_worse_values_from(adapter_limits)
+}
+
 impl WgpuSetup {
     /// Creates a new [`WgpuSetup::CreateNew`] with the given display handle.
     ///
@@ -257,23 +281,10 @@ impl WgpuSetupCreateNew {
 
             native_adapter_selector: None,
 
-            device_descriptor: Arc::new(|adapter| {
-                let base_limits = if adapter.get_info().backend == wgpu::Backend::Gl {
-                    wgpu::Limits::downlevel_webgl2_defaults()
-                } else {
-                    wgpu::Limits::default()
-                };
-
-                wgpu::DeviceDescriptor {
-                    label: Some("egui wgpu device"),
-                    required_limits: wgpu::Limits {
-                        // When using a depth buffer, we have to be able to create a texture
-                        // large enough for the entire surface, and we want to support 4k+ displays.
-                        max_texture_dimension_2d: 8192,
-                        ..base_limits
-                    },
-                    ..Default::default()
-                }
+            device_descriptor: Arc::new(|adapter| wgpu::DeviceDescriptor {
+                label: Some("egui wgpu device"),
+                required_limits: required_limits(&adapter.limits(), adapter.get_info().backend),
+                ..Default::default()
             }),
         }
     }
@@ -328,4 +339,46 @@ pub struct WgpuSetupExisting {
     pub adapter: wgpu::Adapter,
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::required_limits;
+
+    /// Requesting more than the adapter has fails with `RequestDeviceError::LimitsExceeded`.
+    #[test]
+    fn required_limits_fit_the_adapter() {
+        // Raspberry Pi 4: fewer color attachments and a smaller texture than wgpu's defaults.
+        let pi4 = wgpu::Limits {
+            max_color_attachments: 4,
+            max_texture_dimension_2d: 4096,
+            ..wgpu::Limits::default()
+        };
+        for backend in [wgpu::Backend::Gl, wgpu::Backend::Vulkan] {
+            let required = required_limits(&pi4, backend);
+            assert!(
+                required.check_limits(&pi4),
+                "{backend:?}: {required:?} must fit {pi4:?}"
+            );
+        }
+
+        // Raspberry Pi 5 on Vulkan: one fewer inter-stage shader variable.
+        let pi5 = wgpu::Limits {
+            max_inter_stage_shader_variables: 15,
+            ..wgpu::Limits::default()
+        };
+        let required = required_limits(&pi5, wgpu::Backend::Vulkan);
+        assert!(required.check_limits(&pi5), "{required:?} must fit {pi5:?}");
+    }
+
+    /// A capable adapter still gets the texture size egui wants.
+    #[test]
+    fn capable_adapter_keeps_the_wanted_texture_size() {
+        let capable = wgpu::Limits {
+            max_texture_dimension_2d: 16384,
+            ..wgpu::Limits::default()
+        };
+        let required = required_limits(&capable, wgpu::Backend::Vulkan);
+        assert_eq!(required.max_texture_dimension_2d, 8192);
+    }
 }
