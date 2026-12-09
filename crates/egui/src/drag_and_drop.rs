@@ -113,7 +113,17 @@ impl DragAndDrop {
     where
         Payload: Any + Send + Sync,
     {
-        ctx.plugin::<Self>().lock().payload.take()?.downcast().ok()
+        let plugin_handle = ctx.plugin::<Self>();
+        let mut plugin = plugin_handle.lock();
+        let payload = plugin.payload.take()?;
+        match payload.downcast::<Payload>() {
+            Ok(payload) => Some(payload),
+            Err(payload) => {
+                // Not the requested type: put it back so another drop zone can still take it.
+                plugin.payload = Some(payload);
+                None
+            }
+        }
     }
 
     /// Are we carrying a payload of the given type?
@@ -133,5 +143,35 @@ impl DragAndDrop {
     /// (if there is a payload).
     pub fn has_any_payload(ctx: &Context) -> bool {
         ctx.plugin::<Self>().lock().payload.is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn take_payload_of_other_type_keeps_payload() {
+        let ctx = Context::default();
+        DragAndDrop::set_payload(&ctx, "payload".to_owned());
+
+        // Taking a payload of the wrong type must not consume it:
+        assert!(DragAndDrop::take_payload::<u32>(&ctx).is_none());
+        assert!(DragAndDrop::has_any_payload(&ctx));
+        assert_eq!(
+            DragAndDrop::payload::<String>(&ctx)
+                .as_deref()
+                .map(String::as_str),
+            Some("payload")
+        );
+
+        // Taking the right type does consume it:
+        assert_eq!(
+            DragAndDrop::take_payload::<String>(&ctx)
+                .as_deref()
+                .map(String::as_str),
+            Some("payload")
+        );
+        assert!(!DragAndDrop::has_any_payload(&ctx));
     }
 }
