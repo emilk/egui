@@ -1713,13 +1713,18 @@ impl Tessellator {
             return;
         }
 
-        if self.options.coarse_tessellation_culling
-            && !self
-                .clip_rect
-                .expand2(radius + Vec2::splat(stroke.width))
-                .contains(center)
-        {
-            return;
+        if self.options.coarse_tessellation_culling {
+            // The ellipse may be rotated, so bounding `radius` along the axes would cull
+            // ellipses that are still visible (e.g. a tall ellipse rotated by 90°).
+            // Bound the rotated extent instead:
+            let bounding_rect =
+                Rect::from_center_size(Pos2::ZERO, 2.0 * (radius + Vec2::splat(stroke.width)))
+                    .rotate_bb(Rot2::from_angle(angle))
+                    .translate(center.to_vec2());
+
+            if !bounding_rect.intersects(self.clip_rect) {
+                return;
+            }
         }
 
         // Get the max pixel radius
@@ -2960,5 +2965,45 @@ fn tessellate_band_stroke_kind() {
     assert_eq!(
         tessellate(StrokeKind::Outside).calc_bounds().y_range(),
         -2.0..=12.0
+    );
+}
+
+#[test]
+fn rotated_ellipse_is_not_culled() {
+    use crate::*;
+
+    fn tessellate(ellipse: EllipseShape, clip_rect: Rect) -> Mesh {
+        let mut tessellator = Tessellator::new(1.0, Default::default(), [1, 1], vec![]);
+        tessellator.set_clip_rect(clip_rect);
+        let mut mesh = Mesh::default();
+        tessellator.tessellate_shape(ellipse.into(), &mut mesh);
+        mesh
+    }
+
+    let clip_rect = Rect::from_min_max(pos2(-50.0, 0.0), pos2(50.0, 10.0));
+
+    // Rotated by 90°, the ellipse extends along y by its x radius, so it clearly
+    // crosses the clip rect even though `clip_rect.expand2(radius)` does not
+    // contain its center:
+    let visible = EllipseShape {
+        center: pos2(0.0, 60.0),
+        radius: vec2(100.0, 1.0),
+        fill: Color32::WHITE,
+        stroke: Stroke::NONE,
+        angle: core::f32::consts::FRAC_PI_2,
+    };
+    assert!(
+        !tessellate(visible, clip_rect).is_empty(),
+        "the rotated ellipse crosses the clip rect, so it must not be culled"
+    );
+
+    // Control: the same ellipse, far away, is still culled.
+    let far_away = EllipseShape {
+        center: pos2(0.0, -200.0),
+        ..visible
+    };
+    assert!(
+        tessellate(far_away, clip_rect).is_empty(),
+        "the ellipse is far outside the clip rect, so it should be culled"
     );
 }
