@@ -154,6 +154,9 @@ where
             None
         } else if let Some(state) = self.redos.pop() {
             self.undos.push_back(state);
+            while self.undos.len() > self.settings.max_undos {
+                self.undos.pop_front();
+            }
             self.undos.back()
         } else {
             None
@@ -217,5 +220,36 @@ where
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `redo` must respect [`Settings::max_undos`], just like `add_undo`.
+    #[test]
+    fn redo_respects_max_undos() {
+        let mut undoer = Undoer::with_settings(Settings {
+            max_undos: 2,
+            stable_time: 0.0,
+            auto_save_interval: 0.0,
+        });
+
+        undoer.feed_state(0.0, &1);
+        undoer.feed_state(0.1, &2);
+        undoer.feed_state(0.2, &2); // Adds `2` as an undo point.
+        undoer.feed_state(0.3, &3); // An uncommitted edit.
+
+        assert_eq!(undoer.undo(&3), Some(&2));
+        assert_eq!(undoer.undo(&2), Some(&1));
+        assert_eq!(undoer.redo(&1), Some(&2));
+        assert_eq!(undoer.redo(&2), Some(&3));
+
+        assert!(
+            undoer.undos.len() <= 2,
+            "redo must respect max_undos, but the undo history grew to {}",
+            undoer.undos.len()
+        );
     }
 }
