@@ -61,6 +61,7 @@ pub struct DragValue<'a> {
     classes: Classes,
     min_size: Option<Vec2>,
     clip_text: bool,
+
     /// Whether the value is an integer, as given to [`Self::new`].
     ///
     /// Integers are shown without decimals, so the fractional `speed` used for
