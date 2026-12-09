@@ -1,6 +1,6 @@
 //! Sizing mode defaults, inheritance, and layout behavior.
 
-use egui::{Align, Context, Id, Layout, Rect, Ui, UiBuilder, Vec2};
+use egui::{Align, Area, Context, Id, Layout, Pos2, Rect, Ui, UiBuilder, Vec2};
 
 #[test]
 fn root_sizing_mode_defaults_to_false() {
@@ -64,4 +64,65 @@ fn sizing_opt_out_preserves_requested_layout_and_widget_widths() {
         assert_eq!(descendant.layout(), inherited.layout());
     });
     output.textures_delta.clear();
+}
+
+/// A root [`Ui`] created in a sizing pass must measure the contents, even if its
+/// layout is centered or justified: the sizing pass is documented as having no
+/// centered or justified layouts, but that was only applied to child UIs.
+#[test]
+fn root_ui_in_sizing_pass_uses_minimal_layout() {
+    let ctx = Context::default();
+    let max_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(200.0, 100.0));
+    let mut output = ctx.run_ui(Default::default(), |_ui| {
+        for (name, layout) in [
+            ("centered", Layout::top_down(Align::Center)),
+            ("justified", Layout::top_down_justified(Align::Min)),
+        ] {
+            let mut root = Ui::new(
+                ctx.clone(),
+                Id::unique(name),
+                UiBuilder::new()
+                    .max_rect(max_rect)
+                    .layout(layout)
+                    .sizing_pass(),
+            );
+            let (_, rect) = root.allocate_space(Vec2::new(30.0, 20.0));
+            assert_eq!(
+                rect.size(),
+                Vec2::new(30.0, 20.0),
+                "a sizing-pass root Ui stretched its widget in a {name} layout"
+            );
+        }
+    });
+    output.textures_delta.clear();
+}
+
+/// [`Area`] uses a root [`Ui`] for its sizing pass, so a centered or justified
+/// area layout must still shrink to its contents instead of staying at
+/// [`egui::Spacing::default_area_size`].
+#[test]
+fn area_in_sizing_pass_shrinks_to_content_for_centered_and_justified_layouts() {
+    fn settled_area_width(layout: Layout) -> f32 {
+        let ctx = Context::default();
+        let mut width = 0.0;
+        for _ in 0..3 {
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                let response = Area::new(ui.make_persistent_id("area"))
+                    .layout(layout)
+                    .show(ui.ctx(), |ui| {
+                        ui.label("hello");
+                    });
+                width = response.response.rect.width();
+            });
+            output.textures_delta.clear();
+        }
+        width
+    }
+
+    let plain = settled_area_width(Layout::top_down(Align::Min));
+    assert_eq!(settled_area_width(Layout::top_down(Align::Center)), plain);
+    assert_eq!(
+        settled_area_width(Layout::top_down_justified(Align::Min)),
+        plain
+    );
 }
