@@ -594,6 +594,13 @@ impl FlatteningParameters {
         // the original author thinks it can be stored as integer if it's not generic.
         // but if so, we have to handle the edge case of the integral being infinite.
         let mut count = (0.5 * integral_diff.abs() * (scale / tolerance).sqrt()).ceil();
+        // Wang's formula: a chord spanning `dt` of the curve is at most `d * dt^2` away
+        // from it, where `d` is the maximum distance between the curve and its chord.
+        // The parabola-integral estimate above can be far too low for very asymmetric
+        // parabolas, where a single segment spans a large part of the parabola, so use
+        // Wang's formula as a lower bound.
+        let d = (from.to_vec2() - ctrl.to_vec2() * 2.0 + to.to_vec2()).length() / 4.0;
+        count = count.max((d / tolerance).sqrt().ceil());
         let mut is_point = false;
         // If count is NaN the curve can be approximated by a single straight line or a point.
         if !count.is_finite() {
@@ -748,7 +755,7 @@ mod tests {
             result.push(pos);
         });
 
-        assert_eq!(result.len(), 26);
+        assert_eq!(result.len(), 30);
 
         let curve = QuadraticBezierShape {
             points: [
@@ -772,7 +779,7 @@ mod tests {
             result.push(pos);
         });
 
-        assert_eq!(result.len(), 25);
+        assert_eq!(result.len(), 27);
     }
 
     #[test]
@@ -792,28 +799,28 @@ mod tests {
             result.push(pos);
         });
 
-        assert_eq!(result.len(), 9);
+        assert_eq!(result.len(), 10);
 
         let mut result = vec![curve.points[0]]; // add the start point
         curve.for_each_flattened_with_t(0.1, &mut |pos, _t| {
             result.push(pos);
         });
 
-        assert_eq!(result.len(), 25);
+        assert_eq!(result.len(), 27);
 
         let mut result = vec![curve.points[0]]; // add the start point
         curve.for_each_flattened_with_t(0.01, &mut |pos, _t| {
             result.push(pos);
         });
 
-        assert_eq!(result.len(), 77);
+        assert_eq!(result.len(), 83);
 
         let mut result = vec![curve.points[0]]; // add the start point
         curve.for_each_flattened_with_t(0.001, &mut |pos, _t| {
             result.push(pos);
         });
 
-        assert_eq!(result.len(), 240);
+        assert_eq!(result.len(), 261);
     }
 
     #[test]
@@ -893,35 +900,35 @@ mod tests {
             result.push(pos);
         });
 
-        assert_eq!(result.len(), 10);
+        assert_eq!(result.len(), 11);
 
         let mut result = vec![curve.points[0]]; // add the start point
         curve.for_each_flattened_with_t(0.5, &mut |pos, _t| {
             result.push(pos);
         });
 
-        assert_eq!(result.len(), 13);
+        assert_eq!(result.len(), 15);
 
         let mut result = vec![curve.points[0]]; // add the start point
         curve.for_each_flattened_with_t(0.1, &mut |pos, _t| {
             result.push(pos);
         });
 
-        assert_eq!(result.len(), 28);
+        assert_eq!(result.len(), 30);
 
         let mut result = vec![curve.points[0]]; // add the start point
         curve.for_each_flattened_with_t(0.01, &mut |pos, _t| {
             result.push(pos);
         });
 
-        assert_eq!(result.len(), 83);
+        assert_eq!(result.len(), 86);
 
         let mut result = vec![curve.points[0]]; // add the start point
         curve.for_each_flattened_with_t(0.001, &mut |pos, _t| {
             result.push(pos);
         });
 
-        assert_eq!(result.len(), 248);
+        assert_eq!(result.len(), 261);
     }
 
     #[test]
@@ -943,7 +950,7 @@ mod tests {
             result.push(pos);
         });
 
-        assert_eq!(result.len(), 117);
+        assert_eq!(result.len(), 124);
 
         let curve = CubicBezierShape {
             points: [
@@ -981,7 +988,7 @@ mod tests {
             result.push(pos);
         });
 
-        assert_eq!(result.len(), 75);
+        assert_eq!(result.len(), 81);
 
         let curve = CubicBezierShape {
             points: [
@@ -1000,7 +1007,7 @@ mod tests {
             result.push(pos);
         });
 
-        assert_eq!(result.len(), 100);
+        assert_eq!(result.len(), 108);
 
         let curve = CubicBezierShape {
             points: [
@@ -1019,7 +1026,7 @@ mod tests {
             result.push(pos);
         });
 
-        assert_eq!(result.len(), 71);
+        assert_eq!(result.len(), 106);
 
         let curve = CubicBezierShape {
             points: [
@@ -1038,7 +1045,7 @@ mod tests {
             result.push(pos);
         });
 
-        assert_eq!(result.len(), 88);
+        assert_eq!(result.len(), 98);
     }
 
     #[test]
@@ -1107,33 +1114,79 @@ mod tests {
             result.push(pos);
         });
 
-        assert_eq!(result.len(), 9);
+        assert_eq!(result.len(), 11);
 
         let mut result = vec![curve.points[0]]; // add the start point
         curve.for_each_flattened_with_t(0.5, &mut |pos, _t| {
             result.push(pos);
         });
 
-        assert_eq!(result.len(), 11);
+        assert_eq!(result.len(), 15);
 
         let mut result = vec![curve.points[0]]; // add the start point
         curve.for_each_flattened_with_t(0.1, &mut |pos, _t| {
             result.push(pos);
         });
 
-        assert_eq!(result.len(), 24);
+        assert_eq!(result.len(), 32);
 
         let mut result = vec![curve.points[0]]; // add the start point
         curve.for_each_flattened_with_t(0.01, &mut |pos, _t| {
             result.push(pos);
         });
 
-        assert_eq!(result.len(), 72);
+        assert_eq!(result.len(), 98);
         let mut result = vec![curve.points[0]]; // add the start point
         curve.for_each_flattened_with_t(0.001, &mut |pos, _t| {
             result.push(pos);
         });
 
-        assert_eq!(result.len(), 223);
+        assert_eq!(result.len(), 308);
+    }
+
+    #[test]
+    fn quadratic_flattening_within_tolerance() {
+        // A tall, thin hairpin. The parabola-integral estimate of the number of
+        // segments used to be 1 here, flattening the curve to a straight line even
+        // though the curve is 50 points away from it.
+        let curve = QuadraticBezierShape {
+            points: [pos2(0.0, 0.0), pos2(0.0, 100.0), pos2(1.0, 0.0)],
+            closed: false,
+            fill: Default::default(),
+            stroke: Default::default(),
+        };
+        let tolerance = 1.0;
+        let flattened = curve.flatten(Some(tolerance));
+        assert!(
+            flattened.len() > 2,
+            "expected more than a straight line, got {flattened:?}"
+        );
+
+        fn distance_to_polyline(p: Pos2, polyline: &[Pos2]) -> f32 {
+            polyline
+                .windows(2)
+                .map(|segment| {
+                    let [a, b] = [segment[0], segment[1]];
+                    let ab = b - a;
+                    let t = if ab.length_sq() == 0.0 {
+                        0.0
+                    } else {
+                        ((p - a).dot(ab) / ab.length_sq()).clamp(0.0, 1.0)
+                    };
+                    (p - (a + ab * t)).length()
+                })
+                .fold(f32::INFINITY, f32::min)
+        }
+
+        for i in 0..=100 {
+            let t = i as f32 / 100.0;
+            let p = curve.sample(t);
+            let distance = distance_to_polyline(p, &flattened);
+            assert!(
+                distance <= tolerance,
+                "the curve at t={t} is {distance} points away from the flattened polyline \
+                 (tolerance: {tolerance})"
+            );
+        }
     }
 }
