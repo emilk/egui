@@ -973,24 +973,9 @@ impl State {
         let pixels_per_point = pixels_per_point(&self.egui_ctx, window);
 
         // Emit touch event
-        self.egui_input.events.push(egui::Event::Touch {
-            device_id: egui::TouchDeviceId(egui::epaint::util::hash(touch.device_id)),
-            id: egui::TouchId::from(touch.id),
-            phase: to_egui_touch_phase(touch.phase),
-            pos: egui::pos2(
-                touch.location.x as f32 / pixels_per_point,
-                touch.location.y as f32 / pixels_per_point,
-            ),
-            force: match touch.force {
-                Some(winit::event::Force::Normalized(force)) => Some(force as f32),
-                Some(winit::event::Force::Calibrated {
-                    force,
-                    max_possible_force,
-                    ..
-                }) => Some((force / max_possible_force) as f32),
-                None => None,
-            },
-        });
+        self.egui_input
+            .events
+            .push(to_egui_touch_event(touch, pixels_per_point));
         // If we're not yet translating a touch or we're translating this very
         // touch …
         if self.pointer_touch_id.is_none() || self.pointer_touch_id.unwrap_or_default() == touch.id
@@ -1433,6 +1418,34 @@ fn to_egui_touch_phase(phase: winit::event::TouchPhase) -> egui::TouchPhase {
         winit::event::TouchPhase::Moved => egui::TouchPhase::Move,
         winit::event::TouchPhase::Ended => egui::TouchPhase::End,
         winit::event::TouchPhase::Cancelled => egui::TouchPhase::Cancel,
+    }
+}
+
+/// Convert a winit touch force to the `0..=1` range egui documents for touch force.
+///
+/// [`winit::event::Force::normalized`] is the source of truth here: it also takes the
+/// altitude angle of a stylus into account. It still divides by the maximum possible
+/// force, so guard against devices that report zero (or otherwise non-finite results)
+/// instead of passing `NaN`/`inf` on to egui.
+fn to_egui_touch_force(force: Option<winit::event::Force>) -> Option<f32> {
+    let force = force?.normalized();
+    if force.is_finite() {
+        Some(force.clamp(0.0, 1.0) as f32)
+    } else {
+        None
+    }
+}
+
+fn to_egui_touch_event(touch: &winit::event::Touch, pixels_per_point: f32) -> egui::Event {
+    egui::Event::Touch {
+        device_id: egui::TouchDeviceId(egui::epaint::util::hash(touch.device_id)),
+        id: egui::TouchId::from(touch.id),
+        phase: to_egui_touch_phase(touch.phase),
+        pos: egui::pos2(
+            touch.location.x as f32 / pixels_per_point,
+            touch.location.y as f32 / pixels_per_point,
+        ),
+        force: to_egui_touch_force(touch.force),
     }
 }
 
@@ -2697,5 +2710,109 @@ pub fn short_window_event_description(event: &winit::event::WindowEvent) -> &'st
         WindowEvent::ThemeChanged { .. } => "WindowEvent::ThemeChanged",
         WindowEvent::Occluded { .. } => "WindowEvent::Occluded",
         WindowEvent::PanGesture { .. } => "WindowEvent::PanGesture",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::to_egui_touch_event;
+
+    use winit::event::Force;
+
+    fn touch(force: Option<Force>) -> winit::event::Touch {
+        winit::event::Touch {
+            device_id: winit::event::DeviceId::dummy(),
+            phase: winit::event::TouchPhase::Moved,
+            location: winit::dpi::PhysicalPosition::new(10.0, 20.0),
+            force,
+            id: 3,
+        }
+    }
+
+    fn force_of(event: egui::Event) -> Option<f32> {
+        match event {
+            egui::Event::Touch { force, .. } => force,
+            other => panic!("expected a touch event, got {other:?}"),
+        }
+    }
+
+    /// Touch force must stay finite and inside the `0..=1` range egui documents,
+    /// and must go through winit's own normalization (which accounts for the
+    /// altitude angle of a stylus).
+    #[test]
+    fn touch_force_is_normalized_and_finite() {
+        assert_eq!(force_of(to_egui_touch_event(&touch(None), 1.0)), None);
+        assert_eq!(
+            force_of(to_egui_touch_event(
+                &touch(Some(Force::Normalized(0.25))),
+                1.0
+            )),
+            Some(0.25)
+        );
+
+        // Calibrated force is relative to the maximum possible force:
+        assert_eq!(
+            force_of(to_egui_touch_event(
+                &touch(Some(Force::Calibrated {
+                    force: 1.0,
+                    max_possible_force: 4.0,
+                    altitude_angle: None,
+                })),
+                1.0
+            )),
+            Some(0.25)
+        );
+
+        // A stylus held at an angle reports force along its axis; the effective
+        // pressure is `force / sin(altitude_angle)`:
+        assert_eq!(
+            force_of(to_egui_touch_event(
+                &touch(Some(Force::Calibrated {
+                    force: 0.25,
+                    max_possible_force: 1.0,
+                    altitude_angle: Some(core::f64::consts::FRAC_PI_6),
+                })),
+                1.0
+            )),
+            Some(0.5)
+        );
+
+        // Never outside the documented range:
+        assert_eq!(
+            force_of(to_egui_touch_event(
+                &touch(Some(Force::Calibrated {
+                    force: 2.0,
+                    max_possible_force: 1.0,
+                    altitude_angle: None,
+                })),
+                1.0
+            )),
+            Some(1.0)
+        );
+
+        // …and never non-finite when the device reports a zero maximum force:
+        assert_eq!(
+            force_of(to_egui_touch_event(
+                &touch(Some(Force::Calibrated {
+                    force: 1.0,
+                    max_possible_force: 0.0,
+                    altitude_angle: None,
+                })),
+                1.0
+            )),
+            None
+        );
+    }
+
+    /// The touch position is physical pixels converted to points.
+    #[test]
+    fn touch_position_is_converted_to_points() {
+        let event = to_egui_touch_event(&touch(None), 2.0);
+        let egui::Event::Touch { pos, id, phase, .. } = event else {
+            panic!("expected a touch event");
+        };
+        assert_eq!(pos, egui::pos2(5.0, 10.0));
+        assert_eq!(id, egui::TouchId(3));
+        assert_eq!(phase, egui::TouchPhase::Move);
     }
 }
