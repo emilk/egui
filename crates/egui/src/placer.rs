@@ -240,8 +240,18 @@ impl Placer {
         region.max_rect.max.x = rect.max.x;
         region.max_rect |= region.min_rect; // make sure we didn't shrink too much
 
-        region.cursor.min.x = region.max_rect.min.x;
-        region.cursor.max.x = region.max_rect.max.x;
+        // Clamp the cursor instead of moving it back to the start of the layout,
+        // so we don't overlap widgets that were already added.
+        region.cursor.min.x = region
+            .cursor
+            .min
+            .x
+            .clamp(region.max_rect.min.x, region.max_rect.max.x);
+        region.cursor.max.x = region
+            .cursor
+            .max
+            .x
+            .clamp(region.max_rect.min.x, region.max_rect.max.x);
 
         region.sanity_check();
     }
@@ -255,8 +265,18 @@ impl Placer {
         region.max_rect.max.y = rect.max.y;
         region.max_rect |= region.min_rect; // make sure we didn't shrink too much
 
-        region.cursor.min.y = region.max_rect.min.y;
-        region.cursor.max.y = region.max_rect.max.y;
+        // Clamp the cursor instead of moving it back to the start of the layout,
+        // so we don't overlap widgets that were already added.
+        region.cursor.min.y = region
+            .cursor
+            .min
+            .y
+            .clamp(region.max_rect.min.y, region.max_rect.max.y);
+        region.cursor.max.y = region
+            .cursor
+            .max
+            .y
+            .clamp(region.max_rect.min.y, region.max_rect.max.y);
 
         region.sanity_check();
     }
