@@ -652,7 +652,9 @@ impl Focus {
         if self.focus_direction.is_cardinal()
             && let Some(found_widget) = self.find_widget_in_direction(used_ids)
         {
-            self.focused_widget = Some(FocusWidget::new(found_widget).via(self.focus_direction));
+            // Frame-delay the move so the widget also sees `gained_focus` when it
+            // receives the focus. The widget has already been drawn this pass.
+            self.widget_next_frame = Some(FocusWidget::new(found_widget).via(self.focus_direction));
         }
 
         if let Some(focused_widget) = self.focused_widget {
