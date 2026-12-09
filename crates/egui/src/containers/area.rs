@@ -479,9 +479,15 @@ impl Area {
             accessibility_role,
         } = self;
 
-        let constrain_rect = constrain_rect.unwrap_or_else(|| ctx.content_rect());
-
         let layer_id = LayerId::new(order, id);
+
+        // The given constrain rect is in global coordinates (e.g. `Context::content_rect`),
+        // but the area is placed in the coordinates of its layer, which may be transformed
+        // (e.g. inside a `Scene`):
+        let mut constrain_rect = constrain_rect.unwrap_or_else(|| ctx.content_rect());
+        if let Some(from_global) = ctx.layer_transform_from_global(layer_id) {
+            constrain_rect = from_global * constrain_rect;
+        }
 
         let state = AreaState::load(ctx, id);
         let mut sizing_pass = state.is_none();
