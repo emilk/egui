@@ -543,9 +543,13 @@ impl Layout {
                     if available_size.y < child_size.y && max_rect.top() < cursor.top() {
                         // New column
                         let new_col_width = cursor.width().max(child_size.x);
+                        // Start the column after the previous column's content, just like we do
+                        // for rows below. `cursor.right()` can be much wider than the content,
+                        // or even infinite (e.g. in a horizontally scrolling `ScrollArea`).
+                        let new_left = min_rect.right() + spacing.x;
                         cursor = Rect::from_min_max(
-                            pos2(cursor.right() + spacing.x, max_rect.top()),
-                            pos2(cursor.right() + spacing.x + new_col_width, INFINITY),
+                            pos2(new_left, max_rect.top()),
+                            pos2(new_left + new_col_width, INFINITY),
                         );
                         max_rect.max.x = max_rect.max.x.max(cursor.max.x);
                     }
@@ -554,12 +558,10 @@ impl Layout {
                     if available_size.y < child_size.y && cursor.bottom() < max_rect.bottom() {
                         // New column
                         let new_col_width = cursor.width().max(child_size.x);
+                        let new_left = min_rect.right() + spacing.x;
                         cursor = Rect::from_min_max(
-                            pos2(cursor.right() + spacing.x, -INFINITY),
-                            pos2(
-                                cursor.right() + spacing.x + new_col_width,
-                                max_rect.bottom(),
-                            ),
+                            pos2(new_left, -INFINITY),
+                            pos2(new_left + new_col_width, max_rect.bottom()),
                         );
                         max_rect.max.x = max_rect.max.x.max(cursor.max.x);
                     }
