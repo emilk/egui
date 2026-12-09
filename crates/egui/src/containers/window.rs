@@ -658,6 +658,11 @@ impl Window<'_> {
         let resize_id = area_id.with("resize");
         let mut collapsing =
             CollapsingState::load_with_default_open(ctx, area_id.with("collapsing"), default_open);
+        // Without a title bar there is nothing to click to re-open a collapsed
+        // window, so it must never be collapsed (see `Window::title_bar`).
+        if !with_title_bar {
+            collapsing.set_open(true);
+        }
 
         let is_collapsed = with_title_bar && !collapsing.is_open();
         let possible = PossibleInteractions::new(&area, &resize, is_collapsed);
