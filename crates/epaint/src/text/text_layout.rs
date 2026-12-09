@@ -140,8 +140,15 @@ pub(crate) fn layout(fonts: &mut FontsImpl, pixels_per_point: f32, job: Arc<Layo
     let mut elided = false;
     let mut rows = rows_from_paragraphs(paragraphs, &job, pixels_per_point, &mut elided);
     if elided && let Some(last_placed) = rows.last_mut() {
+        let row_left_x = last_placed.pos.x;
         let last_row = Arc::make_mut(&mut last_placed.row);
-        replace_last_glyph_with_overflow_character(fonts, pixels_per_point, &job, last_row);
+        replace_last_glyph_with_overflow_character(
+            fonts,
+            pixels_per_point,
+            &job,
+            row_left_x,
+            last_row,
+        );
         if let Some(last) = last_row.glyphs.last() {
             last_row.size.x = last.max_x();
         }
@@ -874,16 +881,24 @@ fn line_break(
 
 /// Trims the last glyphs in the row and replaces it with an overflow character (e.g. `…`).
 ///
+/// `row_left_x` is where the row will be placed, i.e. the x offset of its first glyph
+/// (from [`LayoutSection::leading_space`] and [`LayoutSection::wrap_indent`]).
+///
 /// Called before we have any Y coordinates.
 fn replace_last_glyph_with_overflow_character(
     fonts: &mut FontsImpl,
     pixels_per_point: f32,
     job: &LayoutJob,
+    row_left_x: f32,
     row: &mut Row,
 ) {
     let Some(overflow_character) = job.wrap.overflow_character else {
         return;
     };
+
+    // The row is placed at `row_left_x`, so the overflow character must fit in
+    // what is left of the wrap width:
+    let available_width = job.effective_wrap_width() - row_left_x;
 
     let mut section_index = row
         .glyphs
@@ -940,9 +955,7 @@ fn replace_last_glyph_with_overflow_character(
         let replacement_glyph_width = advance_width_px / pixels_per_point;
 
         // Check if we're within width budget:
-        if overflow_glyph_x + replacement_glyph_width <= job.effective_wrap_width()
-            || row.glyphs.is_empty()
-        {
+        if overflow_glyph_x + replacement_glyph_width <= available_width || row.glyphs.is_empty() {
             // we are done
 
             let OutlineGlyph {
@@ -1855,6 +1868,43 @@ mod tests {
 
         assert_eq!(galley.rows.len(), 1);
         assert_eq!(galley.rows[0].pos.x, 0.0);
+    }
+
+    /// The overflow character of an elided row must not push the row past the wrap width.
+    ///
+    /// The row is placed at its `wrap_indent`, but the width check for the overflow
+    /// character used to ignore that offset.
+    #[test]
+    fn elided_row_respects_wrap_indent() {
+        let wrap_width = 100.0;
+        let wrap_indent = 60.0;
+        let mut fonts = Fonts::new(TextOptions::default(), FontDefinitions::default());
+        let mut job = LayoutJob::single_section(
+            "one two three four five six seven eight nine ten eleven twelve".to_owned(),
+            TextFormat::simple(FontId::monospace(14.0), Color32::WHITE),
+        );
+        job.sections[0].wrap_indent = wrap_indent;
+        job.wrap.max_width = wrap_width;
+        job.wrap.max_rows = 2;
+        job.wrap.break_anywhere = true;
+
+        let galley = fonts.with_pixels_per_point(1.0).layout_job(job);
+
+        assert!(galley.elided, "the text should not fit in two rows");
+        assert_eq!(galley.rows.len(), 2);
+        let last_row = galley.rows.last().unwrap();
+        assert_eq!(
+            last_row.row.glyphs.last().map(|glyph| glyph.chr),
+            Some('…'),
+            "the last row should end with the overflow character"
+        );
+        for row in &galley.rows {
+            assert!(
+                row.rect().max.x <= wrap_width + 0.5,
+                "{:?} is wider than the wrap width {wrap_width}",
+                row.rect()
+            );
+        }
     }
 
     /// Chinese closes a clause with full-width marks (，：；？！）), and those must never start a row:
