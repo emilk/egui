@@ -60,9 +60,10 @@ pub fn load_image_bytes(image_bytes: &[u8]) -> Result<egui::ColorImage, egui::lo
 #[cfg(feature = "svg")]
 pub fn load_svg_bytes(
     svg_bytes: &[u8],
-    options: &resvg::usvg::Options<'_>,
+    options: &resvg::usvg::Options,
+    resolvers: &resvg::usvg::Resolvers<'_>,
 ) -> Result<egui::ColorImage, String> {
-    load_svg_bytes_with_size(svg_bytes, Default::default(), options)
+    load_svg_bytes_with_size(svg_bytes, Default::default(), options, resolvers)
 }
 
 /// Load an SVG and rasterize it into an egui image with a scaling parameter.
@@ -75,7 +76,8 @@ pub fn load_svg_bytes(
 pub fn load_svg_bytes_with_size(
     svg_bytes: &[u8],
     size_hint: SizeHint,
-    options: &resvg::usvg::Options<'_>,
+    options: &resvg::usvg::Options,
+    resolvers: &resvg::usvg::Resolvers<'_>,
 ) -> Result<egui::ColorImage, String> {
     use egui::Vec2;
     use resvg::{
@@ -85,7 +87,7 @@ pub fn load_svg_bytes_with_size(
 
     profiling::function_scope!();
 
-    let rtree = Tree::from_data(svg_bytes, options).map_err(|err| err.to_string())?;
+    let rtree = Tree::from_data(svg_bytes, options, resolvers).map_err(|err| err.to_string())?;
 
     let source_size = Vec2::new(rtree.size().width(), rtree.size().height());
 
