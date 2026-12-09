@@ -300,6 +300,15 @@ pub enum SnapshotError {
         err: String,
     },
 
+    /// The snapshot name is not a valid file name on every supported platform.
+    InvalidName {
+        /// The rejected snapshot name.
+        name: String,
+
+        /// Why the name was rejected.
+        reason: String,
+    },
+
     /// Painted rows that are almost vertically centered.
     PaintedVerticalAlignment {
         /// Name of the snapshot.
@@ -383,6 +392,9 @@ impl Display for SnapshotError {
             }
             Self::RenderError { err } => {
                 write!(f, "Error rendering image: {err}")
+            }
+            Self::InvalidName { name, reason } => {
+                write!(f, "'{name}' is not a valid snapshot name: {reason}")
             }
             Self::PaintedVerticalAlignment { name, issues } => {
                 write!(
@@ -490,6 +502,8 @@ fn try_image_snapshot_options_impl(
     options: &SnapshotOptions,
 ) -> SnapshotResult {
     #![expect(clippy::print_stdout)]
+
+    validate_snapshot_name(&name)?;
 
     let mode = Mode::from_env();
 
@@ -1084,5 +1098,144 @@ The SnapshotResult was constructed at {}
                 );
             }
         }
+    }
+}
+
+/// Check that a snapshot name is a valid file name on every platform we support.
+///
+/// A snapshot name may contain `/` to put the snapshot in a subdirectory, but every path
+/// segment must be a portable file name. In particular, Windows forbids `< > : " \ | ? *`,
+/// control characters, trailing dots and spaces, and reserves a few device names such as
+/// `CON` and `NUL`.
+fn validate_snapshot_name(name: &str) -> Result<(), SnapshotError> {
+    let invalid = |reason: String| SnapshotError::InvalidName {
+        name: name.to_owned(),
+        reason,
+    };
+
+    for segment in name.split('/') {
+        if segment.is_empty() {
+            return Err(invalid("a path segment is empty".to_owned()));
+        }
+        if segment == "." || segment == ".." {
+            return Err(invalid(format!(
+                "`{segment}` is not allowed as a path segment"
+            )));
+        }
+
+        for c in segment.chars() {
+            if matches!(c, '<' | '>' | ':' | '"' | '\\' | '|' | '?' | '*') {
+                return Err(invalid(format!(
+                    "`{c}` is not allowed in file names on Windows"
+                )));
+            }
+            if c.is_control() {
+                return Err(invalid(
+                    "control characters are not allowed in file names".to_owned(),
+                ));
+            }
+        }
+
+        if segment.ends_with('.') || segment.ends_with(' ') {
+            return Err(invalid(
+                "file names cannot end with a `.` or a space on Windows".to_owned(),
+            ));
+        }
+
+        // Windows reserves a few device names, with or without an extension.
+        let stem = segment
+            .split('.')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_uppercase();
+        let is_reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+            || ((stem.starts_with("COM") || stem.starts_with("LPT"))
+                && stem.len() == 4
+                && stem.as_bytes()[3].is_ascii_digit()
+                && stem.as_bytes()[3] != b'0');
+        if is_reserved {
+            return Err(invalid(format!(
+                "`{segment}` is a reserved device name on Windows"
+            )));
+        }
+    }
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn portable_snapshot_names_are_allowed() {
+        for name in [
+            "simple",
+            "with space",
+            "dots.in.name",
+            "nested/row",
+            "nested/two/levels",
+            "unicode_✓",
+            "trailing_underscore",
+            "dash-and_underscore",
+        ] {
+            assert!(
+                validate_snapshot_name(name).is_ok(),
+                "{name:?} should be a valid snapshot name"
+            );
+        }
+    }
+
+    #[test]
+    fn windows_illegal_snapshot_names_are_rejected() {
+        for name in [
+            "",
+            "/leading",
+            "trailing/",
+            "a//b",
+            "a:b",
+            "a*b",
+            "a?b",
+            "a\"b",
+            "a<b",
+            "a>b",
+            "a|b",
+            "a\\b",
+            "trailing.",
+            "trailing ",
+            "nested/trailing.",
+            "nested/trailing ",
+            "line\nbreak",
+            "tab\tname",
+            "CON",
+            "con.png",
+            "nested/NUL.txt",
+            "com1",
+            "LPT9.foo",
+            ".",
+            "..",
+            "a/./b",
+            "a/../b",
+        ] {
+            assert!(
+                matches!(
+                    validate_snapshot_name(name),
+                    Err(SnapshotError::InvalidName { .. })
+                ),
+                "{name:?} should be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn illegal_snapshot_name_is_rejected_before_writing_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let options = SnapshotOptions::new().output_path(dir.path());
+        let image = image::RgbaImage::new(1, 1);
+
+        let err = try_image_snapshot_options(&image, "bad:name", &options).unwrap_err();
+        assert!(matches!(err, SnapshotError::InvalidName { .. }));
+
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 }
