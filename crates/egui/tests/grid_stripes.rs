@@ -6,10 +6,10 @@ use egui::{Color32, Context, Margin, RawInput, Rect, Shape};
 fn stripe_rect(output: &egui::FullOutput, color: Color32) -> Rect {
     let mut rect = Rect::NOTHING;
     for clipped_shape in &output.shapes {
-        if let Shape::Rect(rect_shape) = &clipped_shape.shape {
-            if rect_shape.fill == color {
-                rect = rect.union(rect_shape.rect);
-            }
+        if let Shape::Rect(rect_shape) = &clipped_shape.shape
+            && rect_shape.fill == color
+        {
+            rect = rect.union(rect_shape.rect);
         }
     }
     rect
