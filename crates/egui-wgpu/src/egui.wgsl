@@ -61,6 +61,23 @@ fn gamma_from_linear_rgba(linear_rgba: vec4<f32>) -> vec4<f32> {
     return vec4<f32>(gamma_from_linear_rgb(linear_rgba.rgb), linear_rgba.a);
 }
 
+// 0-1 linear RGBA (premultiplied alpha)  from  0-1 sRGB gamma RGBA (premultiplied alpha)
+//
+// The rgb channels are gamma encoded and premultiplied with the (linear) alpha.
+// Blending happens in linear space on an sRGB target, so the color has to be
+// converted to linear - but premultiplication must be undone for the conversion
+// and redone afterwards, or semi-transparent colors come out too dark.
+// This mirrors `ecolor::Rgba::from(ecolor::Color32)`.
+fn linear_from_gamma_rgba(gamma_rgba: vec4<f32>) -> vec4<f32> {
+    let alpha = gamma_rgba.a;
+    if alpha == 0.0 {
+        // Additive, or completely transparent
+        return vec4<f32>(linear_from_gamma_rgb(gamma_rgba.rgb), 0.0);
+    }
+    let linear_unmultiplied = linear_from_gamma_rgb(gamma_rgba.rgb / alpha);
+    return vec4<f32>(linear_unmultiplied * alpha, alpha);
+}
+
 // [u8; 4] SRGB as u32 -> [r, g, b, a] in 0.-1
 fn unpack_color(color: u32) -> vec4<f32> {
     return vec4<f32>(
@@ -183,8 +200,7 @@ fn fs_main_linear_framebuffer(in: VertexOutput) -> @location(0) vec4<f32> {
         let out_color_gamma_rgb = dither_interleaved(out_color_gamma.rgb, 256.0, in.position);
         out_color_gamma = vec4<f32>(out_color_gamma_rgb, out_color_gamma.a);
     }
-    let out_color_linear = linear_from_gamma_rgb(out_color_gamma.rgb);
-    return vec4<f32>(out_color_linear, out_color_gamma.a);
+    return linear_from_gamma_rgba(out_color_gamma);
 }
 
 @fragment
