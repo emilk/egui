@@ -2214,7 +2214,14 @@ impl Tessellator {
                     fill_texture_id,
                     uv,
                 } = **brush;
-                let uv_from_pos = |p: Pos2| {
+                // `p` is in the rotated space of the path, but the brush uv is defined
+                // over the unrotated rectangle, so undo the rotation before mapping:
+                let rot = emath::Rot2::from_angle(angle).inverse();
+                let center = rect.center();
+                let uv_from_pos = |mut p: Pos2| {
+                    if angle != 0.0 {
+                        p = center + rot * (p - center);
+                    }
                     pos2(
                         remap(p.x, rect.x_range(), uv.x_range()),
                         remap(p.y, rect.y_range(), uv.y_range()),
@@ -2961,4 +2968,44 @@ fn tessellate_band_stroke_kind() {
         tessellate(StrokeKind::Outside).calc_bounds().y_range(),
         -2.0..=12.0
     );
+}
+
+#[test]
+fn textured_rotated_rect_uv_follows_the_rect() {
+    use crate::*;
+
+    let rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(10.0, 4.0));
+    let uv = Rect::from_min_max(pos2(0.25, 0.5), pos2(0.75, 0.9));
+    let angle = core::f32::consts::FRAC_PI_2;
+
+    let shape = RectShape::filled(rect, 0, Color32::WHITE)
+        .with_texture(TextureId::Managed(1), uv)
+        .with_angle(angle);
+
+    let options = TessellationOptions {
+        feathering: false,
+        ..Default::default()
+    };
+    let mut mesh = Mesh::default();
+    Tessellator::new(1.0, options, [1, 1], vec![]).tessellate_shape(shape.into(), &mut mesh);
+
+    assert_eq!(mesh.vertices.len(), 4);
+
+    // The texture is painted onto the rectangle, so it should rotate with it:
+    // undo the rotation before looking up the texel of each vertex.
+    let center = rect.center();
+    let rot = emath::Rot2::from_angle(angle);
+    for vertex in &mesh.vertices {
+        let unrotated = center + rot.inverse() * (vertex.pos - center);
+        let expected = pos2(
+            emath::remap(unrotated.x, rect.x_range(), uv.x_range()),
+            emath::remap(unrotated.y, rect.y_range(), uv.y_range()),
+        );
+        assert!(
+            vertex.uv.distance(expected) < 1e-5,
+            "vertex at {:?} has uv {:?}, expected {expected:?}",
+            vertex.pos,
+            vertex.uv
+        );
+    }
 }
