@@ -72,6 +72,9 @@ struct SerializedElement {
     generation: usize,
 }
 
+/// How to clone a value stored in an [`Element`].
+type CloneFn = fn(&Box<dyn Any + 'static + Send + Sync>) -> Box<dyn Any + 'static + Send + Sync>;
+
 #[cfg(feature = "persistence")]
 type Serializer = fn(&Box<dyn Any + 'static + Send + Sync>) -> Option<String>;
 
@@ -82,7 +85,10 @@ enum Element {
         value: Box<dyn Any + 'static + Send + Sync>,
 
         /// How to clone the value.
-        clone_fn: fn(&Box<dyn Any + 'static + Send + Sync>) -> Box<dyn Any + 'static + Send + Sync>,
+        ///
+        /// `None` for values inserted with [`IdTypeMap::insert_temp_non_clone`],
+        /// which cannot be cloned.
+        clone_fn: Option<CloneFn>,
 
         /// How to serialize the value.
         /// None if non-serializable type.
@@ -103,7 +109,12 @@ impl Clone for Element {
                 #[cfg(feature = "persistence")]
                 serialize_fn,
             } => Self::Value {
-                value: clone_fn(value),
+                value: match clone_fn {
+                    Some(clone_fn) => clone_fn(value),
+                    None => panic!(
+                        "Cannot clone an `IdTypeMap` that contains a value inserted with `insert_temp_non_clone`"
+                    ),
+                },
                 clone_fn: *clone_fn,
                 #[cfg(feature = "persistence")]
                 serialize_fn: *serialize_fn,
@@ -141,12 +152,23 @@ impl Element {
     pub(crate) fn new_temp<T: 'static + Any + Clone + Send + Sync>(t: T) -> Self {
         Self::Value {
             value: Box::new(t),
-            clone_fn: |x| {
+            clone_fn: Some(|x| {
                 // This unwrap will never panic, because we always construct this type using this `new` function and because we return &mut reference only with this type `T`, so type cannot change.
                 #[expect(clippy::unwrap_used)]
                 let x = x.downcast_ref::<T>().unwrap();
                 Box::new(x.clone())
-            },
+            }),
+            #[cfg(feature = "persistence")]
+            serialize_fn: None,
+        }
+    }
+
+    /// Create a value that won't be persisted, and that cannot be cloned.
+    #[inline]
+    pub(crate) fn new_temp_non_clone<T: 'static + Any + Send + Sync>(t: T) -> Self {
+        Self::Value {
+            value: Box::new(t),
+            clone_fn: None,
             #[cfg(feature = "persistence")]
             serialize_fn: None,
         }
@@ -157,12 +179,12 @@ impl Element {
     pub(crate) fn new_persisted<T: SerializableAny>(t: T) -> Self {
         Self::Value {
             value: Box::new(t),
-            clone_fn: |x| {
+            clone_fn: Some(|x| {
                 // This unwrap will never panic, because we always construct this type using this `new` function and because we return &mut reference only with this type `T`, so type cannot change.
                 #[expect(clippy::unwrap_used)]
                 let x = x.downcast_ref::<T>().unwrap();
                 Box::new(x.clone())
-            },
+            }),
             #[cfg(feature = "persistence")]
             serialize_fn: Some(|x| {
                 // This will never panic too, for same reason.
@@ -371,6 +393,7 @@ impl RawKey {
 /// Values are cloned when read, so keep them small and light.
 /// If you want to store something bigger, wrap them in `Arc<Mutex<…>>`.
 /// Also try `Arc<ArcSwap<…>>`.
+/// Values that cannot be cloned can be inserted with [`IdTypeMap::insert_temp_non_clone`].
 ///
 /// Values can either be "persisted" (serializable) or "temporary" (cleared when egui is shut down).
 ///
@@ -429,6 +452,26 @@ impl IdTypeMap {
     ) -> RawKey {
         let key = RawKey::new::<T>(id);
         self.map.insert(key, Element::new_temp(value));
+        key
+    }
+
+    /// Insert a value that will not be persisted, and which does not need to be [`Clone`].
+    ///
+    /// This is useful for values that cannot be cloned.
+    /// Use [`Self::get_temp_raw`] or [`Self::get_temp_raw_mut`] to access the value,
+    /// since [`Self::get_temp`] requires `T: Clone`.
+    ///
+    /// # Panics
+    /// Cloning the [`IdTypeMap`] while it contains a value inserted with this
+    /// method will panic, since the value cannot be cloned.
+    #[inline]
+    pub fn insert_temp_non_clone<T: 'static + Any + Send + Sync>(
+        &mut self,
+        id: Id,
+        value: T,
+    ) -> RawKey {
+        let key = RawKey::new::<T>(id);
+        self.map.insert(key, Element::new_temp_non_clone(value));
         key
     }
 
@@ -903,6 +946,61 @@ fn test_two_id_x_two_types() {
     test_by_type_iterators(&mut map, &[3.14, 13.37]);
     test_by_type_iterators(&mut map, &[42]);
     test_by_type_iterators(&mut map, &["Hello World".to_owned()]);
+}
+
+#[test]
+fn test_clone_map_with_cloneable_value() {
+    let id = Id::unique("a");
+    let mut map: IdTypeMap = Default::default();
+    map.insert_temp(id, 42_i32);
+
+    let cloned = map.clone();
+    assert_eq!(cloned.get_temp::<i32>(id), Some(42));
+    assert_eq!(map.get_temp::<i32>(id), Some(42));
+}
+
+#[test]
+fn test_insert_temp_non_clone() {
+    #[derive(Debug, PartialEq)]
+    struct NonClone(i32);
+
+    let id = Id::unique("a");
+    let mut map: IdTypeMap = Default::default();
+
+    let key = map.insert_temp_non_clone(id, NonClone(42));
+
+    // The value can be read:
+    assert_eq!(
+        map.get_temp_raw(key)
+            .and_then(|value| value.downcast_ref::<NonClone>()),
+        Some(&NonClone(42))
+    );
+
+    // ...and mutated:
+    map.get_temp_raw_mut(key)
+        .and_then(|value| value.downcast_mut::<NonClone>())
+        .unwrap()
+        .0 += 1;
+    assert_eq!(
+        map.get_temp_raw(key)
+            .and_then(|value| value.downcast_ref::<NonClone>()),
+        Some(&NonClone(43))
+    );
+
+    // ...and removed:
+    let removed = map.remove_temp_raw(key).unwrap();
+    assert_eq!(removed.downcast_ref::<NonClone>(), Some(&NonClone(43)));
+    assert!(map.is_empty());
+}
+
+#[test]
+#[should_panic(expected = "insert_temp_non_clone")]
+fn test_clone_map_with_non_clone_value_panics() {
+    struct NonClone;
+
+    let mut map: IdTypeMap = Default::default();
+    map.insert_temp_non_clone(Id::unique("a"), NonClone);
+    let _ = map.clone();
 }
 
 #[test]
