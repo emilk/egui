@@ -257,17 +257,20 @@ impl SliderCore<'_> {
         }
     }
 
-    /// A value as it is about to be stored: clamped, on the step grid, and rounded.
+    /// A value as it is about to be stored: on the step grid, rounded, and clamped.
     pub fn rounded(&self, mut value: f64) -> f64 {
-        if self.clamping != SliderClamping::Never {
-            value = clamp_value_to_range(value, self.range.clone());
-        }
-
         if let Some(step) = self.step {
             let start = *self.range.start();
             value = start + ((value - start) / step).round() * step;
         }
-        self.drag_value.format.round(value)
+
+        value = self.drag_value.format.round(value);
+
+        // Clamp last: snapping to the step grid or rounding to decimals can land outside the range.
+        if self.clamping != SliderClamping::Never {
+            value = clamp_value_to_range(value, self.range.clone());
+        }
+        value
     }
 
     /// Where the handles may travel this frame, and what a position there means.
@@ -776,5 +779,24 @@ mod tests {
         let positions = geom.position_range();
         assert_eq!(geom.value_from_position(positions.min), 0.0);
         assert_eq!(geom.value_from_position(positions.max), 100.0);
+    }
+
+    #[test]
+    fn rounding_never_leaves_the_range() {
+        let mut core = super::SliderCore::new(0.0..=10.0);
+        core.step = Some(6.0);
+        assert_eq!(
+            core.rounded(10.0),
+            10.0,
+            "rounding to the step grid must not store a value above the range"
+        );
+
+        let mut core = super::SliderCore::new(0.0..=0.99);
+        core.drag_value.format = super::DragValueSettings::default().format.max_decimals(0);
+        assert_eq!(
+            core.rounded(0.99),
+            0.99,
+            "rounding to decimals must not store a value above the range"
+        );
     }
 }
