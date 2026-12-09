@@ -1061,7 +1061,11 @@ fn stroke_and_fill_path(
         return fill_closed_path(feathering, path, color_fill, triangulate, out);
     }
 
-    if color_fill != Color32::TRANSPARENT && cw_signed_area(path) < 0.0 {
+    // Make the winding order clockwise, so that the normals point out of the shape.
+    // This matters for `StrokeKind::Inside` and `StrokeKind::Outside` (as well as the fill),
+    // and it should not depend on whether there is a fill or not.
+    // Open paths have no well-defined inside, so leave their order alone.
+    if path_type == PathType::Closed && cw_signed_area(path) < 0.0 {
         // Wrong winding order - fix:
         path.reverse();
         for point in &mut *path {
@@ -2961,4 +2965,55 @@ fn tessellate_band_stroke_kind() {
         tessellate(StrokeKind::Outside).calc_bounds().y_range(),
         -2.0..=12.0
     );
+}
+
+#[test]
+fn closed_path_stroke_kind_is_independent_of_winding() {
+    use crate::*;
+
+    fn tessellate(points: Vec<Pos2>, stroke_kind: StrokeKind) -> Mesh {
+        let mut mesh = Mesh::default();
+        let options = TessellationOptions {
+            feathering: false,
+            ..Default::default()
+        };
+        Tessellator::new(1.0, options, [1, 1], vec![]).tessellate_shape(
+            PathShape {
+                points,
+                closed: true,
+                fill: Color32::TRANSPARENT,
+                stroke: PathStroke::new(10.0, Color32::WHITE).with_kind(stroke_kind),
+            }
+            .into(),
+            &mut mesh,
+        );
+        mesh
+    }
+
+    // The same square, once clockwise and once counter-clockwise (in screen space):
+    let clockwise = vec![
+        pos2(0.0, 0.0),
+        pos2(10.0, 0.0),
+        pos2(10.0, 10.0),
+        pos2(0.0, 10.0),
+    ];
+    let counter_clockwise = vec![
+        pos2(0.0, 0.0),
+        pos2(0.0, 10.0),
+        pos2(10.0, 10.0),
+        pos2(10.0, 0.0),
+    ];
+
+    for points in [clockwise, counter_clockwise] {
+        // The inside stroke stays within the square, and the outside stroke surrounds it,
+        // regardless of the winding order of the path:
+        assert_eq!(
+            tessellate(points.clone(), StrokeKind::Inside).calc_bounds(),
+            Rect::from_min_max(pos2(0.0, 0.0), pos2(10.0, 10.0))
+        );
+        assert_eq!(
+            tessellate(points, StrokeKind::Outside).calc_bounds(),
+            Rect::from_min_max(pos2(-10.0, -10.0), pos2(20.0, 20.0))
+        );
+    }
 }
