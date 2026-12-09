@@ -469,9 +469,15 @@ impl Path {
                 let n1c = (n1 + center_normal) * 0.5;
                 self.add_point(points[i], n0c / n0c.length_sq());
                 self.add_point(points[i], n1c / n1c.length_sq());
-            } else {
+            } else if length_sq > 0.0 {
                 // miter join
                 self.add_point(points[i], normal / length_sq);
+            } else {
+                // The path doubles back exactly (e.g. a spike in a polygon, or a band
+                // pinching to zero width), so there is no miter direction and
+                // `normal / length_sq` would be NaN. Use the incoming normal instead,
+                // which turns the join into a flat cap.
+                self.add_point(points[i], n0);
             }
 
             n0 = n1;
@@ -2961,4 +2967,60 @@ fn tessellate_band_stroke_kind() {
         tessellate(StrokeKind::Outside).calc_bounds().y_range(),
         -2.0..=12.0
     );
+}
+
+#[test]
+fn doubled_back_closed_path_has_finite_vertices() {
+    use crate::*;
+
+    fn tessellate(shape: Shape) -> Mesh {
+        let mut mesh = Mesh::default();
+        Tessellator::new(1.0, TessellationOptions::default(), [1, 1], vec![])
+            .tessellate_shape(shape, &mut mesh);
+        mesh
+    }
+
+    let a = pos2(10.0, 10.0);
+    let b = pos2(50.0, 10.0);
+    let stroke = PathStroke::new(2.0, Color32::WHITE);
+
+    let shapes = [
+        // A closed path that goes to `b` and back turns 180° at `b`.
+        PathShape {
+            points: vec![a, b, a],
+            closed: true,
+            fill: Color32::WHITE,
+            stroke: PathStroke::NONE,
+        }
+        .into(),
+        PathShape {
+            points: vec![a, b, a],
+            closed: true,
+            fill: Color32::TRANSPARENT,
+            stroke: stroke.clone(),
+        }
+        .into(),
+        // Closing a two-point line turns 180° at both ends.
+        PathShape::closed_line(vec![a, b], stroke).into(),
+        // A band pinching to zero width folds back on itself.
+        BandShape::filled(
+            vec![
+                BandPoint::new(0.0, 5.0..=5.0),
+                BandPoint::new(2.0, 5.0..=5.0),
+            ],
+            Color32::WHITE,
+        )
+        .into(),
+    ];
+
+    for shape in shapes {
+        let mesh = tessellate(shape);
+        assert!(!mesh.is_empty());
+        assert!(
+            mesh.vertices
+                .iter()
+                .all(|v| v.pos.x.is_finite() && v.pos.y.is_finite()),
+            "non-finite vertex in {mesh:?}"
+        );
+    }
 }
