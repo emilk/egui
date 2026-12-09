@@ -1344,6 +1344,16 @@ impl Prepared {
                     });
                     let scroll_delta = scroll_delta * wheel_scroll_multiplier[d];
 
+                    // Wheel and trackpad deltas are in global (window) points, but the
+                    // offset is in this layer's coordinate space, so convert them the
+                    // same way `Response::drag_delta` does:
+                    let scroll_delta = ui
+                        .ctx()
+                        .layer_transform_from_global(ui.layer_id())
+                        .map_or(scroll_delta, |from_global| {
+                            scroll_delta * from_global.scaling
+                        });
+
                     let physics = AxisPhysics {
                         bounds: scroll_bounds(max_offset[d]), // We know this frame's bounds now
                         ..axis_physics[d]
