@@ -1313,11 +1313,15 @@ fn events(
                 Some(CursorMutation::Selection(CCursorRange::one(ccursor)))
             }
             Event::Text(text_to_insert) => {
-                // Newlines are handled by `Key::Enter`.
-                if !text_to_insert.is_empty() && text_to_insert != "\n" && text_to_insert != "\r" {
+                // Newlines are handled by `Key::Enter`. A singleline field also ignores
+                // text that is only line breaks, since it must stay on a single line.
+                let handled_by_enter = text_to_insert == "\n"
+                    || text_to_insert == "\r"
+                    || (!multiline && text_to_insert.chars().all(|c| matches!(c, '\r' | '\n')));
+                if !text_to_insert.is_empty() && !handled_by_enter {
                     let mut ccursor = text.delete_selected(&cursor_range);
 
-                    text.insert_text_at(&mut ccursor, text_to_insert, char_limit);
+                    insert_text(text, &mut ccursor, text_to_insert, multiline, char_limit);
 
                     Some(CursorMutation::Selection(CCursorRange::one(ccursor)))
                 } else {
@@ -1483,7 +1487,7 @@ fn events(
                             Some(CursorMutation::Selection(CCursorRange::one(ccursor)))
                         } else {
                             let start_cursor = ccursor;
-                            text.insert_text_at(&mut ccursor, preedit_text, char_limit);
+                            insert_text(text, &mut ccursor, preedit_text, multiline, char_limit);
                             Some(CursorMutation::ImeComposition {
                                 cursor_range: CCursorRange::two(start_cursor, ccursor),
                                 active_range: active_range_chars.clone().map(|range| {
@@ -1497,7 +1501,7 @@ fn events(
                         let mut ccursor = clear_preedit_text(text, &cursor_range);
 
                         if !commit_text.is_empty() {
-                            text.insert_text_at(&mut ccursor, commit_text, char_limit);
+                            insert_text(text, &mut ccursor, commit_text, multiline, char_limit);
                         }
 
                         Some(CursorMutation::Selection(CCursorRange::one(ccursor)))
@@ -1550,6 +1554,26 @@ fn events(
     (any_change, cursor_range)
 }
 
+/// Insert `text_to_insert` at `ccursor`, keeping a singleline [`TextEdit`] on a single line.
+///
+/// A singleline [`TextEdit`] must never contain a line break: it would be laid out as a second
+/// row, which the widget clips away, and the cursor could move onto characters that are not
+/// visible. So in singleline fields, line breaks become spaces, exactly like when pasting.
+fn insert_text(
+    text: &mut dyn TextBuffer,
+    ccursor: &mut CCursor,
+    text_to_insert: &str,
+    multiline: bool,
+    char_limit: usize,
+) {
+    if multiline {
+        text.insert_text_at(ccursor, text_to_insert, char_limit);
+    } else {
+        let single_line = text_to_insert.replace(['\r', '\n'], " ");
+        text.insert_text_at(ccursor, &single_line, char_limit);
+    }
+}
+
 /// Replace the selection with `text_to_insert`, the way a paste does: single-line fields turn
 /// newlines into spaces, and `char_limit` is respected. Returns the cursor after the insertion.
 fn insert_replacing_selection(
@@ -1560,12 +1584,7 @@ fn insert_replacing_selection(
     char_limit: usize,
 ) -> CCursor {
     let mut ccursor = text.delete_selected(cursor_range);
-    if multiline {
-        text.insert_text_at(&mut ccursor, text_to_insert, char_limit);
-    } else {
-        let single_line = text_to_insert.replace(['\r', '\n'], " ");
-        text.insert_text_at(&mut ccursor, &single_line, char_limit);
-    }
+    insert_text(text, &mut ccursor, text_to_insert, multiline, char_limit);
     ccursor
 }
 
