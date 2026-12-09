@@ -3417,16 +3417,7 @@ impl Context {
 
         self.write(|ctx| {
             let tessellation_options = ctx.memory.options.tessellation_options;
-            let texture_atlas = if let Some(fonts) = ctx.fonts.as_ref() {
-                fonts.texture_atlas()
-            } else {
-                log::warn!("No font size matching {pixels_per_point} pixels per point found.");
-                ctx.fonts
-                    .iter()
-                    .next()
-                    .expect("No fonts loaded")
-                    .texture_atlas()
-            };
+            let texture_atlas = ctx.fonts_or_create().texture_atlas();
 
             let paint_stats = PaintStats::from_shapes(&shapes);
             let clipped_primitives = {
@@ -5215,6 +5206,28 @@ mod test {
             ui.ctx().set_font_providers(vec![]);
             ui.label("after");
         });
+        output.drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn test_tessellate_before_first_pass() {
+        use crate::{Color32, Rect, Shape, epaint::ClippedShape, pos2};
+
+        let ctx = Context::default();
+        assert!(ctx.tessellate(Vec::new(), 1.0).is_empty());
+
+        let rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(10.0, 10.0));
+        let shape = ClippedShape::new(
+            rect,
+            Shape::circle_filled(pos2(5.0, 5.0), 5.0, Color32::RED),
+        );
+        assert!(!ctx.tessellate(vec![shape], 1.0).is_empty());
+
+        let output = ctx.run_ui(Default::default(), |ui| {
+            ui.label("text");
+        });
+        let primitives = ctx.tessellate(output.shapes.clone(), output.pixels_per_point);
+        assert!(!primitives.is_empty());
         output.drop_without_applying_deltas();
     }
 
