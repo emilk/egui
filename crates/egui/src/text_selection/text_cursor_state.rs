@@ -452,7 +452,8 @@ pub fn find_line_start(text: &str, current_index: CCursor) -> CCursor {
     let byte_idx = byte_index_from_char_index(text, current_index.index);
     let text_before = (ByteIndex::ZERO..byte_idx).slice(text);
 
-    if let Some(last_newline_byte) = text_before.rfind('\n') {
+    // `\r` is a line break too (e.g. classic Mac line endings), like everywhere else:
+    if let Some(last_newline_byte) = text_before.rfind(['\n', '\r']) {
         let char_idx = char_index_from_byte_index(text, ByteIndex(last_newline_byte + 1));
         CCursor::new(char_idx)
     } else {
@@ -595,6 +596,25 @@ mod test {
         // Empty string:
         assert_eq!(byte_index_from_char_index("", CharIndex(0)).0, 0);
         assert_eq!(char_index_from_byte_index("", ByteIndex(0)).0, 0);
+    }
+
+    #[test]
+    fn test_select_word_at_with_carriage_returns() {
+        // A lone `\r` is a line break too (classic Mac line endings), so the
+        // cursor after it is on the next line, and selecting a word there must
+        // use that line instead of panicking on an out-of-bounds index.
+        let text = "abc\rdef";
+        assert_eq!(select_word_at(text, CCursor::new(4)).slice_str(text), "def");
+        assert_eq!(select_word_at(text, CCursor::new(5)).slice_str(text), "def");
+
+        // Every cursor position must be safe, for every kind of line ending:
+        for text in [
+            "", "abc", "abc\rdef", "a\r\nb", "a\n\nb", "\r", "\r\n", "a\rb\rc",
+        ] {
+            for i in 0..=text.chars().count() {
+                let _ = select_word_at(text, CCursor::new(i));
+            }
+        }
     }
 
     #[test]
