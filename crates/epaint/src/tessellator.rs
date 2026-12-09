@@ -2051,7 +2051,12 @@ impl Tessellator {
             }
         }
 
-        if angle == 0.0 && stroke.is_empty() && out.texture_id == TextureId::default() {
+        if angle == 0.0
+            && stroke.is_empty()
+            && blur_width <= 0.0
+            && brush.is_none()
+            && out.texture_id == TextureId::default()
+        {
             // Approximate thin rectangles with line segments.
             // This is important so that thin rectangles look good.
             if rect.width() <= 2.0 * self.feathering {
@@ -2617,6 +2622,44 @@ impl Tessellator {
             })
             .collect()
     }
+}
+
+#[test]
+fn thin_rect_keeps_blur_and_texture() {
+    use crate::*;
+
+    fn tessellate(shape: Shape) -> Mesh {
+        let mut mesh = Mesh::default();
+        Tessellator::new(1.0, TessellationOptions::default(), [1, 1], vec![])
+            .tessellate_shape(shape, &mut mesh);
+        mesh
+    }
+
+    // Thin enough to previously take the line-segment fast path:
+    let rect = Rect::from_min_size(pos2(10.0, 10.0), vec2(2.0, 50.0));
+
+    let blurred = tessellate(
+        RectShape::filled(rect, 0.0, Color32::WHITE)
+            .with_blur_width(6.0)
+            .into(),
+    );
+    assert!(
+        blurred.calc_bounds().width() > rect.width() + 1.0,
+        "the blur was dropped for a thin rect: {:?}",
+        blurred.calc_bounds()
+    );
+
+    let texture_id = TextureId::Managed(7);
+    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    let textured = tessellate(
+        RectShape::filled(rect, 0.0, Color32::WHITE)
+            .with_texture(texture_id, uv)
+            .into(),
+    );
+    assert_eq!(
+        textured.texture_id, texture_id,
+        "the fill texture was dropped for a thin rect"
+    );
 }
 
 #[test]
