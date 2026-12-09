@@ -194,7 +194,7 @@ impl crate::Storage for FileStorage {
     }
 }
 
-fn save_to_disk(file_path: &PathBuf, kv: &HashMap<String, String>) {
+fn save_to_disk(file_path: &Path, kv: &HashMap<String, String>) {
     profiling::function_scope!();
 
     if let Some(parent_dir) = file_path.parent()
@@ -204,25 +204,50 @@ fn save_to_disk(file_path: &PathBuf, kv: &HashMap<String, String>) {
         log::warn!("Failed to create directory {}: {err}", parent_dir.display());
     }
 
-    match std::fs::File::create(file_path) {
-        Ok(file) => {
-            let mut writer = std::io::BufWriter::new(file);
-            let config = Default::default();
+    // Serialize to memory first, so that a serialization failure cannot
+    // destroy the state that was persisted before.
+    let mut bytes = Vec::new();
+    let config = Default::default();
 
-            profiling::scope!("ron::serialize");
-            if let Err(err) = ron::Options::default()
-                .to_io_writer_pretty(&mut writer, &kv, config)
-                .and_then(|()| writer.flush().map_err(|err| err.into()))
-            {
-                log::warn!("Failed to serialize app state: {err}");
-            } else {
-                log::trace!("Persisted to {}", file_path.display());
-            }
-        }
+    profiling::scope!("ron::serialize");
+    if let Err(err) = ron::Options::default().to_io_writer_pretty(&mut bytes, kv, config) {
+        log::warn!("Failed to serialize app state: {err}");
+        return;
+    }
+
+    // Write to a temporary file and rename it into place. A crash or a full
+    // disk while writing then leaves the old, complete state behind instead of
+    // a truncated file that loses everything on the next run.
+    let tmp_path = tmp_path(file_path);
+    if let Err(err) = write_to(&tmp_path, &bytes) {
+        log::warn!("Failed to write app state to {}: {err}", tmp_path.display());
+        let _ = std::fs::remove_file(&tmp_path);
+        return;
+    }
+    match std::fs::rename(&tmp_path, file_path) {
+        Ok(()) => log::trace!("Persisted to {}", file_path.display()),
         Err(err) => {
-            log::warn!("Failed to create file {}: {err}", file_path.display());
+            log::warn!(
+                "Failed to move app state from {} to {}: {err}",
+                tmp_path.display(),
+                file_path.display()
+            );
+            let _ = std::fs::remove_file(&tmp_path);
         }
     }
+}
+
+/// The sibling file that [`save_to_disk`] writes before renaming it into place.
+fn tmp_path(file_path: &Path) -> PathBuf {
+    let mut path = file_path.as_os_str().to_owned();
+    path.push(".tmp");
+    PathBuf::from(path)
+}
+
+fn write_to(file_path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut file = std::fs::File::create(file_path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
 }
 
 // ----------------------------------------------------------------------------
@@ -267,5 +292,46 @@ mod tests {
         ] {
             assert_eq!(directories_storage_dir(app_id), storage_dir(app_id));
         }
+    }
+
+    #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "eframe has no tempfile dependency"
+    )]
+    fn failed_save_keeps_previous_state() {
+        let dir = std::env::temp_dir().join(format!(
+            "eframe-file-storage-failed-save-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let file_path = dir.join("app.ron");
+        let previous = "{\"key\":\"old\"}".to_owned();
+        std::fs::write(&file_path, &previous).unwrap();
+
+        // Make creating the temporary file fail, as it would on a full disk.
+        std::fs::create_dir_all(tmp_path(&file_path)).unwrap();
+
+        let mut kv = HashMap::new();
+        kv.insert("key".to_owned(), "new".to_owned());
+        save_to_disk(&file_path, &kv);
+
+        assert_eq!(
+            std::fs::read_to_string(&file_path).unwrap(),
+            previous,
+            "a failed save must not destroy the previously persisted state"
+        );
+
+        // Once the temporary file can be created again, saving works as usual.
+        std::fs::remove_dir_all(tmp_path(&file_path)).unwrap();
+        save_to_disk(&file_path, &kv);
+        assert!(
+            std::fs::read_to_string(&file_path).unwrap().contains("new"),
+            "the state should be persisted after a successful save"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
