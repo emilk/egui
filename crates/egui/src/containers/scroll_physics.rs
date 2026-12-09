@@ -139,14 +139,17 @@ impl AxisPhysics {
             let (new_overscroll, new_vel) =
                 critically_damped_spring_step(overscroll, *vel, dt, RUBBER_BAND_TIME);
 
+            let new_offset = edge + new_overscroll;
             let settled = new_overscroll.abs() < stop_distance
                 && (new_vel * RUBBER_BAND_TIME).abs() < stop_distance;
-            if settled {
+            // Rounding can also leave the spring stuck when `stop_distance` is zero:
+            let stuck = new_offset == *offset && new_vel == *vel;
+            if settled || stuck {
                 *offset = edge;
                 *vel = 0.0;
                 false
             } else {
-                *offset = edge + new_overscroll;
+                *offset = new_offset;
                 *vel = new_vel;
                 true
             }
@@ -163,9 +166,17 @@ impl AxisPhysics {
                 // The exact integral of the velocity over this frame is
                 // `decay_time * (old_vel - new_vel)`, which makes the
                 // coast distance independent of frame rate.
-                *offset += decay_time * (*vel - new_vel);
-                *vel = new_vel;
-                true
+                let new_offset = *offset + decay_time * (*vel - new_vel);
+                if new_offset == *offset {
+                    // The velocity is too small to move the offset any further
+                    // (or `decay_time` is zero), so there is nothing left to animate.
+                    *vel = 0.0;
+                    false
+                } else {
+                    *offset = new_offset;
+                    *vel = new_vel;
+                    true
+                }
             }
         }
     }
@@ -441,6 +452,41 @@ mod tests {
             prev = offset;
         }
         assert_eq!((offset, vel), (0.0, 0.0));
+    }
+
+    #[test]
+    fn step_stops_when_it_cannot_move() {
+        // A zero `stop_distance` means "coast until we stop", not "ask for another
+        // frame forever": `step` must never report motion when there is none.
+        let p = AxisPhysics {
+            style: KineticScrollStyle {
+                stop_distance: 0.0,
+                ..Default::default()
+            },
+            ..physics(true)
+        };
+
+        // At rest there is nothing left to animate:
+        let (mut offset, mut vel) = (10.0, 0.0);
+        assert!(!p.step(&mut offset, &mut vel, DT, false));
+        assert_eq!((offset, vel), (10.0, 0.0));
+
+        // A velocity too small to move the offset (here a denormal):
+        let (mut offset, mut vel) = (10.0, f32::MIN_POSITIVE * 0.5);
+        assert!(!p.step(&mut offset, &mut vel, DT, false));
+        assert_eq!((offset, vel), (10.0, 0.0));
+
+        // The spring settles too, instead of creeping forever:
+        let (mut offset, mut vel) = (-40.0, 3000.0);
+        let mut stopped = false;
+        for _ in 0..10_000 {
+            if !p.step(&mut offset, &mut vel, DT, false) {
+                stopped = true;
+                break;
+            }
+        }
+        assert!(stopped, "The spring never settled");
+        assert_eq!(vel, 0.0);
     }
 
     #[test]
