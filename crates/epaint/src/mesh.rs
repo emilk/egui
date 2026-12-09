@@ -245,7 +245,8 @@ impl Mesh {
 
         const MAX_SIZE: u32 = u16::MAX as u32;
 
-        if self.vertices.len() <= MAX_SIZE as usize {
+        // A `u16` index can address `MAX_SIZE + 1` vertices, since the indices start at zero:
+        if self.vertices.len() <= MAX_SIZE as usize + 1 {
             // Common-case optimization:
             return vec![Mesh16 {
                 indices: self.indices.iter().map(|&i| i as u16).collect(),
@@ -270,7 +271,7 @@ impl Mesh {
                     new_max = new_max.max(idx);
                 }
 
-                let new_span_size = new_max - new_min + 1; // plus one, because it is an inclusive range
+                let new_span_size = new_max - new_min; // the largest index relative to `min_vindex`
                 if new_span_size <= MAX_SIZE {
                     // Triangle fits
                     min_vindex = new_min;
@@ -283,7 +284,8 @@ impl Mesh {
 
             assert!(
                 index_cursor > span_start,
-                "One triangle spanned more than {MAX_SIZE} vertices"
+                "One triangle spanned more than {} vertices",
+                MAX_SIZE + 1
             );
 
             let mesh = Mesh16 {
@@ -350,10 +352,61 @@ pub struct Mesh16 {
 impl Mesh16 {
     /// Are all indices within the bounds of the contained vertices?
     pub fn is_valid(&self) -> bool {
-        if let Ok(n) = u16::try_from(self.vertices.len()) {
-            self.indices.iter().all(|&i| i < n)
-        } else {
-            false
+        // A `u16` index can address `u16::MAX + 1` vertices:
+        self.vertices.len() <= u16::MAX as usize + 1
+            && self
+                .indices
+                .iter()
+                .all(|&i| usize::from(i) < self.vertices.len())
+    }
+}
+
+#[cfg(test)]
+mod u16_index_tests {
+    use super::*;
+
+    /// A `u16` index can address up to `u16::MAX + 1` vertices.
+    const MAX_VERTICES: usize = u16::MAX as usize + 1;
+
+    fn mesh_with_vertices(num_vertices: usize, indices: Vec<u32>) -> Mesh {
+        Mesh {
+            indices,
+            vertices: vec![Vertex::default(); num_vertices],
+            texture_id: TextureId::default(),
         }
+    }
+
+    #[test]
+    fn split_to_u16_handles_the_full_u16_index_range() {
+        // The last index a `u16` can hold still needs a mesh that has one vertex more.
+        let mesh = mesh_with_vertices(MAX_VERTICES, vec![0, u16::MAX as u32, 1]);
+
+        let split = mesh.split_to_u16();
+
+        assert_eq!(split.len(), 1);
+        assert_eq!(split[0].vertices.len(), MAX_VERTICES);
+        assert!(split[0].is_valid());
+    }
+
+    #[test]
+    fn split_to_u16_can_span_the_full_u16_index_range() {
+        // One vertex more than a `u16` can index, so this takes the splitting path:
+        let mesh = mesh_with_vertices(
+            MAX_VERTICES + 1,
+            vec![
+                0,
+                u16::MAX as u32,
+                1,
+                u16::MAX as u32 + 1,
+                u16::MAX as u32 + 1,
+                u16::MAX as u32 + 1,
+            ],
+        );
+
+        let split = mesh.split_to_u16();
+
+        assert_eq!(split.len(), 2);
+        assert_eq!(split[0].vertices.len(), MAX_VERTICES);
+        assert!(split.iter().all(Mesh16::is_valid));
     }
 }
