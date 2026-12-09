@@ -306,13 +306,87 @@ fn select_word_at(text: &str, ccursor: CCursor) -> CCursorRange {
     let relative_idx = ccursor.index - line_start.index;
     let relative_ccursor = CCursor::new(relative_idx);
 
-    let min = ccursor_previous_word(current_line_text, relative_ccursor);
-    let max = ccursor_next_word(current_line_text, relative_ccursor);
+    let mut min = ccursor_previous_word(current_line_text, relative_ccursor);
+    let mut max = ccursor_next_word(current_line_text, relative_ccursor);
+
+    // `ccursor_previous_word` and `ccursor_next_word` are made for keyboard navigation:
+    // on a word boundary they jump past the neighbouring word,
+    // so a double-click there would select several words (or the whole line).
+    // Clamp the selection to the word segment at the cursor instead.
+    match word_segment_at(current_line_text, relative_idx) {
+        WordSegmentAt::Word(range) => {
+            if relative_idx == range.start
+                || relative_idx == range.end
+                || relative_idx == CharIndex(current_line_text.chars().count())
+            {
+                min.index = range.start;
+                max.index = range.end;
+            }
+        }
+        WordSegmentAt::Other(range) => {
+            min.index = range.start;
+            max.index = range.end;
+        }
+    }
 
     CCursorRange::two(
         CCursor::new(line_start.index + min.index),
         CCursor::new(line_start.index + max.index),
     )
+}
+
+/// The unicode word segment at a cursor, see [`word_segment_at`].
+enum WordSegmentAt {
+    /// The cursor is on this word.
+    Word(core::ops::Range<CharIndex>),
+    /// The cursor is inside this run of non-word characters (whitespace or punctuation).
+    Other(core::ops::Range<CharIndex>),
+}
+
+/// The unicode word segment at `cursor`.
+///
+/// A cursor at the start of a segment belongs to the segment on the right,
+/// unless that segment is not a word, in which case the word on the left is used.
+fn word_segment_at(text: &str, cursor: CharIndex) -> WordSegmentAt {
+    let mut start = CharIndex::ZERO;
+    let mut previous_word: Option<core::ops::Range<CharIndex>> = None;
+    let mut last_word: Option<core::ops::Range<CharIndex>> = None;
+    let mut last = CharIndex::ZERO..CharIndex::ZERO;
+
+    for (_, segment) in text.split_word_bound_indices() {
+        let end = start + CharIndex(segment.chars().count());
+        let range = start..end;
+        let is_word = segment.chars().any(is_word_char);
+
+        if range.start <= cursor && cursor < range.end {
+            if is_word || cursor != range.start {
+                return if is_word {
+                    WordSegmentAt::Word(range)
+                } else {
+                    WordSegmentAt::Other(range)
+                };
+            }
+            return match previous_word {
+                Some(previous_word) => WordSegmentAt::Word(previous_word),
+                None => WordSegmentAt::Other(range),
+            };
+        }
+
+        if is_word {
+            previous_word = Some(range.clone());
+            last_word = Some(range.clone());
+        } else {
+            previous_word = None;
+        }
+        last = range;
+        start = end;
+    }
+
+    // The cursor is at the end of the text: use the last word, if any.
+    match last_word {
+        Some(last_word) => WordSegmentAt::Word(last_word),
+        None => WordSegmentAt::Other(last),
+    }
 }
 
 fn select_line_at(text: &str, ccursor: CCursor) -> CCursorRange {
@@ -616,6 +690,40 @@ mod test {
         );
         assert_eq!(lo.0, 6);
         assert_eq!(hi.0, 11);
+    }
+
+    #[test]
+    fn test_select_word_at_boundaries_and_whitespace() {
+        // Double-clicking on a word boundary or on whitespace must not select several
+        // words (or the whole line):
+        let text = "alpha beta gamma";
+        let cases = [
+            (0, "alpha"),  // start of text
+            (4, "alpha"),  // inside a word
+            (5, "alpha"),  // boundary: end of a word
+            (6, "beta"),   // boundary: start of a word
+            (10, "beta"),  // boundary: end of a word
+            (11, "gamma"), // boundary: start of a word
+            (16, "gamma"), // end of text
+        ];
+        for (cursor, expected) in cases {
+            assert_eq!(
+                select_word_at(text, CCursor::new(cursor)).slice_str(text),
+                expected,
+                "text={text:?}, cursor={cursor}"
+            );
+        }
+
+        // Inside a run of whitespace, select the whitespace:
+        let text = "alpha  beta";
+        assert_eq!(select_word_at(text, CCursor::new(6)).slice_str(text), "  ");
+
+        // At the end of trailing whitespace, select the last word:
+        let text = "alpha ";
+        assert_eq!(
+            select_word_at(text, CCursor::new(6)).slice_str(text),
+            "alpha"
+        );
     }
 
     #[test]
