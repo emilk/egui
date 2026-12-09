@@ -16,7 +16,8 @@ impl Widget for &mut Margin {
                 ui.checkbox(&mut same, "same");
 
                 let mut value = self.left;
-                ui.add(DragValue::new(&mut value).range(0.0..=100.0))
+                // `Margin` is an `i8`, and negative margins are allowed:
+                ui.add(DragValue::new(&mut value).range(i8::MIN..=i8::MAX))
                     .on_hover_text("Margin");
                 *self = Margin::same(value);
             })
@@ -27,22 +28,22 @@ impl Widget for &mut Margin {
 
                 crate::Grid::new("margin").num_columns(2).show(ui, |ui| {
                     let label = ui.label("Left");
-                    ui.add(DragValue::new(&mut self.left).range(0.0..=100.0))
+                    ui.add(DragValue::new(&mut self.left).range(i8::MIN..=i8::MAX))
                         .labelled_by(label.id);
                     ui.end_row();
 
                     let label = ui.label("Right");
-                    ui.add(DragValue::new(&mut self.right).range(0.0..=100.0))
+                    ui.add(DragValue::new(&mut self.right).range(i8::MIN..=i8::MAX))
                         .labelled_by(label.id);
                     ui.end_row();
 
                     let label = ui.label("Top");
-                    ui.add(DragValue::new(&mut self.top).range(0.0..=100.0))
+                    ui.add(DragValue::new(&mut self.top).range(i8::MIN..=i8::MAX))
                         .labelled_by(label.id);
                     ui.end_row();
 
                     let label = ui.label("Bottom");
-                    ui.add(DragValue::new(&mut self.bottom).range(0.0..=100.0))
+                    ui.add(DragValue::new(&mut self.bottom).range(i8::MIN..=i8::MAX))
                         .labelled_by(label.id);
                     ui.end_row();
                 });
@@ -236,5 +237,40 @@ impl Widget for &mut crate::Frame {
                 ui.end_row();
             })
             .response
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Context, Pos2, RawInput, Rect, vec2};
+
+    /// The widget must not clamp existing values: [`Margin`] is an `i8` and may be negative,
+    /// as in [`crate::style::CodeVisuals`].
+    #[test]
+    fn margin_editor_preserves_existing_value() {
+        for mut margin in [
+            Margin {
+                left: -2,
+                right: 3,
+                top: -1,
+                bottom: 4,
+            },
+            Margin::same(-3),
+        ] {
+            let expected = margin;
+
+            let ctx = Context::default();
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+                ..Default::default()
+            };
+            let output = ctx.run_ui(input, |ui| {
+                ui.add(&mut margin);
+            });
+            output.drop_without_applying_deltas();
+
+            assert_eq!(margin, expected);
+        }
     }
 }
