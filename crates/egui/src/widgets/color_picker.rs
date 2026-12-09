@@ -529,14 +529,14 @@ struct ColorEditResult {
 /// Returns `true` on change.
 pub fn color_picker_hsva_2d(ui: &mut Ui, hsva: &mut Hsva, alpha: Alpha) -> bool {
     let mut hsvag = HsvaGamma::from(*hsva);
+    let original_hsvag = hsvag;
     ui.vertical(|ui| {
         color_picker_hsvag_2d(ui, &mut hsvag, alpha);
     });
-    let new_hasva = Hsva::from(hsvag);
-    if *hsva == new_hasva {
+    if hsvag == original_hsvag {
         false
     } else {
-        *hsva = new_hasva;
+        *hsva = Hsva::from(hsvag);
         true
     }
 }
@@ -633,4 +633,30 @@ fn color_cache_set(ctx: &Context, rgba: impl Into<Rgba>, hsva: Hsva) {
 // To ensure we keep hue slider when `srgba` is gray we store the full [`Hsva`] in a cache:
 fn use_color_cache<R>(ctx: &Context, f: impl FnOnce(&mut FixedCache<Rgba, Hsva>) -> R) -> R {
     ctx.data_mut(|d| f(d.get_temp_mut_or_default(Id::NULL)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `Hsva` -> `HsvaGamma` -> `Hsva` is lossy for most colors, but that must
+    /// not be reported as a change when the user did not interact with the picker.
+    ///
+    /// Regression test for <https://github.com/emilk/egui/issues/2225>.
+    #[test]
+    fn hsva_2d_picker_does_not_report_lossy_roundtrip_as_change() {
+        let original = Hsva::new(0.5, 0.5, 0.2, 1.0);
+        assert_ne!(
+            Hsva::from(HsvaGamma::from(original)),
+            original,
+            "test color needs to be lossy in the Hsva <-> HsvaGamma roundtrip"
+        );
+
+        crate::__run_test_ui(|ui| {
+            let mut hsva = original;
+            let changed = color_picker_hsva_2d(ui, &mut hsva, Alpha::Opaque);
+            assert!(!changed, "picker reported a change without any interaction");
+            assert_eq!(hsva, original);
+        });
+    }
 }
