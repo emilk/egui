@@ -849,3 +849,29 @@ fn only_editable_text_edits_offer_text_actions() {
     assert!(!read_only.supports_action(Action::SetValue));
     assert!(!read_only.supports_action(Action::ReplaceSelectedText));
 }
+
+/// A slider rail can run either way, but `aria-orientation` defaults to horizontal,
+/// so a vertical slider has to say so or a screen reader describes it as horizontal.
+#[test]
+fn slider_reports_its_orientation() {
+    let mut horizontal = 5.0;
+    let mut vertical = 5.0;
+    let mut harness = Harness::new_ui(move |ui| {
+        let _ = ui.add(egui::Slider::new(&mut horizontal, 0.0..=10.0).text("Horizontal"));
+        let _ = ui.add(
+            egui::Slider::new(&mut vertical, 0.0..=10.0)
+                .text("Vertical")
+                .vertical(),
+        );
+    });
+    harness.run();
+
+    let orientation = |label: &str| {
+        harness
+            .get_by_role_and_label(Role::Slider, label)
+            .accesskit_node()
+            .orientation()
+    };
+    assert_eq!(orientation("Horizontal"), Some(Orientation::Horizontal));
+    assert_eq!(orientation("Vertical"), Some(Orientation::Vertical));
+}

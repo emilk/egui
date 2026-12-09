@@ -487,6 +487,7 @@ impl RangeSlider<'_> {
                 &reported,
                 &editable,
                 self.core.step,
+                self.core.orientation,
             );
             handle_response.widget_info(|| {
                 WidgetInfo::slider(ui.is_enabled(), value, self.handle_label(handle))

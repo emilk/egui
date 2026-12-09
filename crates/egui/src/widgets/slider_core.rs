@@ -553,9 +553,14 @@ pub fn declare_accesskit_slider(
     bounds: &RangeInclusive<f64>,
     editable_range: &RangeInclusive<f64>,
     step: Option<f64>,
+    orientation: SliderOrientation,
 ) {
     ui.ctx().accesskit_node_builder(id, |builder| {
-        use accesskit::Action;
+        use accesskit::{Action, Orientation};
+        builder.set_orientation(match orientation {
+            SliderOrientation::Horizontal => Orientation::Horizontal,
+            SliderOrientation::Vertical => Orientation::Vertical,
+        });
         builder.set_min_numeric_value(*bounds.start());
         builder.set_max_numeric_value(*bounds.end());
         if let Some(step) = step {

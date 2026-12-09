@@ -607,6 +607,7 @@ impl Slider<'_> {
             &self.core.range,
             &self.core.editable_range(),
             self.core.step,
+            self.core.orientation,
         );
 
         let slider_response = response.clone();
