@@ -796,8 +796,8 @@ impl WidgetInfo {
             if *role == Role::CheckBox {
                 let state = if *selected { "checked" } else { "unchecked" };
                 description = format!("{state} {description}");
-            } else {
-                description += if *selected { "selected" } else { "" };
+            } else if *selected {
+                description = format!("selected {description}");
             }
         }
 
@@ -827,5 +827,37 @@ impl WidgetInfo {
             description += ": disabled";
         }
         description.trim().to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selected_state_is_a_separate_word() {
+        let selected = WidgetInfo::selected(Role::RadioButton, true, true, "Option");
+        assert_eq!(selected.description(), "Option: selected radio button");
+
+        let unselected = WidgetInfo::selected(Role::RadioButton, true, false, "Option");
+        assert_eq!(unselected.description(), "Option: radio button");
+
+        // The checkbox keeps its own wording:
+        let checkbox = WidgetInfo::selected(Role::CheckBox, true, true, "Option");
+        assert_eq!(checkbox.description(), "Option: checked check box");
+    }
+
+    #[test]
+    fn focus_event_description_of_a_selected_radio_button() {
+        let mut output = PlatformOutput::default();
+        output
+            .events
+            .push(OutputEvent::FocusGained(WidgetInfo::selected(
+                Role::RadioButton,
+                true,
+                true,
+                "Option",
+            )));
+        assert_eq!(output.events_description(), "Option: selected radio button");
     }
 }
