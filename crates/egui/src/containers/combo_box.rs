@@ -442,7 +442,7 @@ fn combo_box_dyn<'c, R>(
 
     let height = height.unwrap_or_else(|| ui.spacing().combo_height);
 
-    let inner = Popup::menu(&button_response)
+    let popup = Popup::menu(&button_response)
         .id(popup_id)
         .width(button_response.rect.width())
         .close_behavior(close_behavior)
@@ -462,10 +462,18 @@ fn combo_box_dyn<'c, R>(
                     menu_contents(ui)
                 })
                 .inner
-        })
-        .map(|r| r.inner);
+        });
+    let popup_open = popup.is_some();
+    let inner = popup.map(|r| r.inner);
 
-    if inner.is_some() {
+    // A combo box is a button that opens a list: say so, and say whether the
+    // list is currently open, so screen readers can announce it.
+    ui.ctx().accesskit_node_builder(button_id, |node| {
+        node.set_has_popup(accesskit::HasPopup::Listbox);
+        node.set_expanded(popup_open);
+    });
+
+    if popup_open {
         ui.ctx().accesskit_node_builder(popup_id, |node| {
             node.set_role(accesskit::Role::ListBox);
         });
