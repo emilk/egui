@@ -1449,6 +1449,24 @@ impl Areas {
         self.parent_layer(*layer).is_some()
     }
 
+    /// Is `layer` a sublayer of `ancestor`, possibly through several levels?
+    pub(crate) fn is_sublayer_of(&self, layer: LayerId, ancestor: LayerId) -> bool {
+        let mut current = layer;
+
+        // Bounded, in case a bad `set_sublayer` call created a cycle:
+        for _ in 0..100 {
+            let Some(parent) = self.parent_layer(current) else {
+                return false;
+            };
+            if parent == ancestor {
+                return true;
+            }
+            current = parent;
+        }
+
+        false
+    }
+
     pub(crate) fn end_pass(&mut self) {
         let Self {
             visible_areas_last_frame,

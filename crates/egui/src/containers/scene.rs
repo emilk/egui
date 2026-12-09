@@ -219,8 +219,9 @@ impl Scene {
 
         let mut pan_response = local_ui.response();
 
-        // Update the `to_global` transform based on use interaction:
-        self.register_pan_and_zoom(&local_ui, &mut pan_response, to_global);
+        // Update the transform from drag-panning before laying out the contents, so that the
+        // clip rect and the painted contents agree this frame.
+        self.register_drag_pan(&mut pan_response, to_global);
 
         // Set a correct global clip rect. Intersected with the parent's clip rect so a tighter
         // clip (for instance, from window collapse) isn't overridden.
@@ -234,6 +235,13 @@ impl Scene {
         // Add the actual contents to the area:
         let ret = add_contents(&mut local_ui);
 
+        // Handle the scroll wheel *after* the contents, so that an inner `ScrollArea` gets to
+        // consume the scroll first, and the scene does not pan as well (#5717).
+        self.register_scroll_pan_and_zoom(&local_ui, &mut pan_response, to_global);
+        local_ui
+            .ctx()
+            .set_transform_layer(scene_layer_id, *to_global);
+
         // This ensures we catch clicks/drags/pans anywhere on the background.
         local_ui.force_set_min_rect((to_global.inverse() * outer_rect).round_ui());
 
@@ -245,6 +253,12 @@ impl Scene {
 
     /// Helper function to handle pan and zoom interactions on a response.
     pub fn register_pan_and_zoom(&self, ui: &Ui, resp: &mut Response, to_global: &mut TSTransform) {
+        self.register_drag_pan(resp, to_global);
+        self.register_scroll_pan_and_zoom(ui, resp, to_global);
+    }
+
+    /// Drag with the configured buttons to pan.
+    fn register_drag_pan(&self, resp: &mut Response, to_global: &mut TSTransform) {
         let dragged = self.drag_pan_buttons.iter().any(|button| match button {
             DragPanButtons::PRIMARY => resp.dragged_by(PointerButton::Primary),
             DragPanButtons::SECONDARY => resp.dragged_by(PointerButton::Secondary),
@@ -257,7 +271,15 @@ impl Scene {
             to_global.translation += to_global.scaling * resp.drag_delta();
             resp.mark_changed();
         }
+    }
 
+    /// Scroll wheel: zoom or pan, depending on [`Self::scroll_zooms`].
+    fn register_scroll_pan_and_zoom(
+        &self,
+        ui: &Ui,
+        resp: &mut Response,
+        to_global: &mut TSTransform,
+    ) {
         if let Some(mouse_pos) = ui.input(|i| i.pointer.latest_pos())
             && resp.contains_pointer()
         {
@@ -304,5 +326,98 @@ impl Scene {
             *to_global = TSTransform::from_translation(pan_delta) * *to_global;
             resp.mark_changed();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        Context, Event, Modifiers, MouseWheelSource, MouseWheelUnit, Pos2, RawInput, Rect,
+        ScrollArea, TouchPhase, Vec2, pos2, vec2,
+    };
+
+    /// A `ScrollArea` inside a `Scene` scrolls instead of panning the scene (#5717).
+    #[test]
+    fn scroll_area_inside_scene_consumes_the_wheel() {
+        let ctx = Context::default();
+        let start_rect = Rect::from_min_size(Pos2::ZERO, vec2(200.0, 100.0));
+        let mut scene_rect = start_rect;
+        let pos = pos2(10.0, 50.0);
+        let mut offset = Vec2::ZERO;
+
+        for frame in 0..10 {
+            let events = match frame {
+                0 => vec![Event::PointerMoved(pos)],
+                1 => vec![Event::MouseWheel {
+                    unit: MouseWheelUnit::Point,
+                    delta: vec2(0.0, -80.0),
+                    phase: TouchPhase::Move,
+                    source: MouseWheelSource::Wheel,
+                    modifiers: Modifiers::NONE,
+                }],
+                _ => vec![],
+            };
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+                events,
+                ..Default::default()
+            };
+            let output = ctx.run_ui(input, |ui| {
+                ui.allocate_ui(vec2(200.0, 100.0), |ui| {
+                    crate::Scene::new().show(ui, &mut scene_rect, |ui| {
+                        ui.set_max_height(100.0);
+                        let output = ScrollArea::vertical().show(ui, |ui| {
+                            for _ in 0..100 {
+                                ui.label("line");
+                            }
+                        });
+                        offset = output.state.clamped_offset();
+                    });
+                });
+            });
+            output.drop_without_applying_deltas();
+        }
+
+        assert!(
+            offset.y > 0.0,
+            "the scroll area should scroll, got {offset:?}"
+        );
+        assert_eq!(scene_rect, start_rect, "the scene should not pan");
+    }
+
+    /// The scene still pans on the wheel when nothing inside consumes it.
+    #[test]
+    fn scene_pans_on_unconsumed_wheel() {
+        let ctx = Context::default();
+        let start_rect = Rect::from_min_size(Pos2::ZERO, vec2(200.0, 100.0));
+        let mut scene_rect = start_rect;
+        let pos = pos2(10.0, 50.0);
+
+        for frame in 0..5 {
+            let events = match frame {
+                0 => vec![Event::PointerMoved(pos)],
+                1 => vec![Event::MouseWheel {
+                    unit: MouseWheelUnit::Point,
+                    delta: vec2(0.0, -80.0),
+                    phase: TouchPhase::Move,
+                    source: MouseWheelSource::Wheel,
+                    modifiers: Modifiers::NONE,
+                }],
+                _ => vec![],
+            };
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+                events,
+                ..Default::default()
+            };
+            let output = ctx.run_ui(input, |ui| {
+                ui.allocate_ui(vec2(200.0, 100.0), |ui| {
+                    crate::Scene::new().show(ui, &mut scene_rect, |_ui| {});
+                });
+            });
+            output.drop_without_applying_deltas();
+        }
+
+        assert_ne!(scene_rect, start_rect, "the scene should pan");
     }
 }

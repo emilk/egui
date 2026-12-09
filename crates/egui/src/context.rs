@@ -3721,7 +3721,12 @@ impl Context {
             return false;
         }
 
-        if self.layer_id_at(pointer_pos) != Some(layer_id) {
+        let Some(layer_under_pointer) = self.layer_id_at(pointer_pos) else {
+            return false;
+        };
+        if layer_under_pointer != layer_id
+            && !self.memory(|mem| mem.areas().is_sublayer_of(layer_id, layer_under_pointer))
+        {
             return false;
         }
 
