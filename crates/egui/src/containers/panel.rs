@@ -826,6 +826,10 @@ impl Panel {
                 .round_ui()
         };
 
+        // Where the panel's fixed edge is, before the contents get a chance to
+        // push it around. Used below to keep the panel anchored to its side.
+        let fixed_edge_pos = side.fixed_pos(shifted_outer_rect);
+
         // The portion of the panel actually visible inside the parent's available area.
         // The parent only allocates this much; neighbors follow the slide.
         let visible_outer_rect = shifted_outer_rect.intersect(max_rect);
@@ -861,8 +865,18 @@ impl Panel {
         });
 
         if self.outer_size_range.max < inner_response.response.rect.size_along(axis) {
+            // The contents are larger than allowed. Clamp the reported size, but keep
+            // the panel anchored at its fixed edge: `set_rect_size` keeps the opposite
+            // edge, which the contents may have pushed outside the parent. For right
+            // and bottom panels that would move the entire panel out of the parent.
+            let mut rect = inner_response.response.rect;
             self.side
-                .set_rect_size(&mut inner_response.response.rect, self.outer_size_range.max);
+                .set_rect_size(&mut rect, self.outer_size_range.max);
+            let overflow = self.side.fixed_pos(rect) - fixed_edge_pos;
+            if overflow != 0.0 {
+                rect = rect.translate(-overflow * self.side.axis_unit());
+            }
+            inner_response.response.rect = rect;
         }
 
         // `Frame::show` returns the panel's (shifted) _outer_ rect, including margin & border.
