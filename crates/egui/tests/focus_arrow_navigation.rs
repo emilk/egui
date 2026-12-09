@@ -33,23 +33,23 @@ fn arrow_key_focus_reports_gained_focus() {
 
     // Frame 1: give the first button the focus.
     run(&ctx, vec![], |ui| {
-        for i in 0..2 {
-            ids[i] = Some(ui.button(format!("b{i}")).id);
+        for (i, id) in ids.iter_mut().enumerate() {
+            *id = Some(ui.button(format!("b{i}")).id);
         }
         ui.memory_mut(|mem| mem.request_focus(ids[0].unwrap()));
     });
 
     // Frame 2: ArrowDown asks to move the focus to the second button.
     run(&ctx, vec![press(Key::ArrowDown)], |ui| {
-        for i in 0..2 {
-            ids[i] = Some(ui.button(format!("b{i}")).id);
+        for (i, id) in ids.iter_mut().enumerate() {
+            *id = Some(ui.button(format!("b{i}")).id);
         }
     });
 
     // Frame 3: the newly focused widget must have seen `gained_focus`.
     run(&ctx, vec![], |ui| {
-        for i in 0..2 {
-            gained[i] = ui.button(format!("b{i}")).gained_focus();
+        for (i, gained) in gained.iter_mut().enumerate() {
+            *gained = ui.button(format!("b{i}")).gained_focus();
         }
     });
 
