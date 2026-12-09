@@ -1213,16 +1213,20 @@ impl PointerState {
                         // Start of a drag: we want to track the velocity for during the drag
                         // and ignore any incoming movement
                         self.pos_history.clear();
-                    }
 
-                    if pressed {
-                        self.press_origin = Some(pos);
-                        self.press_start_time = Some(time);
-                        self.press_modifiers = Some(modifiers);
-                        self.has_moved_too_much_for_a_click = false;
+                        // Only the first button of a chord starts a new click/drag:
+                        // a second button pressed while the first is held must not move
+                        // the press origin, restart the click timer, or forget that the
+                        // pointer has already moved too far to be a click.
+                        if self.press_origin.is_none() {
+                            self.press_origin = Some(pos);
+                            self.press_start_time = Some(time);
+                            self.press_modifiers = Some(modifiers);
+                            self.has_moved_too_much_for_a_click = false;
 
-                        // Would a click ending this press be a double- or triple-click?
-                        self.press_click_count = self.click_count(time, pos);
+                            // Would a click ending this press be a double- or triple-click?
+                            self.press_click_count = self.click_count(time, pos);
+                        }
 
                         self.pointer_events.push(PointerEvent::Pressed {
                             position: pos,
@@ -1251,9 +1255,17 @@ impl PointerState {
                         self.pointer_events
                             .push(PointerEvent::Released { click, button });
 
-                        self.press_origin = None;
-                        self.press_start_time = None;
-                        self.press_modifiers = None;
+                        // Keep the click/drag alive as long as another button is still down:
+                        let another_button_is_down = self
+                            .down
+                            .iter()
+                            .enumerate()
+                            .any(|(index, &down)| down && index != button as usize);
+                        if !another_button_is_down {
+                            self.press_origin = None;
+                            self.press_start_time = None;
+                            self.press_modifiers = None;
+                        }
                     }
 
                     self.down[button as usize] = pressed; // must be done after the above call to `could_any_button_be_click`
@@ -1802,5 +1814,124 @@ impl PointerState {
         ui.label(format!("last_move_time: {last_move_time:#?}"));
         ui.label(format!("pointer_events: {pointer_events:?}"));
         ui.label(format!("press_modifiers: {press_modifiers:?}"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Context;
+    use emath::pos2;
+
+    fn button(pos: Pos2, button: PointerButton, pressed: bool) -> Event {
+        Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers: Modifiers::NONE,
+        }
+    }
+
+    /// Runs one frame and returns `(press_origin, any_down, any_click)` as seen by the app.
+    fn frame(ctx: &Context, time: f64, events: Vec<Event>) -> (Option<Pos2>, bool, bool) {
+        let input = RawInput {
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        let mut result = (None, false, false);
+        let mut first_pass = true;
+        let output = ctx.run_ui(input, |ui| {
+            if !first_pass {
+                return;
+            }
+            first_pass = false;
+            ui.input(|i| {
+                result = (
+                    i.pointer.press_origin(),
+                    i.pointer.any_down(),
+                    i.pointer.any_click(),
+                );
+            });
+        });
+        output.drop_without_applying_deltas();
+        result
+    }
+
+    /// A second button pressed during a drag must not restart the click/drag:
+    /// the press origin stays where the drag started, and releasing either
+    /// button must not turn the drag into a click.
+    ///
+    /// See <https://github.com/emilk/egui/issues/2922>.
+    #[test]
+    fn second_button_press_does_not_restart_the_drag() {
+        let ctx = Context::default();
+        let start = pos2(10.0, 10.0);
+        let dragged = pos2(110.0, 10.0);
+
+        let (press_origin, any_down, _) =
+            frame(&ctx, 0.0, vec![button(start, PointerButton::Primary, true)]);
+        assert_eq!(press_origin, Some(start));
+        assert!(any_down);
+
+        // Drag far, then press a second button:
+        let (press_origin, any_down, any_click) = frame(
+            &ctx,
+            0.1,
+            vec![
+                Event::PointerMoved(dragged),
+                button(dragged, PointerButton::Secondary, true),
+            ],
+        );
+        assert_eq!(
+            press_origin,
+            Some(start),
+            "the second press must not move the drag origin"
+        );
+        assert!(any_down);
+        assert!(!any_click);
+
+        // Releasing the second button must not end the first button's drag:
+        let (press_origin, any_down, any_click) = frame(
+            &ctx,
+            0.2,
+            vec![button(dragged, PointerButton::Secondary, false)],
+        );
+        assert_eq!(
+            press_origin,
+            Some(start),
+            "the drag origin is kept while another button is still down"
+        );
+        assert!(any_down);
+        assert!(
+            !any_click,
+            "releasing a second button after a drag must not count as a click"
+        );
+
+        // Releasing the last button ends the drag, still without a click:
+        let (press_origin, any_down, any_click) = frame(
+            &ctx,
+            0.3,
+            vec![button(dragged, PointerButton::Primary, false)],
+        );
+        assert_eq!(press_origin, None);
+        assert!(!any_down);
+        assert!(!any_click, "a drag must not end as a click");
+    }
+
+    /// A plain quick click still registers as a click after the fix above.
+    #[test]
+    fn single_quick_click_still_registers() {
+        let ctx = Context::default();
+        let pos = pos2(10.0, 10.0);
+        let (_, _, any_click) = frame(
+            &ctx,
+            0.0,
+            vec![
+                button(pos, PointerButton::Primary, true),
+                button(pos, PointerButton::Primary, false),
+            ],
+        );
+        assert!(any_click);
     }
 }
