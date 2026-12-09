@@ -493,13 +493,20 @@ impl ContextImpl {
             let first_pass = viewport.repaint.cumulative_pass_nr == 0;
             let mut rect = match new_raw_input.screen_rect {
                 Some(screen_rect) if first_pass => screen_rect,
-                _ => viewport.input.content_rect(),
+                _ => viewport.input.viewport_rect(),
             };
             rect.min = (ratio * rect.min.to_vec2()).to_pos2();
             rect.max = (ratio * rect.max.to_vec2()).to_pos2();
             new_raw_input.screen_rect = Some(rect);
+
+            // The safe area insets are in points too, so they change with the zoom factor.
+            let safe_area_insets = new_raw_input
+                .safe_area_insets
+                .unwrap_or_else(|| viewport.input.safe_area_insets());
+            new_raw_input.safe_area_insets = Some(SafeAreaInsets(safe_area_insets.0 * ratio));
+
             // We should really scale everything else in the input too,
-            // but the `screen_rect` is the most important part.
+            // but the `screen_rect` and the safe area are the most important parts.
         }
         let native_pixels_per_point = new_raw_input
             .viewport()
@@ -5061,7 +5068,7 @@ fn flatten_labelled_by(nodes: &mut [(accesskit::NodeId, accesskit::Node)]) {
 
 #[cfg(test)]
 mod test {
-    use crate::{FontDefinitions, Panel};
+    use crate::{FontDefinitions, Panel, SafeAreaInsets};
 
     use super::Context;
 
@@ -5501,5 +5508,44 @@ mod test {
         let content_rect = content_rect_after_pass(&ctx, crate::vec2(123.0, 45.0));
 
         assert_eq!(content_rect.size(), crate::vec2(800.0, 600.0));
+    }
+
+    fn content_rect_after_pass_with_safe_area(
+        ctx: &Context,
+        screen_size: crate::Vec2,
+        safe_area: SafeAreaInsets,
+    ) -> crate::Rect {
+        let input = crate::RawInput {
+            screen_rect: Some(crate::Rect::from_min_size(crate::Pos2::ZERO, screen_size)),
+            safe_area_insets: Some(safe_area),
+            ..Default::default()
+        };
+        let mut content_rect = None;
+        let output = ctx.run_ui(input, |ui| content_rect = Some(ui.ctx().content_rect()));
+        output.drop_without_applying_deltas();
+        content_rect.expect("the ui closure runs")
+    }
+
+    #[test]
+    fn test_zoom_factor_change_scales_safe_area() {
+        let ctx = Context::default();
+        ctx.set_fonts(FontDefinitions::empty());
+        let safe_area = SafeAreaInsets(epaint::MarginF32::same(10.0));
+
+        assert_eq!(
+            content_rect_after_pass_with_safe_area(&ctx, crate::vec2(400.0, 300.0), safe_area)
+                .size(),
+            crate::vec2(380.0, 280.0)
+        );
+
+        ctx.set_zoom_factor(0.5);
+
+        // The backend still reports the rect and insets it measured at the old zoom factor.
+        assert_eq!(
+            content_rect_after_pass_with_safe_area(&ctx, crate::vec2(400.0, 300.0), safe_area)
+                .size(),
+            crate::vec2(760.0, 560.0),
+            "both the rect and the safe area should be scaled to the new zoom factor"
+        );
     }
 }
