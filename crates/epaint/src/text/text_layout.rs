@@ -1013,27 +1013,22 @@ fn halign_and_justify_row(
         return;
     }
 
-    let num_leading_spaces = row
-        .glyphs
-        .iter()
-        .take_while(|glyph| glyph.chr.is_whitespace())
-        .count();
+    let glyph_range =
+        if keep_trailing_whitespace || row.glyphs.iter().all(|glyph| glyph.chr.is_whitespace()) {
+            // Keep all whitespace, including any leading indentation.
+            (0, row.glyphs.len())
+        } else {
+            let num_trailing_spaces = row
+                .glyphs
+                .iter()
+                .rev()
+                .take_while(|glyph| glyph.chr.is_whitespace())
+                .count();
 
-    let glyph_range = if num_leading_spaces == row.glyphs.len() {
-        // There is only whitespace
-        (0, row.glyphs.len())
-    } else if keep_trailing_whitespace {
-        (num_leading_spaces, row.glyphs.len())
-    } else {
-        let num_trailing_spaces = row
-            .glyphs
-            .iter()
-            .rev()
-            .take_while(|glyph| glyph.chr.is_whitespace())
-            .count();
-
-        (num_leading_spaces, row.glyphs.len() - num_trailing_spaces)
-    };
+            // Leading whitespace is significant: it is part of the row width,
+            // so aligning or justifying must not move it out of the row.
+            (0, row.glyphs.len() - num_trailing_spaces)
+        };
     let num_glyphs_in_range = glyph_range.1 - glyph_range.0;
     assert!(num_glyphs_in_range > 0, "Should have at least one glyph");
 
@@ -1090,7 +1085,7 @@ fn halign_and_justify_row(
         }
     }
 
-    // Note we ignore the leading/trailing whitespace here!
+    // Note we ignore the trailing whitespace here!
     row.size.x = target_max_x - target_min_x;
 }
 
@@ -3004,5 +2999,60 @@ mod tests {
         let glyphs = &galley.rows[0].row.glyphs;
         let details: Vec<_> = glyphs.iter().map(|g| (g.chr, g.advance_width)).collect();
         (galley.size().x, glyphs.len(), details)
+    }
+
+    /// Leading whitespace is significant: aligning or justifying a row must not
+    /// move it out of the row.
+    ///
+    /// Regression test for <https://github.com/emilk/egui/issues/1272>.
+    #[test]
+    #[cfg(feature = "default_fonts")]
+    fn leading_whitespace_is_kept_when_justifying() {
+        let mut fonts = test_fonts();
+        let pixels_per_point = 1.0;
+
+        let space_width = {
+            let galley = layout(
+                &mut fonts,
+                pixels_per_point,
+                LayoutJob::single_section(" ".to_owned(), TextFormat::default()).into(),
+            );
+            galley.rows[0].glyphs[0].advance_width
+        };
+
+        let max_width = 100.0;
+        let mut job =
+            LayoutJob::single_section("    hello world foo bar".to_owned(), TextFormat::default());
+        job.wrap.max_width = max_width;
+        job.justify = true;
+
+        let galley = layout(&mut fonts, pixels_per_point, job.into());
+        let first_row = &galley.rows[0];
+
+        assert_eq!(
+            first_row.glyphs[0].pos.x, 0.0,
+            "the first leading space moved out of the row"
+        );
+        assert!(
+            first_row.glyphs[4].pos.x >= 4.0 * space_width,
+            "leading whitespace no longer takes up space: {:?}",
+            first_row
+                .glyphs
+                .iter()
+                .map(|g| (g.chr, g.pos.x))
+                .collect::<Vec<_>>()
+        );
+
+        let last_visible_glyph = first_row
+            .glyphs
+            .iter()
+            .rev()
+            .find(|glyph| !glyph.chr.is_whitespace())
+            .unwrap();
+        assert!(
+            last_visible_glyph.max_x() <= max_width + 0.5,
+            "justified row overflows the wrap width: {}",
+            last_visible_glyph.max_x()
+        );
     }
 }
