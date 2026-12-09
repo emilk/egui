@@ -278,6 +278,8 @@ impl<'a> ComboBox<'a> {
 
     /// Show a list of items with the given selected index.
     ///
+    /// If `selected` is out of range for `len` (e.g. when the list is empty), no selected
+    /// text is shown, and `selected` is left unchanged.
     ///
     /// ```
     /// # #[derive(Debug, PartialEq)]
@@ -301,7 +303,13 @@ impl<'a> ComboBox<'a> {
         len: usize,
         get: impl Fn(usize) -> Text,
     ) -> Response {
-        let slf = self.selected_text(get(*selected));
+        // `get` is only valid for `0..len`: a stale index (e.g. after the list shrank)
+        // or an empty list must not panic.
+        let slf = if *selected < len {
+            self.selected_text(get(*selected))
+        } else {
+            self
+        };
 
         let mut changed = false;
 
@@ -496,4 +504,39 @@ fn paint_default_icon(painter: &Painter, rect: Rect, visuals: &WidgetVisuals) {
     // (due to lack of space below the button), but this could look weird in edge cases, so this
     // feature was removed. (See https://github.com/emilk/egui/pull/5713#issuecomment-2654420245)
     painter.add(Shape::rotated_triangle(rect, 0.0, visuals.fg_stroke.color));
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{ComboBox, Context, FontDefinitions};
+
+    /// Run one frame of [`ComboBox::show_index`].
+    fn show_index(ctx: &Context, selected: &mut usize, items: &[&'static str]) {
+        let output = ctx.run_ui(Default::default(), |ui| {
+            let _ =
+                ComboBox::from_id_salt("combo").show_index(ui, selected, items.len(), |i| items[i]);
+        });
+        output.drop_without_applying_deltas();
+    }
+
+    /// An empty list or a stale index must not panic: `get` is only valid for `0..len`.
+    #[test]
+    fn show_index_with_out_of_range_selection_does_not_panic() {
+        let ctx = Context::default();
+        ctx.set_fonts(FontDefinitions::empty());
+
+        let items = ["a", "b", "c"];
+
+        // The list can be empty:
+        let mut selected = 0;
+        show_index(&ctx, &mut selected, &[]);
+
+        // The list can shrink below the selected index:
+        let mut selected = 7;
+        show_index(&ctx, &mut selected, &items);
+        assert_eq!(
+            selected, 7,
+            "merely showing the ComboBox changed the selection"
+        );
+    }
 }
