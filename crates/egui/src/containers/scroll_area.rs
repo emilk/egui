@@ -956,11 +956,11 @@ impl ScrollArea {
             None
         };
 
-        if background_drag_response
-            .as_ref()
-            .is_some_and(|response| response.dragged())
+        if let Some(response) = &background_drag_response
+            && response.dragged()
         {
-            let pointer_delta = ui.input(|input| input.pointer.delta());
+            // `Response::drag_delta` is in the layer's coordinate space, unlike the raw pointer delta.
+            let pointer_delta = response.drag_delta();
             for d in 0..2 {
                 if direction_enabled[d] {
                     let physics = &axis_physics[d];
@@ -973,13 +973,17 @@ impl ScrollArea {
             }
         } else {
             // Apply the cursor velocity to the scroll area when the user releases the drag.
-            if background_drag_response
-                .as_ref()
-                .is_some_and(|response| response.drag_stopped())
+            if let Some(response) = &background_drag_response
+                && response.drag_stopped()
             {
+                // The pointer velocity is in global points, but the offset is in this layer's space:
+                let velocity = ui.input(|input| input.pointer.velocity());
+                let velocity = ui
+                    .ctx()
+                    .layer_transform_from_global(response.layer_id)
+                    .map_or(velocity, |from_global| velocity * from_global.scaling);
                 // Offset has an inverted coordinate system compared to the pointer:
-                state.vel =
-                    -(direction_enabled.to_vec2() * ui.input(|input| input.pointer.velocity()));
+                state.vel = -(direction_enabled.to_vec2() * velocity);
             }
 
             // While the fingers are still on the trackpad,
