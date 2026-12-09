@@ -413,8 +413,14 @@ impl Path {
                     let center_normal = normal.normalized();
                     let n0c = (n0 + center_normal) * 0.5;
                     let n1c = (n1 + center_normal) * 0.5;
-                    self.add_point(points[i], n0c / n0c.length_sq());
-                    self.add_point(points[i], n1c / n1c.length_sq());
+                    // Both are zero if the path repeats a point and has no direction at all,
+                    // in which case there is no corner to cut off.
+                    if n0c.length_sq() > 0.0 {
+                        self.add_point(points[i], n0c / n0c.length_sq());
+                    }
+                    if n1c.length_sq() > 0.0 {
+                        self.add_point(points[i], n1c / n1c.length_sq());
+                    }
                 } else {
                     // miter join
                     self.add_point(points[i], normal / length_sq);
@@ -2928,6 +2934,39 @@ fn tessellate_band_rotates_around_the_origin() {
 
     assert!((mesh.vertices[0].pos - pos2(-1.0, 0.0)).length_sq() < 1e-10);
     assert!((mesh.vertices[2].pos - pos2(-4.0, 2.0)).length_sq() < 1e-10);
+}
+
+#[test]
+fn repeated_points_at_the_start_of_an_open_path_have_finite_normals() {
+    use crate::*;
+
+    let a = pos2(10.0, 10.0);
+    let b = pos2(50.0, 10.0);
+
+    // The first two segments have no direction at all, so the join cannot have a normal:
+    let mut path = Path::default();
+    path.add_open_points(&[a, a, a, b]);
+    assert!(
+        path.0.iter().all(|point| point.normal.is_finite()),
+        "repeated points produced a non-finite normal: {:?}",
+        path.0
+    );
+
+    // ...and the stroke tessellated from it stays finite:
+    let mut mesh = Mesh::default();
+    path.stroke(
+        1.0,
+        PathType::Open,
+        &PathStroke::new(2.0, Color32::WHITE),
+        &mut mesh,
+    );
+    assert!(!mesh.is_empty());
+    assert!(
+        mesh.vertices
+            .iter()
+            .all(|vertex| vertex.pos.x.is_finite() && vertex.pos.y.is_finite()),
+        "non-finite vertex: {mesh:?}"
+    );
 }
 
 #[test]
