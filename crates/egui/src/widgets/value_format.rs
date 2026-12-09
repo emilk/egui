@@ -160,7 +160,7 @@ impl<'a> ValueFormat<'a> {
                 format!("{sign}{:0>min_width$b}", n.abs() as i64)
             })
         }
-        .custom_parser(|s| i64::from_str_radix(s, 2).map(|n| n as f64).ok())
+        .custom_parser(move |s| parse_radix(s, 2, twos_complement))
     }
 
     /// Set `custom_formatter` and `custom_parser` to display and parse numbers as octal integers. Floating point
@@ -188,7 +188,7 @@ impl<'a> ValueFormat<'a> {
                 format!("{sign}{:0>min_width$o}", n.abs() as i64)
             })
         }
-        .custom_parser(|s| i64::from_str_radix(s, 8).map(|n| n as f64).ok())
+        .custom_parser(move |s| parse_radix(s, 8, twos_complement))
     }
 
     /// Set `custom_formatter` and `custom_parser` to display and parse numbers as hexadecimal integers. Floating point
@@ -224,7 +224,7 @@ impl<'a> ValueFormat<'a> {
                 format!("{sign}{:0>min_width$x}", n.abs() as i64)
             }),
         }
-        .custom_parser(|s| i64::from_str_radix(s, 16).map(|n| n as f64).ok())
+        .custom_parser(move |s| parse_radix(s, 16, twos_complement))
     }
 
     /// Update the value on each key press when text-editing the value.
@@ -247,3 +247,87 @@ impl<'a> ValueFormat<'a> {
 }
 
 // ----------------------------------------------------------------------------
+
+/// Parse text written by the radix formatters above.
+///
+/// The formatters write negative numbers either with [`MINUS_CHAR_STR`] or,
+/// when `twos_complement` is enabled, as the 64-bit twos complement of the
+/// value. Neither form is understood by `i64::from_str_radix`, so handle
+/// both here.
+fn parse_radix(text: &str, radix: u32, twos_complement: bool) -> Option<f64> {
+    if twos_complement {
+        u64::from_str_radix(text, radix)
+            .ok()
+            .map(|n| (n as i64) as f64)
+    } else {
+        let (negative, digits) = if let Some(digits) = text.strip_prefix("-") {
+            (true, digits)
+        } else if let Some(digits) = text.strip_prefix(MINUS_CHAR_STR) {
+            (true, digits)
+        } else {
+            (false, text)
+        };
+        u64::from_str_radix(digits, radix).ok().map(|n| {
+            let n = n as f64;
+            if negative { -n } else { n }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ValueFormat;
+
+    #[test]
+    fn radix_sign_magnitude_roundtrip() {
+        let formats = [
+            ValueFormat::default().binary(8, false),
+            ValueFormat::default().octal(8, false),
+            ValueFormat::default().hexadecimal(8, false, true),
+            ValueFormat::default().hexadecimal(8, false, false),
+        ];
+        for format in &formats {
+            let formatter = format.custom_formatter.as_ref().unwrap();
+            let parser = format.custom_parser.as_ref().unwrap();
+            for &value in &[0.0, 255.0, -1.0, -255.0] {
+                let text = formatter(value, 0..=0);
+                let parsed = parser(&text);
+                assert_eq!(
+                    parsed,
+                    Some(value),
+                    "{value} was formatted as {text:?} but parsed as {parsed:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn radix_twos_complement_roundtrip() {
+        let formats = [
+            ValueFormat::default().binary(8, true),
+            ValueFormat::default().octal(8, true),
+            ValueFormat::default().hexadecimal(8, true, true),
+            ValueFormat::default().hexadecimal(8, true, false),
+        ];
+        for format in &formats {
+            let formatter = format.custom_formatter.as_ref().unwrap();
+            let parser = format.custom_parser.as_ref().unwrap();
+            for &value in &[0.0, 255.0, -1.0, -255.0] {
+                let text = formatter(value, 0..=0);
+                let parsed = parser(&text);
+                assert_eq!(
+                    parsed,
+                    Some(value),
+                    "{value} was formatted as {text:?} but parsed as {parsed:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn radix_parser_accepts_ascii_minus() {
+        let format = ValueFormat::default().binary(8, false);
+        let parser = format.custom_parser.as_ref().unwrap();
+        assert_eq!(parser("-101"), Some(-5.0));
+    }
+}
