@@ -1058,10 +1058,17 @@ fn halign_and_justify_row(
         .filter(|glyph| glyph.chr.is_whitespace())
         .count();
 
-    let mut extra_x_per_glyph = if num_glyphs_in_range == 1 {
+    // Only widen the gaps between grapheme clusters: the glyphs of one cluster
+    // are positioned relative to each other, see `is_cluster_continuation`.
+    let num_gaps_in_range = row.glyphs[glyph_range.0 + 1..glyph_range.1]
+        .iter()
+        .filter(|glyph| !is_cluster_continuation(glyph))
+        .count();
+
+    let mut extra_x_per_glyph = if num_gaps_in_range == 0 {
         0.0
     } else {
-        (target_width - original_width) / (num_glyphs_in_range as f32 - 1.0)
+        (target_width - original_width) / (num_gaps_in_range as f32)
     };
     extra_x_per_glyph = extra_x_per_glyph.at_least(0.0); // Don't contract
 
@@ -1072,19 +1079,26 @@ fn halign_and_justify_row(
 
         extra_x_per_glyph = point_scale.floor_to_pixel(extra_x_per_glyph);
 
-        extra_x_per_space = (target_width
-            - original_width
-            - extra_x_per_glyph * (num_glyphs_in_range as f32 - 1.0))
-            / (num_spaces_in_range as f32);
+        extra_x_per_space =
+            (target_width - original_width - extra_x_per_glyph * (num_gaps_in_range as f32))
+                / (num_spaces_in_range as f32);
     }
 
     placed_row.pos.x = point_scale.round_to_pixel(target_min_x);
-    let mut translate_x = -original_min_x - extra_x_per_glyph * glyph_range.0 as f32;
+    let mut translate_x = -original_min_x;
 
-    for glyph in &mut row.glyphs {
+    for i in 0..row.glyphs.len() {
+        let next_starts_a_cluster = row
+            .glyphs
+            .get(i + 1)
+            .is_none_or(|next| !is_cluster_continuation(next));
+        let glyph = &mut row.glyphs[i];
         glyph.pos.x += translate_x;
         glyph.pos.x = point_scale.round_to_pixel(glyph.pos.x);
-        translate_x += extra_x_per_glyph;
+
+        if glyph_range.0 <= i && next_starts_a_cluster {
+            translate_x += extra_x_per_glyph;
+        }
         if glyph.chr.is_whitespace() {
             translate_x += extra_x_per_space;
         }
@@ -1092,6 +1106,15 @@ fn halign_and_justify_row(
 
     // Note we ignore the leading/trailing whitespace here!
     row.size.x = target_max_x - target_min_x;
+}
+
+/// Is this glyph part of the same grapheme cluster as the glyph before it?
+///
+/// A combining mark, or a glyph without advance (such as the continuation glyphs
+/// of a cluster that shapes to several glyphs), is positioned relative to its
+/// base glyph.
+fn is_cluster_continuation(glyph: &Glyph) -> bool {
+    glyph.advance_width == 0.0 || is_combining_mark(glyph.chr)
 }
 
 /// Calculate the Y positions and tessellate the text.
@@ -1855,6 +1878,44 @@ mod tests {
 
         assert_eq!(galley.rows.len(), 1);
         assert_eq!(galley.rows[0].pos.x, 0.0);
+    }
+
+    /// Extra space from justification goes between grapheme clusters, not inside them:
+    /// a combining mark must stay on its base glyph.
+    #[test]
+    #[cfg(feature = "default_fonts")]
+    fn justification_does_not_widen_gaps_inside_a_grapheme_cluster() {
+        let mut fonts = test_fonts();
+
+        let mut job = LayoutJob::single_section(
+            format!("{} {}", "e\u{301}".repeat(5), "y".repeat(100)),
+            TextFormat::default(),
+        );
+        job.wrap.max_width = 100.0;
+        job.justify = true;
+        let galley = layout(&mut fonts, 1.0, job.into());
+
+        assert!(1 < galley.rows.len(), "the text should wrap");
+        let row = &galley.rows[0];
+        assert_eq!(row.size.x, 100.0, "the first row should be justified");
+
+        let mut num_marks = 0;
+        for pair in row.glyphs.windows(2) {
+            let (base, mark) = (&pair[0], &pair[1]);
+            if mark.chr == '\u{301}' {
+                num_marks += 1;
+                assert!(
+                    mark.pos.x - base.pos.x <= base.advance_width + 1.0,
+                    "the combining mark moved {} away from its base glyph, which is only {} wide",
+                    mark.pos.x - base.pos.x,
+                    base.advance_width,
+                );
+            }
+        }
+        assert_eq!(
+            num_marks, 5,
+            "expected five combining marks on the first row"
+        );
     }
 
     /// Chinese closes a clause with full-width marks (，：；？！）), and those must never start a row:
