@@ -1632,7 +1632,13 @@ fn check_for_mutating_key_press(
         }
 
         Key::H if modifiers.ctrl => {
-            let ccursor = text.delete_previous_char(cursor_range.primary);
+            // Ctrl+H is backspace on e.g. macOS and terminals: with a selection it
+            // must delete the selection, like the other delete keys do.
+            let ccursor = if let Some(cursor) = cursor_range.single() {
+                text.delete_previous_char(cursor)
+            } else {
+                text.delete_selected(cursor_range)
+            };
             Some(CCursorRange::one(ccursor))
         }
 
