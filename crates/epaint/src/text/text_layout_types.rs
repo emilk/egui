@@ -1317,17 +1317,19 @@ impl Galley {
 
     /// Cursor to one-past last character.
     pub fn end(&self) -> CCursor {
-        if self.rows.is_empty() {
+        let Some((last_row, rows)) = self.rows.split_last() else {
             return Default::default();
-        }
+        };
         let mut ccursor = CCursor {
             index: CharIndex::ZERO,
             prefer_next_row: true,
         };
-        for row in &self.rows {
-            let row_char_count = row.char_count_including_newline();
-            ccursor.index += row_char_count;
+        for row in rows {
+            ccursor.index += row.char_count_including_newline();
         }
+        // The implicit newline after the last row is not followed by any row,
+        // so a cursor after it would not be representable (see [`Self::layout_from_cursor`]):
+        ccursor.index += last_row.char_count_excluding_newline();
         ccursor
     }
 }

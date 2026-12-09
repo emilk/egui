@@ -2987,6 +2987,44 @@ mod tests {
         }
     }
 
+    /// `Galley::end` must be a cursor the galley can represent: clamping it,
+    /// or going through `pos_from_cursor` and back, must not move it.
+    ///
+    /// An elided galley can end on a row that ends with a newline (when the text
+    /// is truncated at a paragraph break). `end` used to count that implicit
+    /// newline even though no row follows it, pointing one character past the
+    /// last row.
+    #[test]
+    fn end_cursor_of_elided_galley_is_representable() {
+        let mut fonts = test_fonts();
+
+        for max_rows in 1..=3 {
+            let mut job = LayoutJob::simple(
+                "a\nb\nc\nd".to_owned(),
+                FontId::default(),
+                Color32::WHITE,
+                f32::INFINITY,
+            );
+            job.wrap.max_rows = max_rows;
+            let galley = layout(&mut fonts, 1.0, job.into());
+
+            assert!(galley.elided, "max_rows={max_rows}");
+            let end = galley.end();
+            assert_eq!(
+                galley.clamp_cursor(&end),
+                end,
+                "clamp moved the end cursor (max_rows={max_rows})"
+            );
+
+            let pos = galley.pos_from_cursor(end);
+            assert_eq!(
+                galley.cursor_from_pos(Vec2::new(pos.center().x, pos.center().y)),
+                end,
+                "position round-trip moved the end cursor (max_rows={max_rows})"
+            );
+        }
+    }
+
     #[cfg(feature = "default_fonts")]
     fn measure_text(
         fonts: &mut FontsImpl,
