@@ -151,6 +151,7 @@ pub(crate) fn interact(
             long_touched = Some(widget.id);
             interaction.potential_click_id = None;
             interaction.potential_drag_id = None;
+            interaction.potential_press_button = None;
         }
     }
 
@@ -159,7 +160,7 @@ pub(crate) fn interact(
         match pointer_event {
             PointerEvent::Moved(_) => {}
 
-            PointerEvent::Pressed { .. } => {
+            PointerEvent::Pressed { button, .. } => {
                 // Maybe new click?
                 if interaction.potential_click_id.is_none() {
                     interaction.potential_click_id = hits.click.map(|w| w.id);
@@ -169,21 +170,39 @@ pub(crate) fn interact(
                 if interaction.potential_drag_id.is_none() {
                     interaction.potential_drag_id = hits.drag.map(|w| w.id);
                 }
+
+                // Remember which button started the gesture, so that releasing
+                // another button of the chord doesn't end it:
+                if interaction.potential_press_button.is_none()
+                    && (interaction.potential_click_id.is_some()
+                        || interaction.potential_drag_id.is_some())
+                {
+                    interaction.potential_press_button = Some(*button);
+                }
             }
 
-            PointerEvent::Released { click, button: _ } => {
-                if click.is_some()
-                    && !input.pointer.is_decidedly_dragging()
-                    && let Some(widget) = interaction
-                        .potential_click_id
-                        .and_then(|id| widgets.get(id))
+            PointerEvent::Released { click, button } => {
+                // Only the button that started the gesture ends it:
+                // releasing another button must not cancel an ongoing click or drag.
+                // See <https://github.com/emilk/egui/issues/2613>.
+                if interaction
+                    .potential_press_button
+                    .is_none_or(|press_button| press_button == *button)
                 {
-                    clicked = Some(widget.id);
-                }
+                    if click.is_some()
+                        && !input.pointer.is_decidedly_dragging()
+                        && let Some(widget) = interaction
+                            .potential_click_id
+                            .and_then(|id| widgets.get(id))
+                    {
+                        clicked = Some(widget.id);
+                    }
 
-                interaction.potential_drag_id = None;
-                interaction.potential_click_id = None;
-                dragged = None;
+                    interaction.potential_drag_id = None;
+                    interaction.potential_click_id = None;
+                    interaction.potential_press_button = None;
+                    dragged = None;
+                }
             }
         }
     }
@@ -233,6 +252,7 @@ pub(crate) fn interact(
     if !input.pointer.any_down() || input.pointer.latest_pos().is_none() {
         interaction.potential_click_id = None;
         interaction.potential_drag_id = None;
+        interaction.potential_press_button = None;
     }
 
     // ------------------------------------------------------------------------

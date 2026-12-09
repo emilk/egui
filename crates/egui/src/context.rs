@@ -1849,8 +1849,12 @@ impl Context {
                             res.flags.set(Flags::CLICKED, true);
                         }
 
-                        res.flags.set(Flags::IS_POINTER_BUTTON_DOWN_ON, false);
-                        res.flags.set(Flags::DRAGGED, false);
+                        // Only the button that started the gesture ends it:
+                        // releasing another button of a chord must not cancel an ongoing drag.
+                        if memory.interaction().potential_press_button.is_none() {
+                            res.flags.set(Flags::IS_POINTER_BUTTON_DOWN_ON, false);
+                            res.flags.set(Flags::DRAGGED, false);
+                        }
                     }
                 }
             }
