@@ -598,7 +598,7 @@ impl FlatteningParameters {
         // If count is NaN the curve can be approximated by a single straight line or a point.
         if !count.is_finite() {
             count = 0.0;
-            is_point = (to.x - from.x).hypot(to.y - from.y) < tolerance * tolerance;
+            is_point = (to.x - from.x).hypot(to.y - from.y) < tolerance;
         }
 
         let integral_step = integral_diff / count;
@@ -1135,5 +1135,25 @@ mod tests {
         });
 
         assert_eq!(result.len(), 223);
+    }
+
+    #[test]
+    fn straight_curve_longer_than_tolerance_is_not_a_point() {
+        // A straight curve is only a "point" if it is shorter than the tolerance.
+        // The check used to compare the curve length against `tolerance * tolerance`,
+        // so a line longer than the tolerance could be dropped entirely.
+        let curve = QuadraticBezierShape {
+            points: [pos2(0.0, 0.0), pos2(25.0, 0.0), pos2(50.0, 0.0)],
+            closed: false,
+            fill: Default::default(),
+            stroke: Default::default(),
+        };
+
+        let mut points = Vec::new();
+        curve.for_each_flattened_with_t(10.0, &mut |p, _t| points.push(p));
+
+        // The curve is a straight line of length 50, which is longer than the
+        // tolerance of 10: it must still be emitted as a line segment.
+        assert_eq!(points, vec![pos2(50.0, 0.0)]);
     }
 }
