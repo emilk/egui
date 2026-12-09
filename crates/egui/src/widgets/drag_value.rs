@@ -427,6 +427,10 @@ impl Widget for DragValue<'_> {
             update_while_editing,
         } = format;
 
+        // `max_decimals` is resolved for display below, but user-entered values should be
+        // rounded to the precision that was actually configured.
+        let configured_max_decimals = max_decimals;
+
         let prefix_text = prefix.text().unwrap_or_default().into_owned();
         let suffix_text = suffix.text().unwrap_or_default().into_owned();
 
@@ -544,10 +548,12 @@ impl Widget for DragValue<'_> {
                 // We were editing the value as text last frame, but lost focus.
                 // Make sure we applied the last text value:
                 let parsed_value = parse(custom_parser.as_ref(), &value_text);
-                if let Some(mut parsed_value) = parsed_value {
-                    // User edits always clamps:
-                    parsed_value = clamp_value_to_range(parsed_value, range.clone());
-                    set(&mut get_set_value, parsed_value);
+                if let Some(parsed_value) = parsed_value {
+                    // User edits are always rounded and clamped:
+                    set(
+                        &mut get_set_value,
+                        round_and_clamp(parsed_value, configured_max_decimals, range.clone()),
+                    );
                 }
             }
         }
@@ -584,10 +590,12 @@ impl Widget for DragValue<'_> {
             };
             if update {
                 let parsed_value = parse(custom_parser.as_ref(), &value_text);
-                if let Some(mut parsed_value) = parsed_value {
-                    // User edits always clamps:
-                    parsed_value = clamp_value_to_range(parsed_value, range.clone());
-                    set(&mut get_set_value, parsed_value);
+                if let Some(parsed_value) = parsed_value {
+                    // User edits are always rounded and clamped:
+                    set(
+                        &mut get_set_value,
+                        round_and_clamp(parsed_value, configured_max_decimals, range.clone()),
+                    );
                 }
             }
             // The `TextEdit` reports every keystroke as a change, but the `DragValue`
@@ -761,6 +769,19 @@ fn default_parser(text: &str) -> Option<f64> {
     text.parse().ok()
 }
 
+/// Round a user-entered value to the configured precision, then clamp it to the range.
+///
+/// Rounding can move a value past the end of the range (e.g. `0.99` rounded to zero decimals),
+/// so the clamp has to come last.
+fn round_and_clamp(value: f64, max_decimals: Option<usize>, range: RangeInclusive<f64>) -> f64 {
+    let value = if let Some(max_decimals) = max_decimals {
+        emath::round_to_decimals(value, max_decimals)
+    } else {
+        value
+    };
+    clamp_value_to_range(value, range)
+}
+
 /// Clamp the given value with careful handling of negative zero, and other corner cases.
 pub(crate) fn clamp_value_to_range(x: f64, range: RangeInclusive<f64>) -> f64 {
     let (mut min, mut max) = (*range.start(), *range.end());
@@ -853,6 +874,56 @@ mod tests {
             super::default_parser("−1.23"),
             Some(-1.23),
             "Should handle special minus character (https://www.compart.com/en/unicode/U+2212)"
+        );
+    }
+
+    #[test]
+    fn test_round_and_clamp() {
+        use super::round_and_clamp;
+
+        let everything = || f64::NEG_INFINITY..=f64::INFINITY;
+        assert_eq!(round_and_clamp(1.2345, Some(2), everything()), 1.23);
+        assert_eq!(round_and_clamp(1.2345, None, everything()), 1.2345);
+        assert_eq!(
+            round_and_clamp(0.99, Some(0), 0.0..=0.99),
+            0.99,
+            "Rounding must not push the value out of the range"
+        );
+    }
+
+    #[test]
+    fn typed_value_is_rounded_to_max_decimals() {
+        use crate::{Context, Event, Pos2, RawInput, Rect, vec2};
+
+        fn run(ctx: &Context, input: RawInput, value: &mut f64, id: &mut Option<crate::Id>) {
+            let mut output = ctx.run_ui(input, |ui| {
+                let response = ui.add(super::DragValue::new(value).max_decimals(2));
+                *id = Some(response.id);
+            });
+            output.textures_delta.clear();
+        }
+
+        let ctx = Context::default();
+        let mut value = 1.0_f64;
+        let mut id = None;
+
+        let mut input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(300.0, 100.0))),
+            ..Default::default()
+        };
+
+        // Show the widget, then focus it so it turns into a text edit.
+        run(&ctx, input.clone(), &mut value, &mut id);
+        ctx.memory_mut(|mem| mem.request_focus_next_frame(id.unwrap()));
+        run(&ctx, input.clone(), &mut value, &mut id);
+
+        // Type a value with more decimals than allowed.
+        input.events.push(Event::Text("1.2345".to_owned()));
+        run(&ctx, input, &mut value, &mut id);
+
+        assert_eq!(
+            value, 1.23,
+            "typed values should be rounded to max_decimals"
         );
     }
 }
