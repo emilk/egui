@@ -409,7 +409,7 @@ impl State {
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
-                self.on_cursor_moved(window, *position);
+                self.on_cursor_moved(pixels_per_point(&self.egui_ctx, window), *position);
                 EventResponse {
                     repaint: true,
                     consumed: self.egui_ctx.egui_is_using_pointer(),
@@ -425,7 +425,7 @@ impl State {
             }
             // WindowEvent::TouchpadPressure {device_id, pressure, stage, ..  } => {} // TODO(emilk)
             WindowEvent::Touch(touch) => {
-                self.on_touch(window, touch);
+                self.on_touch(pixels_per_point(&self.egui_ctx, window), touch);
                 let consumed = match touch.phase {
                     winit::event::TouchPhase::Started
                     | winit::event::TouchPhase::Ended
@@ -937,11 +937,9 @@ impl State {
 
     fn on_cursor_moved(
         &mut self,
-        window: &Window,
+        pixels_per_point: f32,
         pos_in_pixels: winit::dpi::PhysicalPosition<f64>,
     ) {
-        let pixels_per_point = pixels_per_point(&self.egui_ctx, window);
-
         let pos_in_points = egui::pos2(
             pos_in_pixels.x as f32 / pixels_per_point,
             pos_in_pixels.y as f32 / pixels_per_point,
@@ -969,9 +967,7 @@ impl State {
         }
     }
 
-    fn on_touch(&mut self, window: &Window, touch: &winit::event::Touch) {
-        let pixels_per_point = pixels_per_point(&self.egui_ctx, window);
-
+    fn on_touch(&mut self, pixels_per_point: f32, touch: &winit::event::Touch) {
         // Emit touch event
         self.egui_input.events.push(egui::Event::Touch {
             device_id: egui::TouchDeviceId(egui::epaint::util::hash(touch.device_id)),
@@ -1000,14 +996,14 @@ impl State {
                 winit::event::TouchPhase::Started => {
                     self.pointer_touch_id = Some(touch.id);
                     // First move the pointer to the right location
-                    self.on_cursor_moved(window, touch.location);
+                    self.on_cursor_moved(pixels_per_point, touch.location);
                     self.on_mouse_button_input(
                         winit::event::ElementState::Pressed,
                         winit::event::MouseButton::Left,
                     );
                 }
                 winit::event::TouchPhase::Moved => {
-                    self.on_cursor_moved(window, touch.location);
+                    self.on_cursor_moved(pixels_per_point, touch.location);
                 }
                 winit::event::TouchPhase::Ended => {
                     self.pointer_touch_id = None;
@@ -1021,6 +1017,14 @@ impl State {
                     self.egui_input.events.push(egui::Event::PointerGone);
                 }
                 winit::event::TouchPhase::Cancelled => {
+                    // Release the emulated pointer button, or it would stay pressed forever
+                    // (no `TouchPhase::Ended` follows a cancellation):
+                    if self.pointer_touch_id == Some(touch.id) {
+                        self.on_mouse_button_input(
+                            winit::event::ElementState::Released,
+                            winit::event::MouseButton::Left,
+                        );
+                    }
                     self.pointer_touch_id = None;
                     self.pointer_pos_in_points = None;
                     self.egui_input.events.push(egui::Event::PointerGone);
@@ -2697,5 +2701,84 @@ pub fn short_window_event_description(event: &winit::event::WindowEvent) -> &'st
         WindowEvent::ThemeChanged { .. } => "WindowEvent::ThemeChanged",
         WindowEvent::Occluded { .. } => "WindowEvent::Occluded",
         WindowEvent::PanGesture { .. } => "WindowEvent::PanGesture",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A display target that stands in for a real windowing system in unit tests.
+    struct TestDisplayTarget;
+
+    impl raw_window_handle::HasDisplayHandle for TestDisplayTarget {
+        fn display_handle(
+            &self,
+        ) -> Result<raw_window_handle::DisplayHandle<'_>, raw_window_handle::HandleError> {
+            Err(raw_window_handle::HandleError::NotSupported)
+        }
+    }
+
+    fn test_state() -> State {
+        State::new(
+            egui::Context::default(),
+            ViewportId::ROOT,
+            &TestDisplayTarget,
+            Some(1.0),
+            None,
+            None,
+        )
+    }
+
+    fn touch(phase: winit::event::TouchPhase) -> winit::event::Touch {
+        winit::event::Touch {
+            device_id: winit::event::DeviceId::dummy(),
+            phase,
+            location: winit::dpi::PhysicalPosition::new(10.0, 20.0),
+            force: None,
+            id: 0,
+        }
+    }
+
+    fn primary_button_presses(state: &State) -> Vec<bool> {
+        state
+            .egui_input
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                egui::Event::PointerButton {
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    ..
+                } => Some(*pressed),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A cancelled touch never gets a `TouchPhase::Ended`, so the emulated pointer button
+    /// must be released on cancellation, or it stays pressed forever.
+    #[test]
+    fn cancelled_touch_releases_the_emulated_pointer_button() {
+        let mut state = test_state();
+
+        state.on_touch(1.0, &touch(winit::event::TouchPhase::Started));
+        assert_eq!(primary_button_presses(&state), [true]);
+
+        state.on_touch(1.0, &touch(winit::event::TouchPhase::Cancelled));
+        assert_eq!(
+            primary_button_presses(&state),
+            [true, false],
+            "the cancelled touch must release the button it pressed"
+        );
+    }
+
+    /// A touch that was never translated to the pointer must not release anything.
+    #[test]
+    fn cancelled_untracked_touch_does_not_release_the_pointer_button() {
+        let mut state = test_state();
+
+        state.on_touch(1.0, &touch(winit::event::TouchPhase::Cancelled));
+        assert_eq!(primary_button_presses(&state), []);
     }
 }
