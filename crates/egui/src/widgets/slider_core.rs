@@ -727,7 +727,14 @@ fn logarithmic_zero_cutoff(min: f64, max: f64) -> f64 {
         max.log10().abs()
     };
 
-    let cutoff = min_magnitude / (min_magnitude + max_magnitude);
+    // `-1..=1` has magnitude 1 on both sides, which used to divide zero by zero
+    // and send the whole rail to NaN. Split such a rail evenly instead.
+    let magnitude_sum = min_magnitude + max_magnitude;
+    let cutoff = if magnitude_sum > 0.0 {
+        min_magnitude / magnitude_sum
+    } else {
+        0.5
+    };
     debug_assert!(
         0.0 <= cutoff && cutoff <= 1.0,
         "Bad cutoff {cutoff:?} for min {min:?} and max {max:?}"
@@ -768,6 +775,40 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn logarithmic_rail_crossing_zero_is_not_nan() {
+        // Both sides of `-1..=1` have log-magnitude 1, which used to make the
+        // zero cutoff `0/0 = NaN` and turn every position into a NaN value.
+        let geom = SliderGeometry {
+            orientation: SliderOrientation::Horizontal,
+            handle_shape: crate::style::HandleShape::Circle,
+            range: -1.0..=1.0,
+            spec: SliderSpec {
+                logarithmic: true,
+                smallest_positive: 1e-6,
+                largest_finite: f64::INFINITY,
+            },
+            rect: Rect::from_min_max(pos2(0.0, 0.0), pos2(200.0, 20.0)),
+        };
+        let positions = geom.position_range();
+        for i in 0..=20 {
+            let t = i as f32 / 20.0;
+            let p = positions.min + t * (positions.max - positions.min);
+            let value = geom.value_from_position(p);
+            assert!(!value.is_nan(), "NaN at {t}");
+            assert!(
+                (-1.0..=1.0).contains(&value),
+                "{value} outside the range at {t}"
+            );
+            assert!(
+                !geom.position_from_value(value).is_nan(),
+                "NaN position at {t}"
+            );
+        }
+        assert_eq!(geom.value_from_position(positions.min), -1.0);
+        assert_eq!(geom.value_from_position(positions.max), 1.0);
     }
 
     #[test]
