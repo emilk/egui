@@ -42,7 +42,7 @@ impl Hsva {
     #[inline]
     pub fn from_rgba_premultiplied(r: f32, g: f32, b: f32, a: f32) -> Self {
         if a <= 0.0 {
-            if r == 0.0 && b == 0.0 && a == 0.0 {
+            if r == 0.0 && g == 0.0 && b == 0.0 && a == 0.0 {
                 Self::default()
             } else {
                 Self::from_additive_rgb([r, g, b])
@@ -240,5 +240,23 @@ fn test_hsv_roundtrip() {
                 assert_eq!(srgba, Color32::from(hsva));
             }
         }
+    }
+}
+
+#[test]
+fn additive_colors_keep_their_rgb() {
+    // An alpha of zero means the color is additive (see `Color32`),
+    // so additive colors must keep their RGB through the `Hsva` round-trip.
+    for rgb in [
+        [255, 0, 0],
+        [0, 255, 0],
+        [0, 0, 255],
+        [0, 128, 0],
+        [255, 255, 255],
+    ] {
+        let color = Color32::from_rgb_additive(rgb[0], rgb[1], rgb[2]);
+        let hsva = Hsva::from(color);
+        assert!(hsva.a < 0.0, "{rgb:?} lost its additive flag: {hsva:?}");
+        assert_eq!(Color32::from(hsva), color, "{rgb:?} did not round-trip");
     }
 }
