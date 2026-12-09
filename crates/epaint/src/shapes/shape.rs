@@ -589,7 +589,12 @@ fn dashes_from_line(
             let new_point = start + vector * (position_on_segment / segment_length);
             if drawing_dash {
                 // This is the end point.
-                shapes.push(Shape::line_segment([start_point, new_point], stroke));
+                // A dash can end exactly at a corner, leaving a zero-length
+                // remainder on the next segment. Skip it: a degenerate line
+                // segment would otherwise be rounded to a stray dot at the corner.
+                if start_point != new_point {
+                    shapes.push(Shape::line_segment([start_point, new_point], stroke));
+                }
                 position_on_segment += gap_lengths[step];
                 // Increment step counter
                 step += 1;
@@ -605,10 +610,64 @@ fn dashes_from_line(
         }
 
         // If the segment ends and the dash is not finished, add the segment's end point.
-        if drawing_dash {
+        if drawing_dash && start_point != end {
             shapes.push(Shape::line_segment([start_point, end], stroke));
         }
 
         position_on_segment -= segment_length;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dashes(path: &[Pos2], dash_lengths: &[f32], gap_lengths: &[f32]) -> Vec<[Pos2; 2]> {
+        Shape::dashed_line_with_offset(
+            path,
+            Stroke::new(1.0, Color32::WHITE),
+            dash_lengths,
+            gap_lengths,
+            0.0,
+        )
+        .into_iter()
+        .map(|shape| match shape {
+            Shape::LineSegment { points, .. } => points,
+            other => panic!("expected a line segment, got {other:?}"),
+        })
+        .collect()
+    }
+
+    #[test]
+    fn dashed_line_has_no_zero_length_dash_at_a_corner() {
+        // The first dash ends exactly at the corner, so the second segment starts
+        // with a zero-length dash, which used to be emitted as a stray dot.
+        assert_eq!(
+            dashes(
+                &[pos2(0.0, 0.0), pos2(3.0, 0.0), pos2(6.0, 0.0)],
+                &[3.0],
+                &[1.0]
+            ),
+            vec![
+                [pos2(0.0, 0.0), pos2(3.0, 0.0)],
+                [pos2(4.0, 0.0), pos2(6.0, 0.0)],
+            ]
+        );
+    }
+
+    #[test]
+    fn dashed_line_continues_around_a_corner() {
+        // A dash longer than the segment is split at the corner, and continues.
+        assert_eq!(
+            dashes(
+                &[pos2(0.0, 0.0), pos2(4.0, 0.0), pos2(4.0, 4.0)],
+                &[6.0],
+                &[2.0]
+            ),
+            vec![
+                [pos2(0.0, 0.0), pos2(4.0, 0.0)],
+                [pos2(4.0, 0.0), pos2(4.0, 2.0)],
+            ]
+        );
     }
 }
