@@ -112,8 +112,12 @@ pub trait TextBuffer {
 
         if let Some(len) = remove_len {
             self.delete_char_range(line_start.index..(line_start.index + len));
-            if *ccursor != line_start {
+            if line_start.index + len < ccursor.index {
                 *ccursor -= len;
+            } else {
+                // The cursor was inside the removed indentation:
+                // keep it at the start of the line instead of moving it onto the previous line.
+                ccursor.index = line_start.index;
             }
         }
     }
@@ -449,5 +453,24 @@ mod tests {
 
         // mixed
         test_case(txt_n_sel("<<L˻左[_]R˼右>>"), 3, 3, txt_n_sel("<<[_]>>"));
+    }
+
+    #[test]
+    fn test_decrease_indentation_cursor_inside_indentation() {
+        // The cursor is inside the four leading spaces that get removed:
+        // it must stay at the start of the line, not move onto the previous line.
+        let mut text = "abc\n    def".to_owned();
+        let mut ccursor = CCursor::new(6);
+        text.decrease_indentation(&mut ccursor);
+        assert_eq!(text, "abc\ndef");
+        assert_eq!(ccursor.index, CharIndex(4));
+
+        // Fewer than four spaces at the end of the text: all of them are removed,
+        // so the cursor must not be moved past the start of the line.
+        let mut text = "abc\n  ".to_owned();
+        let mut ccursor = CCursor::new(6);
+        text.decrease_indentation(&mut ccursor);
+        assert_eq!(text, "abc\n");
+        assert_eq!(ccursor.index, CharIndex(4));
     }
 }
