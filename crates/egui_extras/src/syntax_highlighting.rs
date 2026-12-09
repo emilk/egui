@@ -621,7 +621,7 @@ impl Highlighter {
                 let fg = style.foreground;
                 let text_color = egui::Color32::from_rgb(fg.r, fg.g, fg.b);
                 let italics = style.font_style.contains(FontStyle::ITALIC);
-                let underline = style.font_style.contains(FontStyle::ITALIC);
+                let underline = style.font_style.contains(FontStyle::UNDERLINE);
                 let underline = if underline {
                     egui::Stroke::new(1.0, text_color)
                 } else {
@@ -1346,5 +1346,96 @@ mod tests {
         let job = Highlighter::highlight_impl(&theme, "fn", "rust", HighlightSettings(&()))
             .expect("rust is supported");
         assert_eq!(job.sections[0].format.color, egui::Color32::RED);
+    }
+}
+
+#[cfg(all(test, feature = "syntect"))]
+mod syntect_tests {
+    use super::{CodeTheme, HighlightSettings, Highlighter, SyntectSettings, SyntectTheme};
+    use syntect::highlighting::{
+        FontStyle, ScopeSelectors, StyleModifier, Theme, ThemeItem, ThemeSet,
+    };
+    use syntect::parsing::SyntaxSet;
+
+    /// Settings with a theme that styles everything in Rust code with `font_style`.
+    fn settings_with_font_style(font_style: FontStyle) -> SyntectSettings {
+        let mut theme = Theme::default();
+        theme.scopes.push(ThemeItem {
+            scope: "source.rust"
+                .parse::<ScopeSelectors>()
+                .expect("valid scope selector"),
+            style: StyleModifier {
+                font_style: Some(font_style),
+                ..Default::default()
+            },
+        });
+
+        let mut themes = ThemeSet::new();
+        themes.themes.insert(
+            SyntectTheme::Base16MochaDark.syntect_key_name().to_owned(),
+            theme,
+        );
+
+        SyntectSettings {
+            ps: SyntaxSet::load_defaults_newlines(),
+            ts: themes,
+        }
+    }
+
+    #[test]
+    fn underline_font_style_is_reported_as_underline() {
+        let settings = settings_with_font_style(FontStyle::UNDERLINE);
+        let theme = CodeTheme::dark(12.0);
+        let job = Highlighter::highlight_impl(
+            &theme,
+            "fn main() {}\n",
+            "Rust",
+            HighlightSettings(&settings),
+        )
+        .expect("Rust is in the default syntax set");
+
+        assert!(!job.sections.is_empty());
+        for section in &job.sections {
+            assert!(
+                !section.format.italics,
+                "an underline must not be reported as italics: {:?}",
+                section.format
+            );
+            assert_ne!(
+                section.format.underline,
+                egui::Stroke::NONE,
+                "an underlined token lost its underline: {:?}",
+                section.format
+            );
+            assert_eq!(section.format.underline.color, section.format.color);
+        }
+    }
+
+    #[test]
+    fn italic_font_style_is_not_reported_as_underline() {
+        let settings = settings_with_font_style(FontStyle::ITALIC);
+        let theme = CodeTheme::dark(12.0);
+        let job = Highlighter::highlight_impl(
+            &theme,
+            "fn main() {}\n",
+            "Rust",
+            HighlightSettings(&settings),
+        )
+        .expect("Rust is in the default syntax set");
+
+        assert!(!job.sections.is_empty());
+        for section in &job.sections {
+            assert!(
+                section.format.italics,
+                "an italic token lost its italics: {:?}",
+                section.format
+            );
+            assert_eq!(
+                section.format.underline,
+                egui::Stroke::NONE,
+                "an italic token got a spurious underline: {:?}",
+                section.format
+            );
+        }
     }
 }
