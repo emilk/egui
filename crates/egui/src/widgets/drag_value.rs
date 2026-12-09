@@ -58,6 +58,11 @@ pub struct DragValue<'a> {
     range: RangeInclusive<f64>,
     clamp_existing_to_range: bool,
     format: ValueFormat<'a>,
+    /// Whether typed text is rounded to the display precision before being stored.
+    ///
+    /// Off for integral values, where the conversion of the target type already
+    /// defines what the text means, and it truncates (`"12.5"` is stored as `12`).
+    round_typed_value: bool,
     classes: Classes,
     min_size: Option<Vec2>,
     clip_text: bool,
@@ -73,7 +78,7 @@ impl<'a> DragValue<'a> {
     ///
     /// Integer types get a step of one, a speed of a quarter per point, and their full range.
     pub fn new<Num: emath::Numeric>(value: &'a mut Num) -> Self {
-        let slf = Self::from_get_set(move |v: Option<f64>| {
+        let mut slf = Self::from_get_set(move |v: Option<f64>| {
             if let Some(v) = v {
                 *value = Num::from_f64(v);
             }
@@ -81,6 +86,10 @@ impl<'a> DragValue<'a> {
         });
 
         if Num::INTEGRAL {
+            // The conversion of an integral type truncates, so rounding the typed text to the
+            // display precision first would change what it means: `"12.5"` would be stored as
+            // `13` instead of `12`, while the user is still typing.
+            slf.round_typed_value = false;
             slf.max_decimals(0).range(Num::MIN..=Num::MAX).speed(0.25)
         } else {
             slf
@@ -98,6 +107,7 @@ impl<'a> DragValue<'a> {
             range: f64::NEG_INFINITY..=f64::INFINITY,
             clamp_existing_to_range: true,
             format: ValueFormat::default(),
+            round_typed_value: true,
             classes: Classes::default().with_class(Self::CLASS),
             min_size: None,
             clip_text: false,
@@ -413,6 +423,7 @@ impl Widget for DragValue<'_> {
             range,
             clamp_existing_to_range,
             format,
+            round_typed_value,
             classes,
             min_size,
             clip_text,
@@ -429,7 +440,11 @@ impl Widget for DragValue<'_> {
 
         // `max_decimals` is resolved for display below, but user-entered values should be
         // rounded to the precision that was actually configured.
-        let configured_max_decimals = max_decimals;
+        let typed_max_decimals = if round_typed_value {
+            max_decimals
+        } else {
+            None
+        };
 
         let prefix_text = prefix.text().unwrap_or_default().into_owned();
         let suffix_text = suffix.text().unwrap_or_default().into_owned();
@@ -552,7 +567,7 @@ impl Widget for DragValue<'_> {
                     // User edits are always rounded and clamped:
                     set(
                         &mut get_set_value,
-                        round_and_clamp(parsed_value, configured_max_decimals, range.clone()),
+                        round_and_clamp(parsed_value, typed_max_decimals, range.clone()),
                     );
                 }
             }
@@ -594,7 +609,7 @@ impl Widget for DragValue<'_> {
                     // User edits are always rounded and clamped:
                     set(
                         &mut get_set_value,
-                        round_and_clamp(parsed_value, configured_max_decimals, range.clone()),
+                        round_and_clamp(parsed_value, typed_max_decimals, range.clone()),
                     );
                 }
             }
