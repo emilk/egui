@@ -2763,12 +2763,12 @@ mod tests {
         let mut state = test_state();
 
         state.on_touch(1.0, &touch(winit::event::TouchPhase::Started));
-        assert_eq!(primary_button_presses(&state), [true]);
+        assert_eq!(primary_button_presses(&state), vec![true]);
 
         state.on_touch(1.0, &touch(winit::event::TouchPhase::Cancelled));
         assert_eq!(
             primary_button_presses(&state),
-            [true, false],
+            vec![true, false],
             "the cancelled touch must release the button it pressed"
         );
     }
@@ -2779,6 +2779,6 @@ mod tests {
         let mut state = test_state();
 
         state.on_touch(1.0, &touch(winit::event::TouchPhase::Cancelled));
-        assert_eq!(primary_button_presses(&state), []);
+        assert_eq!(primary_button_presses(&state), Vec::<bool>::new());
     }
 }
