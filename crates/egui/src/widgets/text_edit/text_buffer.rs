@@ -96,18 +96,27 @@ pub trait TextBuffer {
     fn decrease_indentation(&mut self, ccursor: &mut CCursor) {
         let line_start = find_line_start(self.as_str(), *ccursor);
 
-        let remove_len = if self.as_str().chars().nth(line_start.index.0) == Some('\t') {
-            Some(1)
-        } else if self
-            .as_str()
-            .chars()
-            .skip(line_start.index.0)
-            .take(TAB_SIZE)
-            .all(|c| c == ' ')
-        {
-            Some(TAB_SIZE)
-        } else {
-            None
+        // Remove one level of indentation: a tab, or up to `TAB_SIZE` spaces.
+        // Fewer than `TAB_SIZE` spaces still count as (partial) indentation,
+        // e.g. in code indented with two spaces.
+        let remove_len = {
+            let mut len = 0;
+            for c in self
+                .as_str()
+                .chars()
+                .skip(line_start.index.0)
+                .take(TAB_SIZE)
+            {
+                match c {
+                    ' ' => len += 1,
+                    '\t' => {
+                        len += 1;
+                        break;
+                    }
+                    _ => break,
+                }
+            }
+            (len > 0).then_some(len)
         };
 
         if let Some(len) = remove_len {
@@ -449,5 +458,32 @@ mod tests {
 
         // mixed
         test_case(txt_n_sel("<<L˻左[_]R˼右>>"), 3, 3, txt_n_sel("<<[_]>>"));
+    }
+
+    #[test]
+    fn test_decrease_indentation() {
+        fn test_case(input: &str, cursor: usize, expected_text: &str, expected_cursor: usize) {
+            let mut text = input.to_owned();
+            let mut ccursor = CCursor::new(cursor);
+            text.decrease_indentation(&mut ccursor);
+            assert_eq!(text, expected_text, "input: {input:?}");
+            assert_eq!(ccursor.index.0, expected_cursor, "input: {input:?}");
+        }
+
+        // Fewer than `TAB_SIZE` leading spaces are one (partial) level too:
+        test_case("  abc", 5, "abc", 3);
+        test_case("   abc", 6, "abc", 3);
+        test_case("abc\n  def", 10, "abc\ndef", 8);
+
+        // At most one level is removed:
+        test_case("     abc", 8, " abc", 4);
+
+        // A tab is one level, and counts as a single character:
+        test_case("\tabc", 4, "abc", 3);
+        test_case(" \tabc", 5, "abc", 3);
+
+        // A line without indentation is left alone:
+        test_case("abc", 3, "abc", 3);
+        test_case("abc\n", 4, "abc\n", 4);
     }
 }
