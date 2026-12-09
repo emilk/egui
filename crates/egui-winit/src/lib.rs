@@ -27,6 +27,8 @@ mod macos_scroll_momentum;
 pub mod clipboard;
 #[cfg(not(target_arch = "wasm32"))]
 mod dropped_file;
+#[cfg(test)]
+mod ime_tests;
 mod safe_area;
 mod window_settings;
 
@@ -786,57 +788,17 @@ impl State {
         //     }
         // }
 
-        match ime {
-            // [`winit::event::Ime::Enabled`] means different things in X11 and
-            // Wayland, but it doesn't matter to us.
-            // See <https://github.com/rust-windowing/winit/issues/2498>
-            winit::event::Ime::Enabled => {
-                // A newly enabled IME doesn't know the cursor area yet. On Wayland, for example,
-                // enabling the text input resets its state.
-                self.ime_cursor_rect_px = None;
-            }
-            winit::event::Ime::Disabled => {}
-            winit::event::Ime::Preedit(text, active_range_bytes) => {
-                let active_range_chars = match *active_range_bytes {
-                    Some((start_bytes, end_bytes)) => {
-                        if let (Some(start_chars), Some(middle_chars)) = (
-                            text.get(..start_bytes).map(|s| s.chars().count()),
-                            text.get(start_bytes..end_bytes).map(|s| s.chars().count()),
-                        ) {
-                            if cfg!(target_os = "windows") && start_chars == 0 && middle_chars == 0
-                            {
-                                // Workaround for a bug on Windows where `winit`
-                                // incorrectly reports the cursor position at
-                                // the start of the preedit text during
-                                // composition with the builtin Korean IME.
-                                // See: https://github.com/emilk/egui/pull/8083#issuecomment-4206742668
-                                // TODO(umajho): Remove this workaround once the
-                                // `winit` bug is fixed and we've updated to a
-                                // version that includes the fix.
-                                None
-                            } else {
-                                Some(start_chars..start_chars + middle_chars)
-                            }
-                        } else {
-                            log::warn!("ignoring {ime:?}'s range because it is invalid");
-                            None
-                        }
-                    }
-                    None => None,
-                };
+        // [`winit::event::Ime::Enabled`] means different things in X11 and
+        // Wayland, but it doesn't matter to us.
+        // See <https://github.com/rust-windowing/winit/issues/2498>
+        if matches!(ime, winit::event::Ime::Enabled) {
+            // A newly enabled IME doesn't know the cursor area yet. On Wayland, for example,
+            // enabling the text input resets its state.
+            self.ime_cursor_rect_px = None;
+        }
 
-                self.egui_input
-                    .events
-                    .push(egui::Event::Ime(egui::ImeEvent::Preedit {
-                        text: text.clone(),
-                        active_range_chars,
-                    }));
-            }
-            winit::event::Ime::Commit(text) => {
-                self.egui_input
-                    .events
-                    .push(egui::Event::Ime(egui::ImeEvent::Commit(text.clone())));
-            }
+        if let Some(event) = egui_event_from_ime(ime) {
+            self.egui_input.events.push(event);
         }
     }
 
@@ -1423,6 +1385,62 @@ impl State {
             window.set_cursor(winit_cursor_icon);
         } else {
             window.set_cursor_visible(false);
+        }
+    }
+}
+
+/// Translate a [`winit::event::Ime`] into the [`egui::Event`] that carries it.
+///
+/// Returns `None` for the events that only change the lifecycle of the IME, which the
+/// integration handles itself.
+fn egui_event_from_ime(ime: &winit::event::Ime) -> Option<egui::Event> {
+    match ime {
+        winit::event::Ime::Enabled => None,
+        winit::event::Ime::Disabled => {
+            // `winit` documents that the integration should clear pending preedit text when
+            // the IME is disabled. egui clears its composition on an empty preedit, and a
+            // `Disabled` can arrive without one (e.g. when the input source changes on macOS,
+            // or the IME is turned off mid-composition).
+            Some(egui::Event::Ime(egui::ImeEvent::Preedit {
+                text: String::new(),
+                active_range_chars: None,
+            }))
+        }
+        winit::event::Ime::Preedit(text, active_range_bytes) => {
+            let active_range_chars = match *active_range_bytes {
+                Some((start_bytes, end_bytes)) => {
+                    if let (Some(start_chars), Some(middle_chars)) = (
+                        text.get(..start_bytes).map(|s| s.chars().count()),
+                        text.get(start_bytes..end_bytes).map(|s| s.chars().count()),
+                    ) {
+                        if cfg!(target_os = "windows") && start_chars == 0 && middle_chars == 0 {
+                            // Workaround for a bug on Windows where `winit`
+                            // incorrectly reports the cursor position at
+                            // the start of the preedit text during
+                            // composition with the builtin Korean IME.
+                            // See: https://github.com/emilk/egui/pull/8083#issuecomment-4206742668
+                            // TODO(umajho): Remove this workaround once the
+                            // `winit` bug is fixed and we've updated to a
+                            // version that includes the fix.
+                            None
+                        } else {
+                            Some(start_chars..start_chars + middle_chars)
+                        }
+                    } else {
+                        log::warn!("ignoring {ime:?}'s range because it is invalid");
+                        None
+                    }
+                }
+                None => None,
+            };
+
+            Some(egui::Event::Ime(egui::ImeEvent::Preedit {
+                text: text.clone(),
+                active_range_chars,
+            }))
+        }
+        winit::event::Ime::Commit(text) => {
+            Some(egui::Event::Ime(egui::ImeEvent::Commit(text.clone())))
         }
     }
 }
