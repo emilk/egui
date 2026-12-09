@@ -167,6 +167,13 @@ impl Ui {
             min_rect_already_remembered: false,
         };
 
+        if disabled {
+            ui.disable();
+        }
+        if invisible {
+            ui.set_invisible();
+        }
+
         if let Some(accessibility_parent) = accessibility_parent {
             ui.ctx()
                 .register_accesskit_parent(ui.unique_id, accessibility_parent);
@@ -188,13 +195,6 @@ impl Ui {
             true,
             Default::default(),
         );
-
-        if disabled {
-            ui.disable();
-        }
-        if invisible {
-            ui.set_invisible();
-        }
 
         let role = accessibility_role.unwrap_or_else(|| {
             ui.stack
@@ -3262,3 +3262,44 @@ const _: () = {
     const fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<Ui>();
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disabled_root_ui_registers_as_disabled() {
+        let ctx = Context::default();
+        let mut output = ctx.run_ui(Default::default(), |_ui| {
+            let ui = Ui::new(
+                ctx.clone(),
+                Id::unique("disabled_root_ui"),
+                UiBuilder::new().disabled().sense(Sense::click()),
+            );
+            assert!(!ui.is_enabled());
+            assert!(
+                !ui.response().enabled(),
+                "a root Ui created with UiBuilder::disabled must not register as enabled"
+            );
+        });
+        output.textures_delta.clear();
+    }
+
+    #[test]
+    fn invisible_root_ui_registers_as_disabled() {
+        let ctx = Context::default();
+        let mut output = ctx.run_ui(Default::default(), |_ui| {
+            let ui = Ui::new(
+                ctx.clone(),
+                Id::unique("invisible_root_ui"),
+                UiBuilder::new().invisible().sense(Sense::click()),
+            );
+            assert!(!ui.is_visible());
+            assert!(
+                !ui.response().enabled(),
+                "an invisible root Ui must not register as enabled, or it stays interactive"
+            );
+        });
+        output.textures_delta.clear();
+    }
+}
