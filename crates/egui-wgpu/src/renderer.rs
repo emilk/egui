@@ -601,7 +601,9 @@ impl Renderer {
 
                 if rect.width == 0 || rect.height == 0 {
                     // Skip rendering zero-sized clip areas.
-                    if let Primitive::Mesh(_) = primitive {
+                    if let Primitive::Mesh(mesh) = primitive
+                        && mesh_is_drawable(mesh)
+                    {
                         // If this is a mesh, we need to advance the index and vertex buffer iterators:
                         index_buffer_slices
                             .next()
@@ -618,6 +620,10 @@ impl Renderer {
 
             match primitive {
                 Primitive::Mesh(mesh) => {
+                    if !mesh_is_drawable(mesh) {
+                        // `update_buffers` records nothing for it.
+                        continue;
+                    }
                     let index_buffer_slice = index_buffer_slices
                         .next()
                         .expect("You must call .update_buffers() before .render()");
@@ -1102,7 +1108,7 @@ impl Renderer {
             let mut index_offset = 0;
             for epaint::ClippedPrimitive { primitive, .. } in paint_jobs {
                 match primitive {
-                    Primitive::Mesh(mesh) => {
+                    Primitive::Mesh(mesh) if mesh_is_drawable(mesh) => {
                         let size = mesh.indices.len() * core::mem::size_of::<u32>();
                         let slice = index_offset..(size + index_offset);
                         index_buffer_staging
@@ -1111,7 +1117,7 @@ impl Renderer {
                         self.index_buffer.slices.push(slice);
                         index_offset += size;
                     }
-                    Primitive::Callback(_) | Primitive::Clear(_) => {}
+                    Primitive::Mesh(_) | Primitive::Callback(_) | Primitive::Clear(_) => {}
                 }
             }
         }
@@ -1148,7 +1154,7 @@ impl Renderer {
             let mut vertex_offset = 0;
             for epaint::ClippedPrimitive { primitive, .. } in paint_jobs {
                 match primitive {
-                    Primitive::Mesh(mesh) => {
+                    Primitive::Mesh(mesh) if mesh_is_drawable(mesh) => {
                         let size = mesh.vertices.len() * core::mem::size_of::<Vertex>();
                         let slice = vertex_offset..(size + vertex_offset);
                         vertex_buffer_staging
@@ -1157,7 +1163,7 @@ impl Renderer {
                         self.vertex_buffer.slices.push(slice);
                         vertex_offset += size;
                     }
-                    Primitive::Callback(_) | Primitive::Clear(_) => {}
+                    Primitive::Mesh(_) | Primitive::Callback(_) | Primitive::Clear(_) => {}
                 }
             }
         }
@@ -1261,6 +1267,14 @@ fn create_sampler(
         address_mode_v: address_mode,
         ..Default::default()
     })
+}
+
+/// Does this mesh have anything to draw?
+///
+/// [`Renderer::render`] takes one buffer slice per drawn mesh, so
+/// [`Renderer::update_buffers`] must record slices for exactly these meshes.
+fn mesh_is_drawable(mesh: &epaint::Mesh) -> bool {
+    !mesh.indices.is_empty() && !mesh.vertices.is_empty()
 }
 
 fn create_vertex_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {

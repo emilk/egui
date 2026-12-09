@@ -73,3 +73,6 @@ wgpu = { workspace = true, features = ["wgsl", "web"] }
 
 egui = { workspace = true, optional = true, default-features = false }
 winit = { workspace = true, optional = true, default-features = false }
+
+[dev-dependencies]
+wgpu = { workspace = true, features = ["noop"] }
