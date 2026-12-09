@@ -660,6 +660,16 @@ impl SubMenu {
         let keyboard_open = enter || focus_open || (!was_open && clicked_by_keyboard_or_access);
         let pointer_changed =
             ui.input(|i| i.pointer.delta() != Vec2::ZERO || i.pointer.any_click());
+        // A stationary pointer must not reopen a submenu that the keyboard just closed,
+        // just like it must not close one that the keyboard just opened.
+        let keyboard_closed_id = id.with("closed_by_keyboard");
+        if pointer_changed {
+            ui.data_mut(|data| data.remove::<bool>(keyboard_closed_id));
+        }
+        let hover_blocked = ui.data(|data| {
+            data.get_temp::<bool>(keyboard_closed_id)
+                .unwrap_or_default()
+        });
         let (ignore_hover, left_submenu) = MenuState::from_id(ui.ctx(), id, |state| {
             state.focus_first |= enter;
             if keyboard_open {
@@ -682,11 +692,17 @@ impl SubMenu {
         if is_open && (focus_moved_away || (clicked_by_keyboard_or_access && !enter)) {
             set_open = Some(false);
             is_open = false;
+            if !pointer_changed {
+                ui.data_mut(|data| data.insert_temp(keyboard_closed_id, true));
+            }
         }
 
         // The clicked handler is there for accessibility (keyboard navigation)
         let should_open = button_response.enabled()
-            && (enter || focus_open || (!was_open && clicked) || (is_hovered && !is_any_open));
+            && (enter
+                || focus_open
+                || (!was_open && clicked)
+                || (is_hovered && !is_any_open && !hover_blocked));
         if should_open {
             set_open = Some(true);
             is_open = true;
