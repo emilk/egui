@@ -2987,6 +2987,52 @@ mod tests {
         }
     }
 
+    /// Moving the cursor right must never move it left on the screen.
+    ///
+    /// Trailing whitespace is left out of the width used for horizontal
+    /// alignment, but it is still part of the row's glyphs. The cursor at the
+    /// end of the row used to be placed at `Row::size.x`, i.e. before the
+    /// trailing whitespace, so the last few cursor positions went backwards.
+    #[test]
+    #[cfg(feature = "default_fonts")]
+    fn cursor_right_never_moves_left() {
+        let mut fonts = test_fonts();
+
+        for halign in [Align::Center, Align::RIGHT] {
+            let mut job =
+                LayoutJob::simple("hi  ".to_owned(), FontId::default(), Color32::WHITE, 200.0);
+            job.halign = halign;
+            let galley = layout(&mut fonts, 1.0, job.into());
+
+            let mut cursor = galley.begin();
+            let mut prev_x = galley.pos_from_cursor(cursor).min.x;
+            loop {
+                let next = galley.cursor_right_one_character(&cursor);
+                if next.index == cursor.index {
+                    break;
+                }
+                let x = galley.pos_from_cursor(next).min.x;
+                assert!(
+                    prev_x <= x,
+                    "moving right moved the cursor left: {prev_x} -> {x} at {next:?} \
+                     (halign {halign:?}, row text {:?})",
+                    galley.rows[0].text(),
+                );
+                cursor = next;
+                prev_x = x;
+            }
+
+            // The end cursor must also round-trip through hit-testing.
+            let end = galley.end();
+            let pos = galley.pos_from_cursor(end);
+            assert_eq!(
+                galley.cursor_from_pos(pos.center().to_vec2()).index,
+                end.index,
+                "the end cursor does not hit-test back to the end (halign {halign:?})"
+            );
+        }
+    }
+
     #[cfg(feature = "default_fonts")]
     fn measure_text(
         fonts: &mut FontsImpl,

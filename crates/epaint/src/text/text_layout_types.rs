@@ -1051,6 +1051,11 @@ impl Row {
     pub fn x_offset(&self, column: CharIndex) -> f32 {
         if let Some(glyph) = self.glyphs.get(column.0) {
             glyph.pos.x
+        } else if let Some(last_glyph) = self.glyphs.last() {
+            // The cursor after the last glyph sits at the right edge of that
+            // glyph, which is not necessarily `size.x`: horizontal alignment
+            // can place trailing whitespace outside of the aligned row width.
+            self.size.x.max(last_glyph.max_x())
         } else {
             self.size.x
         }
