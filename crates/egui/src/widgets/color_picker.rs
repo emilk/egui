@@ -383,7 +383,10 @@ fn color_picker_hsvag_2d(ui: &mut Ui, hsvag: &mut HsvaGamma, alpha: Alpha) {
             ui.radio_value(&mut additive, true, "Additive");
 
             if additive {
-                *a = -a.abs();
+                // `-0.0` is not considered additive, so a zero alpha would silently
+                // ignore the choice. Fall back to the default magnitude used by
+                // `Hsva::from_additive_rgb`:
+                *a = if *a == 0.0 { -0.5 } else { -a.abs() };
             }
 
             if !additive {
@@ -633,4 +636,77 @@ fn color_cache_set(ctx: &Context, rgba: impl Into<Rgba>, hsva: Hsva) {
 // To ensure we keep hue slider when `srgba` is gray we store the full [`Hsva`] in a cache:
 fn use_color_cache<R>(ctx: &Context, f: impl FnOnce(&mut FixedCache<Rgba, Hsva>) -> R) -> R {
     ctx.data_mut(|d| f(d.get_temp_mut_or_default(Id::NULL)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Event, Modifiers, PointerButton, RawInput};
+
+    fn run_frame(ctx: &Context, hsva: &mut Hsva, events: Vec<Event>) -> Vec<epaint::ClippedShape> {
+        let output = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 600.0))),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                ui.spacing_mut().slider_width = 200.0;
+                color_picker_hsva_2d(ui, hsva, Alpha::BlendOrAdditive);
+            },
+        );
+        let shapes = output.shapes.clone();
+        output.drop_without_applying_deltas();
+        shapes
+    }
+
+    fn click_at(pos: epaint::Pos2) -> Vec<Event> {
+        let button = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        vec![Event::PointerMoved(pos), button(true), button(false)]
+    }
+
+    fn label_rect(shapes: &[epaint::ClippedShape], label: &str) -> Rect {
+        shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                Shape::Text(text) if text.galley.text().contains(label) => {
+                    Some(Rect::from_min_size(text.pos, text.galley.size()))
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no {label:?} label found"))
+    }
+
+    /// Selecting "Additive" with a zero alpha must not be silently ignored.
+    #[test]
+    fn additive_toggle_works_at_zero_alpha() {
+        let ctx = Context::default();
+        let mut hsva = Hsva::new(0.5, 0.5, 0.5, 0.0);
+
+        let shapes = run_frame(&ctx, &mut hsva, vec![]);
+        run_frame(
+            &ctx,
+            &mut hsva,
+            click_at(label_rect(&shapes, "Additive").center()),
+        );
+        run_frame(&ctx, &mut hsva, vec![]);
+        assert!(hsva.a < 0.0, "Additive was ignored at zero alpha: {hsva:?}");
+
+        let shapes = run_frame(&ctx, &mut hsva, vec![]);
+        run_frame(
+            &ctx,
+            &mut hsva,
+            click_at(label_rect(&shapes, "Normal").center()),
+        );
+        run_frame(&ctx, &mut hsva, vec![]);
+        assert!(
+            hsva.a > 0.0,
+            "Normal did not restore a positive alpha: {hsva:?}"
+        );
+    }
 }
