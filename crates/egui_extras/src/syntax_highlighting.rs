@@ -689,7 +689,7 @@ impl Highlighter {
                 job.append(&text[..end], 0.0, theme.formats[TokenType::Comment].clone());
                 text = &text[end..];
             } else if language.block_comments && text.starts_with("/*") {
-                let end = text[2..].find("*/").map_or(text.len(), |i| i + 4);
+                let end = block_comment_len(text, language.nested_block_comments);
                 job.append(&text[..end], 0.0, theme.formats[TokenType::Comment].clone());
                 text = &text[end..];
             } else if let Some(delimiter) = language
@@ -771,6 +771,33 @@ fn string_literal_len(text: &str, delimiter: &str) -> usize {
     text.find('\n').unwrap_or(text.len())
 }
 
+/// Byte length of the block comment at the start of `text`, including both delimiters.
+///
+/// If `nested`, a `/*` inside the comment opens another comment (as in Rust).
+/// An unterminated comment extends to the end of `text`.
+#[cfg(not(feature = "syntect"))]
+fn block_comment_len(text: &str, nested: bool) -> usize {
+    debug_assert!(text.starts_with("/*"), "block comment must start with `/*`");
+    let mut depth = 1usize;
+    let mut i = 2;
+    while i < text.len() {
+        let rest = &text[i..];
+        if nested && rest.starts_with("/*") {
+            depth += 1;
+            i += 2;
+        } else if rest.starts_with("*/") {
+            depth -= 1;
+            i += 2;
+            if depth == 0 {
+                return i;
+            }
+        } else {
+            i += rest.chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    text.len()
+}
+
 #[cfg(not(feature = "syntect"))]
 struct Language {
     /// `// comment`
@@ -778,6 +805,9 @@ struct Language {
 
     /// `/* comment */`
     block_comments: bool,
+
+    /// Can block comments be nested? (`/* outer /* inner */ */`, as in Rust)
+    nested_block_comments: bool,
 
     /// `-- comment`
     double_dash_comments: bool,
@@ -829,6 +859,7 @@ impl Language {
         Self {
             double_slash_comments: true,
             block_comments: true,
+            nested_block_comments: false,
             double_dash_comments: false,
             hash_comments: false,
             string_delimiters: &["\"", "'"],
@@ -942,6 +973,7 @@ impl Language {
         Self {
             double_slash_comments: true,
             block_comments: true,
+            nested_block_comments: false,
             double_dash_comments: false,
             hash_comments: false,
             string_delimiters: &["\"", "'", "`"],
@@ -1013,6 +1045,7 @@ impl Language {
         Self {
             double_slash_comments: true, // for json5 etc. Common extension.
             block_comments: true,
+            nested_block_comments: false,
             double_dash_comments: false,
             hash_comments: false,
             string_delimiters: &["\""],
@@ -1025,6 +1058,7 @@ impl Language {
         Self {
             double_slash_comments: false,
             block_comments: false,
+            nested_block_comments: false,
             double_dash_comments: false,
             hash_comments: true,
             string_delimiters: &["\"\"\"", "'''", "\"", "'"],
@@ -1044,6 +1078,7 @@ impl Language {
         Self {
             double_slash_comments: true,
             block_comments: true,
+            nested_block_comments: true,
             double_dash_comments: false,
             hash_comments: false,
             string_delimiters: &["\""],
@@ -1064,6 +1099,7 @@ impl Language {
         Self {
             double_slash_comments: false,
             block_comments: false,
+            nested_block_comments: false,
             double_dash_comments: false,
             hash_comments: true,
             string_delimiters: &["\"", "'"],
@@ -1081,6 +1117,7 @@ impl Language {
         Self {
             double_slash_comments: false,
             block_comments: false,
+            nested_block_comments: false,
             double_dash_comments: true,
             hash_comments: false,
             string_delimiters: &["\"", "'"],
@@ -1165,6 +1202,7 @@ impl Language {
         Self {
             double_slash_comments: false,
             block_comments: false,
+            nested_block_comments: false,
             double_dash_comments: false,
             hash_comments: true,
             string_delimiters: &["\"\"\"", "'''", "\"", "'"],
@@ -1177,6 +1215,7 @@ impl Language {
         Self {
             double_slash_comments: false,
             block_comments: false,
+            nested_block_comments: false,
             double_dash_comments: false,
             hash_comments: true,
             string_delimiters: &["\"", "'"],
@@ -1296,6 +1335,24 @@ mod tests {
             Some(TokenType::Comment)
         );
         assert_eq!(token_type_of(text, "cpp", "b"), Some(TokenType::Literal));
+    }
+
+    #[test]
+    fn nested_block_comments() {
+        // Rust allows nested block comments:
+        let text = "/* outer /* inner */ still outer */ let x = 1;";
+        assert_eq!(
+            token_type_of(text, "rs", "/* outer /* inner */ still outer */"),
+            Some(TokenType::Comment)
+        );
+        assert_eq!(token_type_of(text, "rs", "x"), Some(TokenType::Literal));
+
+        // In C the first `*/` ends the comment, and the rest is code:
+        let text = "/* a /* b */ c */";
+        assert_eq!(
+            token_type_of(text, "c", "/* a /* b */"),
+            Some(TokenType::Comment)
+        );
     }
 
     #[test]
