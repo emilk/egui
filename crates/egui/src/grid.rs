@@ -3,8 +3,8 @@ use alloc::sync::Arc;
 use emath::GuiRounding as _;
 
 use crate::{
-    Align2, AsIdSalt, Color32, Context, Id, IdSalt, InnerResponse, Margin, NumExt as _, Painter,
-    Rect, Region, Style, Ui, UiBuilder, Vec2, Vec2b, vec2,
+    Align, Align2, AsIdSalt, Color32, Context, Direction, Id, IdSalt, InnerResponse, Layout,
+    Margin, NumExt as _, Painter, Rect, Region, Style, Ui, UiBuilder, Vec2, Vec2b, vec2,
 };
 
 #[cfg(debug_assertions)]
@@ -70,6 +70,27 @@ impl State {
     /// which stick out of the grid when `edge_margin` is off.
     fn outer_width(&self, margin_x: f32) -> f32 {
         self.col_widths.iter().sum::<f32>() + self.col_widths.len() as f32 * margin_x
+    }
+
+    /// The height of the laid-out content: the sum of the row heights,
+    /// plus the cell margins between the rows.
+    ///
+    /// Rows with a height of zero are skipped: they are rows we have not seen
+    /// (e.g. rows outside the visible range of a scrolling grid).
+    fn content_height(&self, margin_y: f32) -> f32 {
+        let mut num_rows = 0;
+        let mut height = 0.0;
+        for row_height in &self.row_heights {
+            if *row_height > 0.0 {
+                num_rows += 1;
+                height += row_height;
+            }
+        }
+        if num_rows == 0 {
+            0.0
+        } else {
+            height + (num_rows - 1) as f32 * margin_y
+        }
     }
 }
 
@@ -540,6 +561,26 @@ impl Grid {
             max_rect.min - outside.left_top(),
             max_rect.size() + vec2(outside.sum().x, 0.0),
         );
+
+        // A bottom-up layout anchors the next widget at the bottom of the available space,
+        // but we lay out the grid rows top-down. Anchor the top of the grid at the bottom,
+        // using the height from the previous frame, so the rows don't grow off-screen.
+        let is_bottom_up = ui.layout().main_dir() == Direction::BottomUp;
+        let max_rect = if is_bottom_up && max_rect.max.y.is_finite() {
+            let prev_height = prev_state
+                .as_ref()
+                .map_or(0.0, |state| state.content_height(cell_margin.sum().y));
+            let mut anchor = max_rect.max.y - prev_height - f32::from(cell_margin.top);
+            if edge_margin.y {
+                anchor -= f32::from(cell_margin.bottom);
+            }
+            let mut max_rect = max_rect;
+            max_rect.min.y = max_rect.min.y.max(anchor);
+            max_rect
+        } else {
+            max_rect
+        };
+
         let mut ui_builder = UiBuilder::new().max_rect(max_rect);
         if prev_state.is_none() {
             // The initial frame will be glitchy, because we don't know the sizes of things to come.
@@ -557,7 +598,7 @@ impl Grid {
             ui_builder,
             outside,
             Box::new(|ui| {
-                ui.horizontal(|ui| {
+                let add_grid = |ui: &mut Ui| {
                     let is_color = color_picker.is_some();
                     let grid = GridLayout {
                         num_columns,
@@ -580,8 +621,17 @@ impl Grid {
                     let r = add_contents(ui);
                     ui.save_grid();
                     r
-                })
-                .inner
+                };
+                if is_bottom_up {
+                    // `Ui::horizontal` assumes the row is only `interact_size.y` tall
+                    // and places it at the bottom of the available space, which would
+                    // make the grid rows grow down off-screen. Use the whole anchored
+                    // block instead.
+                    ui.with_layout(Layout::left_to_right(Align::Center), add_grid)
+                        .inner
+                } else {
+                    ui.horizontal(add_grid).inner
+                }
             }),
         )
     }
