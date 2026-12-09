@@ -556,6 +556,7 @@ impl<'a> TableBuilder<'a> {
                 widths: &table.state.column_widths,
                 max_used_widths: &mut table.max_used_widths,
                 row_index: 0,
+                body_row_index: 0,
                 col_index: 0,
                 position: TableRowPosition {
                     header: true,
@@ -1379,16 +1380,17 @@ impl<'a> TableBody<'a> {
             widths: self.widths,
             max_used_widths: self.max_used_widths,
             row_index,
+            body_row_index,
             col_index: 0,
             position: TableRowPosition::body(self.has_header, body_row_index, is_last_row),
             height,
             striped: Self::is_striped(self.striped, self.has_header, body_row_index),
-            hovered: self.hovered_row_index == Some(row_index),
+            hovered: self.hovered_row_index == Some(body_row_index),
             selected: false,
             overline: false,
             response: &mut response,
         });
-        self.capture_hover_state(response.as_ref(), row_index);
+        self.capture_hover_state(response.as_ref(), body_row_index);
     }
 
     /// Add the line between two rows of the body, in a gap of its own.
@@ -1437,6 +1439,15 @@ pub struct TableRow<'a, 'b> {
     /// Header rows have index 0 too.
     /// Use [`TableRowPosition::top`] to find the top row of the table.
     row_index: usize,
+
+    /// The index of the row among all rows added to the body.
+    ///
+    /// Unlike [`Self::row_index`], which restarts for every call to
+    /// [`TableBody::rows`] and [`TableBody::heterogeneous_rows`],
+    /// this is unique within the body.
+    /// It is used for widget ids and for the row hover state.
+    body_row_index: usize,
+
     col_index: usize,
     height: f32,
 
@@ -1495,7 +1506,7 @@ impl TableRow<'_, '_> {
             flags,
             width,
             height,
-            egui::IdSalt::new((self.row_index, col_index)),
+            egui::IdSalt::new((self.body_row_index, col_index)),
             add_cell_contents,
         );
 
