@@ -818,6 +818,25 @@ impl WidgetText {
         }
     }
 
+    /// Fill in [`TextFormat::line_height`] for every section that doesn't set its own,
+    /// using the font row height plus [`crate::style::Spacing::extra_text_line_spacing`].
+    pub(crate) fn apply_extra_text_line_spacing(
+        style: &Style,
+        mut row_height: impl FnMut(&crate::FontId) -> f32,
+        layout_job: &mut LayoutJob,
+    ) {
+        let extra = style.spacing.extra_text_line_spacing;
+        if extra == 0.0 {
+            return;
+        }
+
+        for section in &mut layout_job.sections {
+            if section.format.line_height.is_none() {
+                section.format.line_height = Some(row_height(&section.format.font_id) + extra);
+            }
+        }
+    }
+
     /// Layout with wrap mode based on the containing [`Ui`].
     ///
     /// `wrap_mode`: override for [`Ui::wrap_mode`]
@@ -875,6 +894,11 @@ impl WidgetText {
                     style,
                     fallback_font,
                     default_valign,
+                );
+                Self::apply_extra_text_line_spacing(
+                    style,
+                    |font_id| ctx.fonts_mut(|f| f.row_height(font_id)),
+                    &mut layout_job,
                 );
                 layout_job.wrap = text_wrapping;
                 ctx.fonts_mut(|f| f.layout_job(layout_job))

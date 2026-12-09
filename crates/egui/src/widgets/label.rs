@@ -185,6 +185,11 @@ impl Label {
             FontSelection::Default,
             valign,
         ));
+        WidgetText::apply_extra_text_line_spacing(
+            ui.style(),
+            |font_id| ui.fonts_mut(|fonts| fonts.row_height(font_id)),
+            &mut layout_job,
+        );
 
         let available_width = ui.available_width();
 
@@ -323,5 +328,36 @@ impl Widget for Label {
         }
 
         response
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Context, FontDefinitions, RawInput, RichText};
+
+    /// The extra line spacing from the style should apply to labels,
+    /// no matter if the text is plain or rich.
+    #[test]
+    fn extra_text_line_spacing_applies_to_labels() {
+        let ctx = Context::default();
+        // We only measure layout heights, so we don't need any font data:
+        ctx.set_fonts(FontDefinitions::empty());
+
+        let mut heights: Vec<(f32, f32)> = Vec::new();
+        for extra in [0.0, 10.0] {
+            ctx.run_ui(RawInput::default(), |ui| {
+                ui.spacing_mut().extra_text_line_spacing = extra;
+                heights.push((
+                    ui.label("a\nb").rect.height(),
+                    ui.label(RichText::new("a\nb")).rect.height(),
+                ));
+            })
+            .drop_without_applying_deltas();
+        }
+
+        let (plain_0, rich_0) = heights[0];
+        let (plain_10, rich_10) = heights[1];
+        assert!(plain_10 >= plain_0 + 10.0, "plain label: {heights:?}");
+        assert!(rich_10 >= rich_0 + 10.0, "rich label: {heights:?}");
     }
 }
