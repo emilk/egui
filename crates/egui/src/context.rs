@@ -1037,7 +1037,8 @@ impl Context {
 
     /// Access the root [`Ui`] of the current pass.
     ///
-    /// The root [`Ui`] covers the entire [`Self::viewport_rect`].
+    /// The root [`Ui`] covers the entire [`Self::content_rect`],
+    /// i.e. the [`Self::viewport_rect`] minus the safe area insets.
     /// It is the [`Ui`] given to the callback of [`Self::run_ui`],
     /// and the one that eframe gives to your app each frame.
     ///
@@ -1083,7 +1084,7 @@ impl Context {
                 self.viewport_id().root_ui_id(),
                 UiBuilder::new()
                     .layer_id(LayerId::background())
-                    .max_rect(self.viewport_rect()),
+                    .max_rect(self.content_rect()),
             ),
             RootUi::Borrowed => {
                 panic!(
@@ -5501,5 +5502,42 @@ mod test {
         let content_rect = content_rect_after_pass(&ctx, crate::vec2(123.0, 45.0));
 
         assert_eq!(content_rect.size(), crate::vec2(800.0, 600.0));
+    }
+
+    #[test]
+    fn test_root_ui_respects_the_safe_area() {
+        use crate::{SafeAreaInsets, epaint::MarginF32};
+
+        let ctx = Context::default();
+        ctx.set_fonts(FontDefinitions::empty());
+
+        let screen_rect = crate::Rect::from_min_size(crate::Pos2::ZERO, crate::vec2(400.0, 300.0));
+        let safe_area = SafeAreaInsets(MarginF32::same(10.0));
+        let input = crate::RawInput {
+            screen_rect: Some(screen_rect),
+            safe_area_insets: Some(safe_area),
+            ..Default::default()
+        };
+
+        let mut root_rect = None;
+        let mut central_panel_rect = None;
+        let output = ctx.run_ui(input, |ui| {
+            root_rect = Some(ui.max_rect());
+            central_panel_rect = Some(
+                crate::CentralPanel::default()
+                    .show(ui, |_ui| {})
+                    .response
+                    .rect,
+            );
+        });
+        output.drop_without_applying_deltas();
+
+        let content_rect = ctx.content_rect();
+        assert_eq!(content_rect, screen_rect - safe_area);
+        assert_eq!(root_rect.unwrap(), content_rect);
+        assert!(
+            content_rect.contains_rect(central_panel_rect.unwrap()),
+            "app content should stay inside the safe area"
+        );
     }
 }
