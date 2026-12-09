@@ -1233,7 +1233,9 @@ impl PointerState {
                         let clicked = self.could_any_button_be_click();
 
                         let click = if clicked {
-                            let count = self.click_count(time, pos);
+                            // Reuse the count the press was classified with, so that a double
+                            // click held until after the double-click delay stays a double click:
+                            let count = self.press_click_count;
 
                             self.last_last_click_time = self.last_click_time;
                             self.last_click_time = time;
@@ -1429,8 +1431,8 @@ impl PointerState {
     /// How many clicks (1, 2 or 3) a click at the given time and place would count as,
     /// given the previous clicks.
     ///
-    /// Used both when a button is pressed (for [`Self::press_click_count`])
-    /// and when it is released (for [`Click::count`]), so that the two always agree.
+    /// Used when a button is pressed (for [`Self::press_click_count`]);
+    /// the release reuses that count for [`Click::count`], so that the two always agree.
     fn click_count(&self, time: f64, pos: Pos2) -> u32 {
         let click_dist_sq = self
             .last_click_pos
@@ -1802,5 +1804,74 @@ impl PointerState {
         ui.label(format!("last_move_time: {last_move_time:#?}"));
         ui.label(format!("pointer_events: {pointer_events:?}"));
         ui.label(format!("press_modifiers: {press_modifiers:?}"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn button_event(pos: Pos2, pressed: bool) -> Event {
+        Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        }
+    }
+
+    fn pass(mut input: InputState, time: f64, events: Vec<Event>) -> InputState {
+        input = input.begin_pass(
+            RawInput {
+                time: Some(time),
+                events,
+                ..Default::default()
+            },
+            false,
+            1.0,
+            InputOptions::default(),
+        );
+        input
+    }
+
+    fn released_click_count(input: &InputState) -> Option<u32> {
+        input
+            .pointer
+            .pointer_events
+            .iter()
+            .find_map(|event| match event {
+                PointerEvent::Released { click, .. } => click.as_ref().map(|click| click.count),
+                _ => None,
+            })
+    }
+
+    /// The click count a press is classified with (which drives word/line
+    /// selection) must be the one its release is reported with, even when the
+    /// release happens after the double-click delay has passed.
+    #[test]
+    fn press_click_count_agrees_with_release_click_count() {
+        let delay = InputOptions::default().max_double_click_delay;
+        assert!(0.0 < delay);
+        let pos = Pos2::ZERO;
+
+        // One complete click, so the next press is within the double-click delay of it:
+        let input = pass(
+            InputState::default(),
+            0.0,
+            vec![button_event(pos, true), button_event(pos, false)],
+        );
+        assert_eq!(released_click_count(&input), Some(1));
+
+        // Second press within the double-click delay:
+        let input = pass(input, 0.9 * delay, vec![button_event(pos, true)]);
+        assert_eq!(input.pointer.press_click_count(), 2);
+
+        // ...but the release comes after it:
+        let input = pass(input, 1.1 * delay, vec![button_event(pos, false)]);
+        assert_eq!(
+            released_click_count(&input),
+            Some(2),
+            "the release must be classified like the press was"
+        );
     }
 }
