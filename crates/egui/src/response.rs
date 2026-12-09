@@ -998,8 +998,11 @@ impl Response {
         if let Some(event) = event {
             self.output_event(event);
         } else {
+            // The AccessKit node is built while the context is locked, so fetch the
+            // layer transform up front (see `fill_accesskit_node_common`).
+            let to_global = self.ctx.layer_transform_to_global(self.layer_id);
             self.ctx.accesskit_node_builder(self.id, |builder| {
-                self.fill_accesskit_node_from_widget_info(builder, make_info());
+                self.fill_accesskit_node_from_widget_info(builder, to_global, make_info());
             });
 
             self.ctx.register_widget_info(self.id, make_info);
@@ -1007,8 +1010,15 @@ impl Response {
     }
 
     pub fn output_event(&self, event: crate::output::OutputEvent) {
+        // The AccessKit node is built while the context is locked, so fetch the
+        // layer transform up front (see `fill_accesskit_node_common`).
+        let to_global = self.ctx.layer_transform_to_global(self.layer_id);
         self.ctx.accesskit_node_builder(self.id, |builder| {
-            self.fill_accesskit_node_from_widget_info(builder, event.widget_info().clone());
+            self.fill_accesskit_node_from_widget_info(
+                builder,
+                to_global,
+                event.widget_info().clone(),
+            );
         });
 
         self.ctx
@@ -1017,15 +1027,28 @@ impl Response {
         self.ctx.output_mut(|o| o.events.push(event));
     }
 
-    pub(crate) fn fill_accesskit_node_common(&self, builder: &mut accesskit::Node) {
+    /// Fill in the common AccessKit node properties.
+    ///
+    /// `to_global` is the transform of the widget's layer, fetched by the caller
+    /// *before* taking the AccessKit node lock: the context is locked while the node is
+    /// built, so looking it up here would deadlock.
+    pub(crate) fn fill_accesskit_node_common(
+        &self,
+        builder: &mut accesskit::Node,
+        to_global: Option<emath::TSTransform>,
+    ) {
         if !self.enabled() {
             builder.set_disabled();
         }
+        // AccessKit bounds are in the coordinate space of the nearest ancestor with a
+        // transform. egui only sets a transform on the root node (for `pixels_per_point`),
+        // so the bounds must be in global space, like the text runs (see `accesskit_text`).
+        let rect = to_global.map_or(self.rect, |to_global| to_global * self.rect);
         builder.set_bounds(accesskit::Rect {
-            x0: self.rect.min.x.into(),
-            y0: self.rect.min.y.into(),
-            x1: self.rect.max.x.into(),
-            y1: self.rect.max.y.into(),
+            x0: rect.min.x.into(),
+            y0: rect.min.y.into(),
+            x1: rect.max.x.into(),
+            y1: rect.max.y.into(),
         });
         if self.sense.is_focusable() {
             builder.add_action(accesskit::Action::Focus);
@@ -1038,11 +1061,12 @@ impl Response {
     fn fill_accesskit_node_from_widget_info(
         &self,
         builder: &mut accesskit::Node,
+        to_global: Option<emath::TSTransform>,
         info: crate::WidgetInfo,
     ) {
         use accesskit::{Role, Toggled};
 
-        self.fill_accesskit_node_common(builder);
+        self.fill_accesskit_node_common(builder, to_global);
         builder.set_role(info.role);
         if !info.enabled {
             builder.set_disabled();

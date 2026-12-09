@@ -1594,7 +1594,12 @@ impl Context {
             // Make sure anything that can receive focus has an AccessKit node.
             // TODO(mwcampbell): For nodes that are filled from widget info,
             // some information is written to the node twice.
-            self.accesskit_node_builder(w.id, |builder| res.fill_accesskit_node_common(builder));
+            // The AccessKit node is built while the context is locked, so fetch the
+            // layer transform up front (see `Response::fill_accesskit_node_common`).
+            let to_global = self.layer_transform_to_global(w.layer_id);
+            self.accesskit_node_builder(w.id, |builder| {
+                res.fill_accesskit_node_common(builder, to_global);
+            });
         }
 
         // A `Ui` registers with `Rect::NOTHING` before its real rect is known; scrolling needs the real one.
