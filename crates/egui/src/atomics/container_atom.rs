@@ -1,5 +1,5 @@
 use crate::{
-    AtomKind, AtomPaintArgs, Atoms, Direction, FontSelection, Frame, IdSalt, Image, IntoAtoms,
+    AtomKind, AtomPaintArgs, Atoms, Direction, FontSelection, Frame, Id, IdSalt, Image, IntoAtoms,
     Response, SizedAtom, SizedAtomKind, Stroke, Ui, WidgetAtom,
     text_selection::LabelSelectionState,
 };
@@ -63,6 +63,14 @@ pub type CustomRects = SmallVec<[(IdSalt, Rect); 1]>;
 #[derive(Clone)]
 pub struct ContainerAtom<'a> {
     pub atoms: Atoms<'a>,
+
+    /// The id of this container within its parent, if any.
+    ///
+    /// Nested widgets without an explicit id fall back to this id combined with
+    /// their index (see [`Self::measure`]), so that widgets nested in different
+    /// containers never share an id.
+    pub(crate) id: Option<Id>,
+
     gap: Option<f32>,
     pub(crate) frame: Frame,
     fallback_text_color: Option<Color32>,
@@ -84,6 +92,7 @@ impl<'a> ContainerAtom<'a> {
     pub fn new(atoms: impl IntoAtoms<'a>) -> Self {
         Self {
             atoms: atoms.into_atoms(),
+            id: None,
             gap: None,
             frame: Frame::default(),
             fallback_text_color: None,
@@ -110,6 +119,7 @@ impl<'a> ContainerAtom<'a> {
     pub fn measure(self, ui: &Ui, available_size: Vec2) -> SizedContainerAtom<'a> {
         let Self {
             mut atoms,
+            id,
             gap,
             frame,
             fallback_text_color,
@@ -190,12 +200,20 @@ impl<'a> ContainerAtom<'a> {
 
         // A nested `WidgetAtom` with no explicit id falls back to `Ui::next_auto_id`, which does
         // not advance, so several of them in the same container would all get the same id, and
-        // only the last would be interactable. Give each one an id of its own:
-        let auto_id = ui.next_auto_id();
+        // only the last would be interactable. Give each one an id of its own, based on the id of
+        // this container (nested containers get theirs from their parent), so that widgets
+        // nested in different containers can never collide either:
+        let auto_id = id.unwrap_or_else(|| ui.next_auto_id());
 
         for (idx, mut item) in atoms.into_iter().enumerate() {
-            if let AtomKind::Widget(widget) = &mut item.kind {
-                widget.id.get_or_insert_with(|| auto_id.with(idx));
+            match &mut item.kind {
+                AtomKind::Widget(widget) => {
+                    widget.id.get_or_insert_with(|| auto_id.with(idx));
+                }
+                AtomKind::Container(container) => {
+                    container.id.get_or_insert_with(|| auto_id.with(idx));
+                }
+                _ => {}
             }
             if item.grow {
                 grow_count += 1;
