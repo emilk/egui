@@ -981,12 +981,12 @@ impl Response {
     pub fn widget_info(&self, make_info: impl Fn() -> crate::WidgetInfo) {
         use crate::output::OutputEvent;
 
-        let event = if self.clicked() {
-            Some(OutputEvent::Clicked(make_info()))
+        let event = if self.triple_clicked() {
+            Some(OutputEvent::TripleClicked(make_info()))
         } else if self.double_clicked() {
             Some(OutputEvent::DoubleClicked(make_info()))
-        } else if self.triple_clicked() {
-            Some(OutputEvent::TripleClicked(make_info()))
+        } else if self.clicked() {
+            Some(OutputEvent::Clicked(make_info()))
         } else if self.gained_focus() {
             Some(OutputEvent::FocusGained(make_info()))
         } else if self.changed() {
