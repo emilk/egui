@@ -1491,7 +1491,7 @@ impl RowBreakCandidates {
             self.dash = Some(index);
         } else if chr.is_ascii_punctuation() {
             self.punctuation = Some(index);
-        } else if glyphs.len() > 1 && is_cjk(glyphs[1].chr) {
+        } else if glyphs.len() > 1 && is_cjk(glyphs[1].chr) && is_cjk_break_allowed(glyphs[1].chr) {
             self.pre_cjk = Some(index);
         }
         self.any = Some(index);
@@ -1879,6 +1879,32 @@ mod tests {
                 assert!(
                     !matches!(first, Some('，' | '：' | '？' | '！' | '）')),
                     "a row starts with {first:?} at {glyphs} glyphs wide"
+                );
+            }
+        }
+    }
+
+    /// Kinsoku also forbids starting a row with a prolonged sound mark (`ー`).
+    /// Breaking before a CJK character must not bypass that check.
+    #[test]
+    fn cjk_row_never_starts_with_prolonged_sound_mark() {
+        let mut fonts = Fonts::new(TextOptions::default(), FontDefinitions::empty())
+            .with_missing_glyph_policy(MissingGlyphPolicy::Tofu);
+        let mut fonts = fonts.with_pixels_per_point(2.0);
+        let font_id = FontId::proportional(14.0);
+        let text = "一二ー三四ー五";
+        let one = fonts
+            .layout_no_wrap("一".to_owned(), font_id.clone(), Color32::WHITE)
+            .size()
+            .x;
+        for glyphs in 2..6 {
+            let width = one * glyphs as f32 + 0.5 * one;
+            let galley = fonts.layout(text.to_owned(), font_id.clone(), Color32::WHITE, width);
+            let rows: Vec<String> = galley.rows.iter().map(|row| row.text()).collect();
+            for row in rows.iter().skip(1) {
+                assert!(
+                    !row.starts_with('ー'),
+                    "a row starts with a prolonged sound mark at {glyphs} glyphs wide: {rows:?}"
                 );
             }
         }
