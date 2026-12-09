@@ -542,10 +542,22 @@ impl<'a> Popup<'a> {
 
     /// Show the popup.
     ///
-    /// Returns `None` if the popup is not open or anchor is `PopupAnchor::Pointer` and there is
-    /// no pointer.
+    /// Returns `None` if the popup is not open, if it is behind a modal, or if the anchor is
+    /// `PopupAnchor::Pointer` and there is no pointer.
     pub fn show<R>(self, content: impl FnOnce(&mut Ui) -> R) -> Option<InnerResponse<R>> {
         let id = self.id;
+
+        // A popup behind a modal can't be interacted with, so close it instead of letting it
+        // react to input (e.g. Escape) that belongs to the modal on top of it.
+        if !self.ctx.memory(|mem| mem.allows_interaction(self.layer_id)) {
+            match self.open_kind {
+                OpenKind::Open | OpenKind::Closed => {}
+                OpenKind::Bool(open) => *open = false,
+                OpenKind::Memory { .. } => self.ctx.memory_mut(|mem| mem.close_popup(id)),
+            }
+            return None;
+        }
+
         // When the popup was just opened with a click we don't want to immediately close it based
         // on the `PopupCloseBehavior`, so we need to remember if the popup was already open on
         // last frame. A convenient way to check this is to see if we have a response for the `Area`
