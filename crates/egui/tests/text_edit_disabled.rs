@@ -1,6 +1,6 @@
 //! A disabled [`TextEdit`] must not be editable, even if it still has focus.
 
-use egui::{Context, Event, Id, Key, Modifiers, RawInput, Rect, TextEdit, accesskit, pos2, vec2};
+use egui::{Context, Event, Id, Key, Modifiers, RawInput, Rect, TextEdit, pos2, vec2};
 
 fn key(key: Key) -> Event {
     Event::Key {
