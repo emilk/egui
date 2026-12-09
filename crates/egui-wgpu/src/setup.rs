@@ -266,6 +266,10 @@ impl WgpuSetupCreateNew {
 
                 wgpu::DeviceDescriptor {
                     label: Some("egui wgpu device"),
+                    // `depth_format_from_bits` can return `Depth32FloatStencil8`, which a
+                    // device can only use with this feature enabled. Request it where the
+                    // adapter has it (requesting it elsewhere is a device error).
+                    required_features: adapter.features() & wgpu::Features::DEPTH32FLOAT_STENCIL8,
                     required_limits: wgpu::Limits {
                         // When using a depth buffer, we have to be able to create a texture
                         // large enough for the entire surface, and we want to support 4k+ displays.
