@@ -600,6 +600,10 @@ impl Painter {
                 (glow::RGBA8, glow::RGBA)
             };
 
+            // `data` is tightly packed, but while unpacking texture data the driver pads
+            // each row to `UNPACK_ALIGNMENT` (4 by default). Save the caller's value so we
+            // don't leak our override into the GL context we share with the application.
+            let unpack_alignment = self.gl.get_parameter_i32(glow::UNPACK_ALIGNMENT);
             self.gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
 
             let level = 0;
@@ -633,6 +637,9 @@ impl Painter {
                 );
                 check_for_gl_error!(&self.gl, "tex_image_2d");
             }
+
+            self.gl
+                .pixel_store_i32(glow::UNPACK_ALIGNMENT, unpack_alignment);
 
             if options.mipmap_mode.is_some() {
                 self.gl.generate_mipmap(glow::TEXTURE_2D);
