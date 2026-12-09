@@ -257,11 +257,17 @@ impl Label {
             let galley = ui.fonts_mut(|fonts| fonts.layout_job(layout_job));
             let (rect, mut response) = ui.allocate_exact_size(galley.size(), sense);
             response.set_intrinsic_size(galley.intrinsic_size());
-            let galley_pos = match galley.job.halign {
-                Align::LEFT => rect.left_top(),
-                Align::Center => rect.center_top(),
-                Align::RIGHT => rect.right_top(),
-            };
+            // `rect` is the requested size aligned within the (possibly larger, justified)
+            // response rect. Align against the response rect so that e.g. `Label::halign`
+            // works in layouts such as `Ui::add_sized`.
+            let galley_pos = pos2(
+                match galley.job.halign {
+                    Align::LEFT => response.rect.left(),
+                    Align::Center => response.rect.center().x,
+                    Align::RIGHT => response.rect.right(),
+                },
+                rect.top(),
+            );
             (galley_pos, galley, response)
         }
     }
