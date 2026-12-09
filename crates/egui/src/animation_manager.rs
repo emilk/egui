@@ -93,9 +93,6 @@ impl AnimationManager {
                 }
 
                 let time_since_toggle = (input.time - anim.toggle_time) as f32;
-                // On the frame we toggle we don't want to return the old value,
-                // so we extrapolate forwards by half a frame:
-                let time_since_toggle = time_since_toggle + input.predicted_dt * 0.5;
                 let current_value = remap_clamp(
                     time_since_toggle,
                     0.0..=animation_time,
@@ -106,7 +103,16 @@ impl AnimationManager {
                     anim.to_value = value;
                     anim.toggle_time = input.time;
                 }
-                current_value
+
+                // On the frame we toggle we don't want to return the old value,
+                // so we extrapolate forwards by half a frame, towards the current target:
+                let time_since_toggle =
+                    (input.time - anim.toggle_time) as f32 + input.predicted_dt * 0.5;
+                remap_clamp(
+                    time_since_toggle,
+                    0.0..=animation_time,
+                    anim.from_value..=anim.to_value,
+                )
             }
         }
     }
@@ -126,5 +132,55 @@ mod tests {
         assert_eq!(animations.animate_value(&input, 0.0, id, 0.0), 0.0);
         assert_eq!(animations.animate_value(&input, 0.0, id, 1.0), 1.0);
         assert_eq!(animations.animate_value(&input, 0.0, id, 2.0), 2.0);
+    }
+
+    /// Reversing a value animation mid-way must turn around from where the
+    /// animation actually is. The half-frame look-ahead must be applied to the
+    /// new target, not to the old trajectory.
+    #[test]
+    fn reversing_value_animation_turns_around_immediately() {
+        let mut animations = AnimationManager::default();
+        let mut input = InputState::default();
+        input.predicted_dt = 0.1;
+        let id = Id::unique("value_animation_reversal");
+        let animation_time = 1.0;
+
+        input.time = 0.0;
+        assert_eq!(
+            animations.animate_value(&input, animation_time, id, 0.0),
+            0.0
+        );
+
+        // Start animating towards 1.0 at t=0.1:
+        input.time = 0.1;
+        animations.animate_value(&input, animation_time, id, 1.0);
+
+        // One frame later the value is 0.15: 0.1 seconds of animation,
+        // plus the half-frame look-ahead.
+        input.time = 0.2;
+        let before = animations.animate_value(&input, animation_time, id, 1.0);
+        assert!((before - 0.15).abs() < 1e-6, "{before}");
+
+        // Reverse the target. At this point the animation has actually reached
+        // 0.2, so the returned value must not be extrapolated further along the
+        // old trajectory (which would give 0.25) before turning around.
+        input.time = 0.3;
+        let true_position = (input.time - 0.1) as f32 / animation_time;
+        let reversed = animations.animate_value(&input, animation_time, id, 0.0);
+        assert!(
+            reversed <= true_position + 1e-6,
+            "reversal extrapolated along the old trajectory: {before} -> {reversed} \
+             (position {true_position})"
+        );
+
+        // It now keeps moving towards the new target:
+        let mut last = reversed;
+        for frame in 4..=20 {
+            input.time = frame as f64 * 0.1;
+            let value = animations.animate_value(&input, animation_time, id, 0.0);
+            assert!(value <= last + 1e-6, "went back up: {last} -> {value}");
+            last = value;
+        }
+        assert_eq!(last, 0.0);
     }
 }
