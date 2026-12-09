@@ -101,7 +101,14 @@ pub struct State {
     modifiers: egui::Modifiers,
 
     pointer_pos_in_points: Option<egui::Pos2>,
-    any_pointer_button_down: bool,
+
+    /// Which pointer buttons are currently held down.
+    ///
+    /// Tracked from every button event (not just simulated touches), so that raw mouse
+    /// motion keeps being forwarded while a drag is in progress, even after the pointer
+    /// left the window.
+    pointer_buttons_down: [bool; egui::NUM_POINTER_BUTTONS],
+
     current_cursor_icon: Option<egui::CursorIcon>,
 
     /// Cached `CustomCursor` for the last RGBA bitmap pushed through
@@ -184,7 +191,7 @@ impl State {
             egui_input,
             modifiers: egui::Modifiers::default(),
             pointer_pos_in_points: None,
-            any_pointer_button_down: false,
+            pointer_buttons_down: [false; egui::NUM_POINTER_BUTTONS],
             current_cursor_icon: None,
             current_custom_cursor: None,
 
@@ -848,7 +855,7 @@ impl State {
     ///
     /// Returns `true` if the event was sent to egui.
     pub fn on_mouse_motion(&mut self, delta: (f64, f64)) -> bool {
-        if !self.is_pointer_in_window() && !self.any_pointer_button_down {
+        if !self.is_pointer_in_window() && !self.is_any_pointer_button_down() {
             return false;
         }
 
@@ -866,7 +873,7 @@ impl State {
 
     /// Returns `true` if any pointer button is currently held down.
     pub fn is_any_pointer_button_down(&self) -> bool {
-        self.any_pointer_button_down
+        self.pointer_buttons_down.contains(&true)
     }
 
     /// Call this when there is a new [`accesskit::ActionRequest`].
@@ -884,11 +891,17 @@ impl State {
         state: winit::event::ElementState,
         button: winit::event::MouseButton,
     ) {
-        if let Some(pos) = self.pointer_pos_in_points
-            && let Some(button) = translate_mouse_button(button)
-        {
-            let pressed = state == winit::event::ElementState::Pressed;
+        let Some(button) = translate_mouse_button(button) else {
+            return;
+        };
+        let pressed = state == winit::event::ElementState::Pressed;
 
+        // Track the button even when the pointer position is unknown (e.g. a release
+        // arriving after `CursorLeft`), so that raw mouse motion keeps being forwarded
+        // while any button is held down.
+        self.pointer_buttons_down[button as usize] = pressed;
+
+        if let Some(pos) = self.pointer_pos_in_points {
             self.egui_input.events.push(egui::Event::PointerButton {
                 pos,
                 button,
@@ -909,8 +922,6 @@ impl State {
 
             if self.simulate_touch_screen {
                 if pressed {
-                    self.any_pointer_button_down = true;
-
                     self.egui_input.events.push(egui::Event::Touch {
                         device_id: egui::TouchDeviceId(0),
                         id: egui::TouchId(0),
@@ -919,8 +930,6 @@ impl State {
                         force: None,
                     });
                 } else {
-                    self.any_pointer_button_down = false;
-
                     self.egui_input.events.push(egui::Event::PointerGone);
 
                     self.egui_input.events.push(egui::Event::Touch {
@@ -949,7 +958,7 @@ impl State {
         self.pointer_pos_in_points = Some(pos_in_points);
 
         if self.simulate_touch_screen {
-            if self.any_pointer_button_down {
+            if self.is_any_pointer_button_down() {
                 self.egui_input
                     .events
                     .push(egui::Event::PointerMoved(pos_in_points));
@@ -2697,5 +2706,59 @@ pub fn short_window_event_description(event: &winit::event::WindowEvent) -> &'st
         WindowEvent::ThemeChanged { .. } => "WindowEvent::ThemeChanged",
         WindowEvent::Occluded { .. } => "WindowEvent::Occluded",
         WindowEvent::PanGesture { .. } => "WindowEvent::PanGesture",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A display target without a usable display handle: the clipboard falls back to
+    /// the in-app clipboard, which is all these tests need.
+    struct NoDisplay;
+
+    impl HasDisplayHandle for NoDisplay {
+        fn display_handle(
+            &self,
+        ) -> Result<raw_window_handle::DisplayHandle<'_>, raw_window_handle::HandleError> {
+            Err(raw_window_handle::HandleError::Unavailable)
+        }
+    }
+
+    fn state() -> State {
+        State::new(
+            egui::Context::default(),
+            ViewportId::ROOT,
+            &NoDisplay,
+            None,
+            None,
+            None,
+        )
+    }
+
+    /// Real mouse buttons must be tracked, not just the simulated-touch path:
+    /// `is_any_pointer_button_down` is public API, and raw mouse motion keeps being
+    /// forwarded while a button is held, even if the pointer left the window.
+    #[test]
+    fn tracks_mouse_buttons_for_raw_motion() {
+        let mut state = state();
+        state.pointer_pos_in_points = Some(egui::pos2(10.0, 10.0));
+
+        state.on_mouse_button_input(ElementState::Pressed, winit::event::MouseButton::Left);
+        assert!(state.is_any_pointer_button_down());
+
+        // The pointer leaving the window mid-drag must not silence raw mouse motion:
+        state.pointer_pos_in_points = None;
+        assert!(state.on_mouse_motion((1.0, 2.0)));
+
+        // A chord: releasing one button keeps the other one tracked (the pointer
+        // position is still unknown here):
+        state.on_mouse_button_input(ElementState::Pressed, winit::event::MouseButton::Right);
+        state.on_mouse_button_input(ElementState::Released, winit::event::MouseButton::Right);
+        assert!(state.is_any_pointer_button_down());
+
+        state.on_mouse_button_input(ElementState::Released, winit::event::MouseButton::Left);
+        assert!(!state.is_any_pointer_button_down());
+        assert!(!state.on_mouse_motion((1.0, 2.0)));
     }
 }
