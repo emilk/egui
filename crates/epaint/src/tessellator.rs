@@ -2962,3 +2962,39 @@ fn tessellate_band_stroke_kind() {
         -2.0..=12.0
     );
 }
+
+#[test]
+fn sharp_path_corner_is_not_culled() {
+    use crate::*;
+
+    fn tessellate(path: PathShape, clip_rect: Rect) -> Mesh {
+        // No feathering, so the miter tip is exactly one stroke radius out.
+        let options = TessellationOptions {
+            feathering: false,
+            ..Default::default()
+        };
+        let mut tessellator = Tessellator::new(1.0, options, [1, 1], vec![]);
+        tessellator.set_clip_rect(clip_rect);
+        let mut mesh = Mesh::default();
+        tessellator.tessellate_shape(path.into(), &mut mesh);
+        mesh
+    }
+
+    // A closed triangle with a very sharp corner at the right.
+    // The miter join there reaches far outside the triangle itself:
+    let path = PathShape::closed_line(
+        vec![pos2(0.0, 0.0), pos2(100.0, 0.0), pos2(0.0, 4.0)],
+        PathStroke::new(2.0, Color32::WHITE),
+    );
+
+    // This clip rect only covers the miter, which is painted around x = 150:
+    let clip_rect = Rect::from_min_max(pos2(149.0, -1.5), pos2(151.0, -0.5));
+    assert!(
+        !tessellate(path.clone(), clip_rect).is_empty(),
+        "the miter join crosses the clip rect, so the path must not be culled"
+    );
+
+    // Control: the same path, far away, is still culled.
+    let far_away = Rect::from_min_max(pos2(1000.0, 1000.0), pos2(1002.0, 1002.0));
+    assert!(tessellate(path, far_away).is_empty());
+}
