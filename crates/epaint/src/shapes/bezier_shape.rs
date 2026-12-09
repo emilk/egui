@@ -247,8 +247,7 @@ impl CubicBezierShape {
     /// the number of points is determined by the tolerance.
     /// the points may not be evenly distributed in the range [0.0,1.0] (t value)
     pub fn flatten(&self, tolerance: Option<f32>) -> Vec<Pos2> {
-        let tolerance =
-            tolerance.unwrap_or_else(|| (self.points[0].x - self.points[3].x).abs() * 0.001);
+        let tolerance = tolerance.unwrap_or_else(|| default_tolerance(&self.points));
         let mut result = vec![self.points[0]];
         self.for_each_flattened_with_t(tolerance, &mut |p, _t| {
             result.push(p);
@@ -263,8 +262,7 @@ impl CubicBezierShape {
     /// The result will be a vec of vec of Pos2. it will store two closed aren in different vec.
     /// The epsilon is used to compare a float value.
     pub fn flatten_closed(&self, tolerance: Option<f32>, epsilon: Option<f32>) -> Vec<Vec<Pos2>> {
-        let tolerance =
-            tolerance.unwrap_or_else(|| (self.points[0].x - self.points[3].x).abs() * 0.001);
+        let tolerance = tolerance.unwrap_or_else(|| default_tolerance(&self.points));
         let epsilon = epsilon.unwrap_or(1.0e-5);
         let mut result = Vec::new();
         let mut first_half = Vec::new();
@@ -470,8 +468,7 @@ impl QuadraticBezierShape {
     /// the number of points is determined by the tolerance.
     /// the points may not be evenly distributed in the range [0.0,1.0] (t value)
     pub fn flatten(&self, tolerance: Option<f32>) -> Vec<Pos2> {
-        let tolerance =
-            tolerance.unwrap_or_else(|| (self.points[0].x - self.points[2].x).abs() * 0.001);
+        let tolerance = tolerance.unwrap_or_else(|| default_tolerance(&self.points));
         let mut result = vec![self.points[0]];
         self.for_each_flattened_with_t(tolerance, &mut |p, _t| {
             result.push(p);
@@ -515,6 +512,15 @@ impl From<QuadraticBezierShape> for Shape {
 }
 
 // ----------------------------------------------------------------------------
+
+/// Default tolerance for flattening: 0.1% of the curve's extent.
+///
+/// This is never zero: a curve can be straight along one axis (e.g. a vertical
+/// curve), and a zero tolerance would make the flattening loop forever.
+fn default_tolerance(points: &[Pos2]) -> f32 {
+    let size = Rect::from_points(points).size();
+    (size.x.max(size.y) * 0.001).max(f32::EPSILON)
+}
 
 // lyon_geom::flatten_cubic.rs
 // copied from https://docs.rs/lyon_geom/latest/lyon_geom/
@@ -1135,5 +1141,46 @@ mod tests {
         });
 
         assert_eq!(result.len(), 223);
+    }
+    #[test]
+    fn flatten_with_default_tolerance_of_vertical_curve() {
+        // Regression test: the default tolerance was based only on the
+        // horizontal extent, which is zero for a vertical curve. A zero
+        // tolerance panics in debug builds and hangs in release builds.
+        let cubic = CubicBezierShape {
+            points: [
+                pos2(0.0, 0.0),
+                pos2(5.0, 0.0),
+                pos2(-5.0, 1.0),
+                pos2(0.0, 2.0),
+            ],
+            closed: false,
+            fill: Default::default(),
+            stroke: Default::default(),
+        };
+        let flattened = cubic.flatten(None);
+        assert!(flattened.len() > 2, "got {flattened:?}");
+        assert_eq!(flattened[0], cubic.points[0]);
+        assert_eq!(*flattened.last().unwrap(), cubic.points[3]);
+
+        let quadratic = QuadraticBezierShape {
+            points: [pos2(0.0, 0.0), pos2(5.0, 1.0), pos2(0.0, 2.0)],
+            closed: false,
+            fill: Default::default(),
+            stroke: Default::default(),
+        };
+        let flattened = quadratic.flatten(None);
+        assert!(flattened.len() > 2, "got {flattened:?}");
+        assert_eq!(flattened[0], quadratic.points[0]);
+        assert_eq!(*flattened.last().unwrap(), quadratic.points[2]);
+
+        // A fully degenerate curve must not panic either:
+        let point = CubicBezierShape {
+            points: [pos2(1.0, 1.0); 4],
+            closed: false,
+            fill: Default::default(),
+            stroke: Default::default(),
+        };
+        assert_eq!(point.flatten(None), vec![point.points[0]]);
     }
 }
