@@ -211,9 +211,11 @@ impl<'a> Iterator for Parser<'a> {
             }
 
             // \ escape (to show e.g. a backtick)
-            if self.s.starts_with('\\') && self.s.len() >= 2 {
-                let text = &self.s[1..2];
-                self.s = &self.s[2..];
+            if let Some(rest) = self.s.strip_prefix('\\')
+                && let Some(escaped) = rest.chars().next()
+            {
+                let text = &rest[..escaped.len_utf8()];
+                self.s = &rest[escaped.len_utf8()..];
                 self.start_of_line = false;
                 return Some(Item::Text(self.style, text));
             }
@@ -353,4 +355,15 @@ fn test_easy_mark_parser() {
             ),
         ]
     );
+}
+
+#[test]
+fn escape_takes_the_whole_next_character() {
+    // The escaped character may be several bytes long.
+    let items: Vec<_> = Parser::new("\\é").collect();
+    assert_eq!(items, vec![Item::Text(Style::default(), "é")]);
+
+    // A trailing backslash is kept as text.
+    let items: Vec<_> = Parser::new("\\").collect();
+    assert_eq!(items, vec![Item::Text(Style::default(), "\\")]);
 }
