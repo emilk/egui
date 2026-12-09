@@ -1594,7 +1594,9 @@ fn check_for_mutating_key_press(
     modifiers: &Modifiers,
     key: Key,
 ) -> Option<CCursorRange> {
-    match key {
+    let len_before = text.as_str().len();
+
+    let new_cursor_range = match key {
         Key::Backspace => {
             let ccursor = if modifiers.mac_cmd {
                 text.delete_paragraph_before_cursor(galley, cursor_range)
@@ -1656,5 +1658,13 @@ fn check_for_mutating_key_press(
         }
 
         _ => None,
+    };
+
+    // Deleting where there is nothing to delete (e.g. backspace at the start of the
+    // text) is not a change:
+    if text.as_str().len() < len_before {
+        new_cursor_range
+    } else {
+        None
     }
 }
