@@ -3,8 +3,8 @@ use core::iter::once;
 use emath::{Align, Pos2, Rect, RectAlign, Vec2, vec2};
 
 use crate::{
-    Area, AreaState, Context, Frame, Id, InnerResponse, Key, LayerId, Layout, Order, Response,
-    Sense, Ui, UiKind, UiStackInfo,
+    Area, AreaState, Context, Event, Frame, Id, InnerResponse, Key, LayerId, Layout, Order,
+    Response, Sense, Ui, UiKind, UiStackInfo,
     containers::menu::{MenuConfig, MenuState, menu_style},
     style::StyleModifier,
 };
@@ -692,13 +692,32 @@ impl<'a> Popup<'a> {
         // If a submenu is open, the CloseBehavior is handled there
         let is_any_submenu_open = !MenuState::is_deepest_open_sub_menu(&response.response.ctx, id);
 
+        let escape_pressed = ctx.input(|i| i.key_pressed(Key::Escape));
         let should_close = (!is_any_submenu_open && closed_by_click)
-            || ctx.input(|i| i.key_pressed(Key::Escape))
+            || escape_pressed
             || response.response.should_close();
 
         if should_close {
             response.response.set_close();
             ctx.data_mut(|d| d.remove::<bool>(press_started_while_open_id));
+
+            if escape_pressed && matches!(open_kind, OpenKind::Memory { .. } | OpenKind::Bool(_)) {
+                // Consume the Escape that closed us, so it does not also reach the app
+                // (e.g. a shortcut that exits fullscreen).
+                // See https://github.com/emilk/egui/issues/5189
+                ctx.input_mut(|i| {
+                    i.events.retain(|event| {
+                        !matches!(
+                            event,
+                            Event::Key {
+                                key: Key::Escape,
+                                pressed: true,
+                                ..
+                            }
+                        )
+                    });
+                });
+            }
         }
 
         match open_kind {
@@ -774,5 +793,94 @@ impl Popup<'_> {
     /// Get the position for this popup, if it is open.
     pub fn position_of_id(ctx: &Context, popup_id: Id) -> Option<Pos2> {
         ctx.memory(|mem| mem.popup_position(popup_id))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Modifiers, PointerButton, RawInput};
+    use core::cell::Cell;
+
+    fn run_frame(ctx: &Context, events: Vec<Event>, ui: &mut impl FnMut(&mut Ui)) {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::splat(200.0))),
+            events,
+            ..Default::default()
+        };
+        let output = ctx.run_ui(input, |root| ui(root));
+        output.drop_without_applying_deltas();
+    }
+
+    fn click(events: &mut Vec<Event>, pos: Pos2) {
+        events.push(Event::PointerMoved(pos));
+        for pressed in [true, false] {
+            events.push(Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+        }
+    }
+
+    fn escape(events: &mut Vec<Event>) {
+        events.push(Event::Key {
+            key: Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        });
+    }
+
+    /// Escape used to close a popup must not also reach the rest of the app.
+    ///
+    /// See <https://github.com/emilk/egui/issues/5189>.
+    #[test]
+    fn escape_closing_a_popup_is_consumed() {
+        let ctx = Context::default();
+        let button_center = Cell::new(Pos2::ZERO);
+        let app_saw_escape = Cell::new(0);
+
+        let mut ui = |ui: &mut Ui| {
+            let response = ui.button("open");
+            button_center.set(response.rect.center());
+            Popup::menu(&response).show(|ui| {
+                ui.label("menu");
+            });
+            if ui.input(|i| i.key_pressed(Key::Escape)) {
+                app_saw_escape.set(app_saw_escape.get() + 1);
+            }
+        };
+
+        run_frame(&ctx, vec![], &mut ui);
+
+        let mut events = vec![];
+        click(&mut events, button_center.get());
+        run_frame(&ctx, events, &mut ui);
+        run_frame(&ctx, vec![], &mut ui);
+        run_frame(&ctx, vec![], &mut ui);
+        assert!(Popup::is_any_open(&ctx), "the menu should be open");
+
+        let mut events = vec![];
+        escape(&mut events);
+        run_frame(&ctx, events, &mut ui);
+        assert!(!Popup::is_any_open(&ctx), "Escape should close the menu");
+        assert_eq!(
+            app_saw_escape.get(),
+            0,
+            "the app should not also see the Escape that closed the menu"
+        );
+
+        // With no popup open, Escape still reaches the app:
+        let mut events = vec![];
+        escape(&mut events);
+        run_frame(&ctx, events, &mut ui);
+        assert_eq!(
+            app_saw_escape.get(),
+            1,
+            "Escape should reach the app when no popup is open"
+        );
     }
 }
