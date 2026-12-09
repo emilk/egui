@@ -524,6 +524,12 @@ pub(crate) struct Focus {
     /// The last widget interested in focus.
     last_interested: Option<Id>,
 
+    /// Shift+Tab was pressed with no focused widget.
+    ///
+    /// The widget to focus is the last one interested in focus, which is only known
+    /// at the end of the pass, so the move is resolved in [`Focus::end_pass`].
+    resolve_previous_focus_at_end: bool,
+
     /// Set when looking for widget with navigational keys like arrows, tab, shift+tab.
     focus_direction: FocusDirection,
 
@@ -655,6 +661,19 @@ impl Focus {
             self.focused_widget = Some(FocusWidget::new(found_widget).via(self.focus_direction));
         }
 
+        if core::mem::take(&mut self.resolve_previous_focus_at_end)
+            && self.focused_widget.is_none()
+            && !self.give_to_next
+            && let Some(last_interested) = self.last_interested
+        {
+            // Nothing had focus when Shift+Tab was pressed, and the last interested widget
+            // is only known now, after every widget has registered. It has already been
+            // drawn this pass, so apply the focus in the next one - that way it also sees
+            // `gained_focus` (https://github.com/emilk/egui/issues/1248).
+            self.widget_next_frame =
+                Some(FocusWidget::new(last_interested).via(FocusDirection::Previous));
+        }
+
         if let Some(focused_widget) = self.focused_widget {
             // Allow calling `request_focus` one frame and not using it until next frame
             let recently_gained_focus = self.id_previous_frame != Some(focused_widget.id);
@@ -704,11 +723,9 @@ impl Focus {
             && self.focused_widget.is_none()
             && !self.give_to_next
         {
-            // nothing has focus and the user pressed Shift+Tab - give focus to the last widgets that wants it:
-            self.focused_widget = self
-                .last_interested
-                .map(|id| FocusWidget::new(id).via(FocusDirection::Previous));
-            self.reset_focus();
+            // Nothing has focus and the user pressed Shift+Tab: give focus to the last
+            // widget that wants it. That widget is only known at the end of the pass.
+            self.resolve_previous_focus_at_end = true;
         }
 
         self.last_interested = Some(id);
