@@ -574,12 +574,21 @@ impl IdTypeMap {
         self.map.remove(&key);
     }
 
-    /// Remove and fetch the state of this type and id.
+    /// Remove and fetch a temporary value of this type and id.
+    ///
+    /// Persisted values are left in place.
     #[inline]
     pub fn remove_temp<T: 'static + Default>(&mut self, id: Id) -> Option<T> {
         let key = RawKey::new::<T>(id);
-        let mut element = self.map.remove(&key)?;
-        Some(core::mem::take(element.get_mut_temp()?))
+        use std::collections::hash_map::Entry;
+        if let Entry::Occupied(e) = self.map.entry(key)
+            && e.get().is_temp()
+        {
+            let mut element = e.remove();
+            Some(core::mem::take(element.get_mut_temp()?))
+        } else {
+            None
+        }
     }
 
     /// Remove a temporary value given a raw key.
@@ -1038,6 +1047,36 @@ fn test_mix_serialize() {
         Some(Serializable(555))
     );
     assert_eq!(map.get_temp::<Serializable>(id), Some(Serializable(555)));
+}
+
+#[cfg(feature = "persistence")]
+#[test]
+fn test_remove_temp_leaves_persisted_values() {
+    use serde::{Deserialize, Serialize};
+
+    #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+    struct A(i32);
+
+    let id = Id::unique("a");
+    let mut map: IdTypeMap = Default::default();
+
+    // Temporary values are removed and returned:
+    map.insert_temp(id, A(1));
+    assert_eq!(map.remove_temp::<A>(id), Some(A(1)));
+    assert_eq!(map.get_temp::<A>(id), None);
+
+    // Persisted values are not:
+    map.insert_persisted(id, A(2));
+    assert_eq!(map.remove_temp::<A>(id), None);
+    assert_eq!(map.get_persisted::<A>(id), Some(A(2)));
+
+    // Also after they have been serialized:
+    let serialized = ron::to_string(&map).unwrap();
+    let mut map: IdTypeMap = ron::from_str(&serialized).unwrap();
+    assert_eq!(map.count_serialized(), 1);
+    assert_eq!(map.remove_temp::<A>(id), None);
+    assert_eq!(map.count_serialized(), 1);
+    assert_eq!(map.get_persisted::<A>(id), Some(A(2)));
 }
 
 #[cfg(feature = "persistence")]
