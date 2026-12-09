@@ -62,7 +62,7 @@ impl EllipseShape {
         } else {
             let rect = Rect::from_center_size(
                 Pos2::ZERO,
-                self.radius * 2.0 + Vec2::splat(self.stroke.width),
+                self.radius * 2.0 + Vec2::splat(2.0 * self.stroke.width),
             );
             rect.rotate_bb(emath::Rot2::from_angle(self.angle))
                 .translate(self.center.to_vec2())
@@ -74,5 +74,55 @@ impl From<EllipseShape> for Shape {
     #[inline(always)]
     fn from(shape: EllipseShape) -> Self {
         Self::Ellipse(shape)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tessellate_without_feathering(shape: Shape) -> Rect {
+        let mut tessellator = Tessellator::new(
+            1.0,
+            TessellationOptions {
+                // Without feathering, the mesh bounds are the painted bounds.
+                feathering: false,
+                ..Default::default()
+            },
+            [1, 1],
+            vec![],
+        );
+        let mut mesh = Mesh::default();
+        tessellator.tessellate_shape(shape, &mut mesh);
+        mesh.calc_bounds()
+    }
+
+    #[test]
+    fn visual_bounding_rect_includes_the_whole_stroke() {
+        let stroke_width = 4.0;
+        let mut ellipse = EllipseShape::stroke(
+            pos2(10.0, 20.0),
+            vec2(30.0, 5.0),
+            Stroke::new(stroke_width, Color32::BLACK),
+        );
+
+        // The stroke is painted entirely outside the radius,
+        // so the bounds must reach a full stroke width past it:
+        assert_eq!(
+            ellipse.visual_bounding_rect(),
+            Rect::from_center_size(
+                ellipse.center,
+                ellipse.radius * 2.0 + Vec2::splat(2.0 * stroke_width)
+            )
+        );
+
+        // Rotated, the bounds must still contain what the tessellator paints:
+        ellipse.angle = 0.7;
+        let bounds = ellipse.visual_bounding_rect();
+        let painted = tessellate_without_feathering(Shape::Ellipse(ellipse));
+        assert!(
+            bounds.contains_rect(painted),
+            "visual bounds {bounds:?} do not contain the painted bounds {painted:?}"
+        );
     }
 }
