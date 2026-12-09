@@ -165,96 +165,93 @@ impl Spacing {
             scroll,
         } = self;
 
-        Grid::new("spacing")
-            .num_columns(2)
-            .striped(true)
-            .show(ui, |ui| {
-                ui.label("Item spacing");
-                ui.add(two_drag_values(item_spacing, 0.0..=20.0));
-                ui.end_row();
+        Grid::new("spacing").num_columns(2).show(ui, |ui| {
+            ui.label("Item spacing");
+            ui.add(two_drag_values(item_spacing, 0.0..=20.0));
+            ui.end_row();
 
-                ui.label("Window margin");
-                ui.add(window_margin);
-                ui.end_row();
+            ui.label("Window margin");
+            ui.add(window_margin);
+            ui.end_row();
 
-                ui.label("ScrollArea margin");
-                scroll.content_margin.ui(ui);
-                ui.end_row();
+            ui.label("ScrollArea margin");
+            scroll.content_margin.ui(ui);
+            ui.end_row();
 
-                ui.label("Menu margin");
-                ui.add(menu_margin);
-                ui.end_row();
+            ui.label("Menu margin");
+            ui.add(menu_margin);
+            ui.end_row();
 
-                ui.label("Button padding");
-                ui.add(two_drag_values(button_padding, 0.0..=20.0));
-                ui.end_row();
+            ui.label("Button padding");
+            ui.add(two_drag_values(button_padding, 0.0..=20.0));
+            ui.end_row();
 
-                ui.label("Interact size")
-                    .on_hover_text("Minimum size of an interactive widget");
-                ui.add(two_drag_values(interact_size, 4.0..=60.0));
-                ui.end_row();
+            ui.label("Interact size")
+                .on_hover_text("Minimum size of an interactive widget");
+            ui.add(two_drag_values(interact_size, 4.0..=60.0));
+            ui.end_row();
 
-                ui.label("Indent");
-                ui.add(DragValue::new(indent).range(0.0..=100.0));
-                ui.end_row();
+            ui.label("Indent");
+            ui.add(DragValue::new(indent).range(0.0..=100.0));
+            ui.end_row();
 
-                ui.label("Slider width");
-                ui.add(DragValue::new(slider_width).range(0.0..=1000.0));
-                ui.end_row();
+            ui.label("Slider width");
+            ui.add(DragValue::new(slider_width).range(0.0..=1000.0));
+            ui.end_row();
 
-                ui.label("Slider rail height");
-                ui.add(DragValue::new(slider_rail_height).range(0.0..=50.0));
-                ui.end_row();
+            ui.label("Slider rail height");
+            ui.add(DragValue::new(slider_rail_height).range(0.0..=50.0));
+            ui.end_row();
 
-                ui.label("ComboBox width");
-                ui.add(DragValue::new(combo_width).range(0.0..=1000.0));
-                ui.end_row();
+            ui.label("ComboBox width");
+            ui.add(DragValue::new(combo_width).range(0.0..=1000.0));
+            ui.end_row();
 
-                ui.label("Default area size");
-                ui.add(two_drag_values(default_area_size, 0.0..=1000.0));
-                ui.end_row();
+            ui.label("Default area size");
+            ui.add(two_drag_values(default_area_size, 0.0..=1000.0));
+            ui.end_row();
 
-                ui.label("TextEdit width");
-                ui.add(DragValue::new(text_edit_width).range(0.0..=1000.0));
-                ui.end_row();
+            ui.label("TextEdit width");
+            ui.add(DragValue::new(text_edit_width).range(0.0..=1000.0));
+            ui.end_row();
 
-                ui.label("Extra text line spacing");
-                ui.add(DragValue::new(extra_text_line_spacing).range(0.0..=20.0));
-                ui.end_row();
+            ui.label("Extra text line spacing");
+            ui.add(DragValue::new(extra_text_line_spacing).range(0.0..=20.0));
+            ui.end_row();
 
-                ui.label("Tooltip wrap width");
-                ui.add(DragValue::new(tooltip_width).range(0.0..=1000.0));
-                ui.end_row();
+            ui.label("Tooltip wrap width");
+            ui.add(DragValue::new(tooltip_width).range(0.0..=1000.0));
+            ui.end_row();
 
-                ui.label("Default menu width");
-                ui.add(DragValue::new(menu_width).range(0.0..=1000.0));
-                ui.end_row();
+            ui.label("Default menu width");
+            ui.add(DragValue::new(menu_width).range(0.0..=1000.0));
+            ui.end_row();
 
-                ui.label("Menu spacing")
-                    .on_hover_text("Horizontal spacing between menus");
-                ui.add(DragValue::new(menu_spacing).range(0.0..=10.0));
-                ui.end_row();
+            ui.label("Menu spacing")
+                .on_hover_text("Horizontal spacing between menus");
+            ui.add(DragValue::new(menu_spacing).range(0.0..=10.0));
+            ui.end_row();
 
-                ui.label("Checkboxes etc");
-                ui.vertical(|ui| {
-                    ui.add(
-                        DragValue::new(icon_width)
-                            .prefix("outer icon width:")
-                            .range(0.0..=60.0),
-                    );
-                    ui.add(
-                        DragValue::new(icon_width_inner)
-                            .prefix("inner icon width:")
-                            .range(0.0..=60.0),
-                    );
-                    ui.add(
-                        DragValue::new(icon_spacing)
-                            .prefix("spacing:")
-                            .range(0.0..=10.0),
-                    );
-                });
-                ui.end_row();
+            ui.label("Checkboxes etc");
+            ui.vertical(|ui| {
+                ui.add(
+                    DragValue::new(icon_width)
+                        .prefix("outer icon width:")
+                        .range(0.0..=60.0),
+                );
+                ui.add(
+                    DragValue::new(icon_width_inner)
+                        .prefix("inner icon width:")
+                        .range(0.0..=60.0),
+                );
+                ui.add(
+                    DragValue::new(icon_spacing)
+                        .prefix("spacing:")
+                        .range(0.0..=10.0),
+                );
             });
+            ui.end_row();
+        });
 
         ui.checkbox(
             indent_ends_with_horizontal_line,

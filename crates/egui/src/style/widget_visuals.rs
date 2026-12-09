@@ -233,36 +233,33 @@ impl WidgetVisuals {
             expansion,
         } = self;
 
-        Grid::new("widget")
-            .num_columns(2)
-            .striped(true)
-            .show(ui, |ui| {
-                ui.label("Optional background fill")
-                    .on_hover_text("For buttons, combo-boxes, etc");
-                ui.color_edit_button_srgba(weak_bg_fill);
-                ui.end_row();
+        Grid::new("widget").num_columns(2).show(ui, |ui| {
+            ui.label("Optional background fill")
+                .on_hover_text("For buttons, combo-boxes, etc");
+            ui.color_edit_button_srgba(weak_bg_fill);
+            ui.end_row();
 
-                ui.label("Mandatory background fill")
-                    .on_hover_text("For checkboxes, sliders, etc");
-                ui.color_edit_button_srgba(mandatory_bg_fill);
-                ui.end_row();
+            ui.label("Mandatory background fill")
+                .on_hover_text("For checkboxes, sliders, etc");
+            ui.color_edit_button_srgba(mandatory_bg_fill);
+            ui.end_row();
 
-                ui.label("Background stroke");
-                ui.add(bg_stroke);
-                ui.end_row();
+            ui.label("Background stroke");
+            ui.add(bg_stroke);
+            ui.end_row();
 
-                ui.label("Corner radius");
-                ui.add(corner_radius);
-                ui.end_row();
+            ui.label("Corner radius");
+            ui.add(corner_radius);
+            ui.end_row();
 
-                ui.label("Foreground stroke (text)");
-                ui.add(fg_stroke);
-                ui.end_row();
+            ui.label("Foreground stroke (text)");
+            ui.add(fg_stroke);
+            ui.end_row();
 
-                ui.label("Expansion")
-                    .on_hover_text("make shapes this much larger");
-                ui.add(DragValue::new(expansion).speed(0.1));
-                ui.end_row();
-            });
+            ui.label("Expansion")
+                .on_hover_text("make shapes this much larger");
+            ui.add(DragValue::new(expansion).speed(0.1));
+            ui.end_row();
+        });
     }
 }
