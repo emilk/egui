@@ -76,3 +76,25 @@ fn endless_multipass_exceeds_max_steps() {
     assert!(err.multipass);
     assert!(err.to_string().contains("request_discard"), "{err}");
 }
+
+#[test]
+fn run_ok_never_settles_past_max_steps() {
+    let mut harness = Harness::builder().with_max_steps(3).build_ui_state(
+        |ui, repaints_left: &mut u32| {
+            if 0 < *repaints_left {
+                *repaints_left -= 1;
+                ui.ctx().request_repaint();
+            }
+            ui.label("Hello");
+        },
+        2,
+    );
+
+    // Building the harness already ran the ui to its budget; reset and run again.
+    *harness.state_mut() = 2;
+    assert_eq!(
+        harness.run_ok(),
+        None,
+        "run_ok must not settle after max_steps"
+    );
+}

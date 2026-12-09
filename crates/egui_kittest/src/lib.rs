@@ -510,6 +510,19 @@ impl<'a, State> Harness<'a, State> {
 
         let mut steps = 0;
         loop {
+            if !diagnostic && steps >= self.max_steps {
+                // `run_ok` promises to never step past `max_steps`. `run` keeps
+                // stepping past it to diagnose how many steps the ui would have
+                // needed (see `diagnostic_max_steps`).
+                return Err(ExceededMaxStepsError {
+                    max_steps: self.max_steps,
+                    steps_to_settle: None,
+                    diagnostic_max_steps,
+                    repaint_causes: self.ctx.repaint_causes(),
+                    multipass: 1 < self.output.platform_output.num_completed_passes,
+                });
+            }
+
             steps += 1;
             self.step();
 
