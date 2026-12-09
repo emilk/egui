@@ -1004,7 +1004,21 @@ fn resize_response(
     }
 
     // TODO(emilk): add this to a Window state instead as a command "move here next frame"
-    area.state_mut().set_left_top_pos(new_rect.left_top());
+    //
+    // The area size is not updated until the end of the frame, so
+    // `set_left_top_pos` would compute the pivot from the size of the previous
+    // frame, moving the pivot whenever the window is resized. Compute the pivot
+    // position from the rect we just resized to instead, so that the pivot (and
+    // thus the edges the user isn't dragging) stays put.
+    let state = area.state_mut();
+    let pivot = state.pivot;
+    state.pivot_pos = Some(
+        new_rect.min
+            + vec2(
+                pivot.x().to_factor() * new_rect.width(),
+                pivot.y().to_factor() * new_rect.height(),
+            ),
+    );
 
     if resize_interaction.any_dragged()
         && let Some(mut state) = resize::State::load(ctx, resize_id)

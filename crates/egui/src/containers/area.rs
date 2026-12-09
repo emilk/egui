@@ -378,7 +378,7 @@ impl Area {
         if let Some((pivot, _)) = self.anchor {
             pivot
         } else {
-            Align2::LEFT_TOP
+            self.pivot
         }
     }
 
