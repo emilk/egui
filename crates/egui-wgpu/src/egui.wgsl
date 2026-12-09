@@ -104,34 +104,48 @@ fn vs_main(
 /// Must match `TEX_FLAG_NEAREST` in `renderer.rs`.
 const TEX_FLAG_NEAREST: u32 = 1u;
 
-/// Wrap modes, stored in bits 1+ of `r_tex_flags`.
+/// Wrap modes, stored in two bits per axis of `r_tex_flags`.
 ///
 /// Must match the `WRAP_MODE_*` constants in `renderer.rs`.
 const WRAP_MODE_CLAMP_TO_EDGE: u32 = 0u;
 const WRAP_MODE_REPEAT: u32 = 1u;
 const WRAP_MODE_MIRRORED_REPEAT: u32 = 2u;
 
+/// Mask for one axis' wrap mode, and where each axis is stored.
+const WRAP_MODE_MASK: u32 = 3u;
+const WRAP_U_SHIFT: u32 = 1u;
+const WRAP_V_SHIFT: u32 = 3u;
+
 /// Texture flags, only read when `predictable_texture_filtering` is on.
 ///
 /// Bit 0: `TEX_FLAG_NEAREST`.
-/// Bits 1+: one of the `WRAP_MODE_*` constants.
+/// Bits 1-2: the u wrap mode, bits 3-4: the v wrap mode (one of the `WRAP_MODE_*` constants).
 @group(1) @binding(2) var<uniform> r_tex_flags: vec4<u32>;
 
-/// Map a texel coordinate to a valid texel according to the texture's wrap mode.
-fn wrap_texel_coord(coord: vec2<i32>, texture_size: vec2<i32>) -> vec2<i32> {
-    let wrap_mode = r_tex_flags[0] >> 1u;
+/// Map one texel coordinate to a valid texel according to the given wrap mode.
+fn wrap_texel_axis(coord: i32, size: i32, wrap_mode: u32) -> i32 {
     if wrap_mode == WRAP_MODE_REPEAT {
-        return ((coord % texture_size) + texture_size) % texture_size;
+        return ((coord % size) + size) % size;
     } else if wrap_mode == WRAP_MODE_MIRRORED_REPEAT {
-        let period = 2 * texture_size;
+        let period = 2 * size;
         let phase = ((coord % period) + period) % period;
-        return min(phase, period - vec2<i32>(1, 1) - phase);
+        return min(phase, period - 1 - phase);
     } else {
         // WRAP_MODE_CLAMP_TO_EDGE
-        return clamp(coord, vec2<i32>(0, 0), texture_size - vec2<i32>(1, 1));
+        return clamp(coord, 0, size - 1);
     }
 }
 
+/// Map a texel coordinate to a valid texel according to the texture's wrap modes.
+fn wrap_texel_coord(coord: vec2<i32>, texture_size: vec2<i32>) -> vec2<i32> {
+    let flags = r_tex_flags[0];
+    let wrap_u = (flags >> WRAP_U_SHIFT) & WRAP_MODE_MASK;
+    let wrap_v = (flags >> WRAP_V_SHIFT) & WRAP_MODE_MASK;
+    return vec2<i32>(
+        wrap_texel_axis(coord.x, texture_size.x, wrap_u),
+        wrap_texel_axis(coord.y, texture_size.y, wrap_v),
+    );
+}
 
 fn sample_texture(in: VertexOutput) -> vec4<f32> {
     if r_locals.predictable_texture_filtering == 0 {

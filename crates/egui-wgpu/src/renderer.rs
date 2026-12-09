@@ -820,8 +820,9 @@ impl Renderer {
                     },
                     wgpu::BindGroupEntry {
                         binding: 2,
-                        resource: self.texture_flag_buffers[texture_flags(nearest, wrap_mode)]
-                            .as_entire_binding(),
+                        resource: self.texture_flag_buffers
+                            [texture_flags(nearest, wrap_mode, wrap_mode)]
+                        .as_entire_binding(),
                     },
                 ],
             })
@@ -926,7 +927,8 @@ impl Renderer {
         profiling::function_scope!();
 
         let nearest = sampler_descriptor.mag_filter == wgpu::FilterMode::Nearest;
-        let wrap_mode = address_mode_wrap_flag(sampler_descriptor.address_mode_u);
+        let wrap_u = address_mode_wrap_flag(sampler_descriptor.address_mode_u);
+        let wrap_v = address_mode_wrap_flag(sampler_descriptor.address_mode_v);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             compare: None,
             ..sampler_descriptor
@@ -946,7 +948,7 @@ impl Renderer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
-                    resource: self.texture_flag_buffers[texture_flags(nearest, wrap_mode)]
+                    resource: self.texture_flag_buffers[texture_flags(nearest, wrap_u, wrap_v)]
                         .as_entire_binding(),
                 },
             ],
@@ -989,7 +991,8 @@ impl Renderer {
             .expect("Tried to update a texture that has not been allocated yet.");
 
         let nearest = sampler_descriptor.mag_filter == wgpu::FilterMode::Nearest;
-        let wrap_mode = address_mode_wrap_flag(sampler_descriptor.address_mode_u);
+        let wrap_u = address_mode_wrap_flag(sampler_descriptor.address_mode_u);
+        let wrap_v = address_mode_wrap_flag(sampler_descriptor.address_mode_v);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             compare: None,
             ..sampler_descriptor
@@ -1009,7 +1012,7 @@ impl Renderer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
-                    resource: self.texture_flag_buffers[texture_flags(nearest, wrap_mode)]
+                    resource: self.texture_flag_buffers[texture_flags(nearest, wrap_u, wrap_v)]
                         .as_entire_binding(),
                 },
             ],
@@ -1196,15 +1199,24 @@ impl Renderer {
 /// Must match `TEX_FLAG_NEAREST` in `egui.wgsl`.
 const TEX_FLAG_NEAREST: u32 = 1;
 
-/// Wrap modes, stored in bits 1+ of the texture flags.
+/// Wrap modes, stored in two bits per axis of the texture flags.
 ///
 /// Must match the `WRAP_MODE_*` constants in `egui.wgsl`.
 const WRAP_MODE_CLAMP_TO_EDGE: u32 = 0;
 const WRAP_MODE_REPEAT: u32 = 1;
 const WRAP_MODE_MIRRORED_REPEAT: u32 = 2;
 
+/// Where the u wrap mode is stored in the texture flags.
+const WRAP_U_SHIFT: u32 = 1;
+
+/// Where the v wrap mode is stored in the texture flags.
+const WRAP_V_SHIFT: u32 = 3;
+
 /// Number of distinct values [`texture_flags`] can return.
-const NUM_TEXTURE_FLAGS: usize = 6;
+///
+/// The flags are `nearest | (u << 1) | (v << 3)` with `u, v` in `0..=2`, so the
+/// largest value is `1 | 4 | 16 == 21`.
+const NUM_TEXTURE_FLAGS: usize = 22;
 
 fn wrap_mode_flag(wrap_mode: epaint::textures::TextureWrapMode) -> u32 {
     match wrap_mode {
@@ -1228,10 +1240,10 @@ fn address_mode_wrap_flag(address_mode: wgpu::AddressMode) -> u32 {
 /// read by the shader when `predictable_texture_filtering` is on.
 ///
 /// Bit 0: [`TEX_FLAG_NEAREST`].
-/// Bits 1+: one of the `WRAP_MODE_*` constants.
-fn texture_flags(nearest: bool, wrap_mode: u32) -> usize {
+/// Bits 1-2: the u wrap mode, bits 3-4: the v wrap mode (one of the `WRAP_MODE_*` constants).
+fn texture_flags(nearest: bool, wrap_u: u32, wrap_v: u32) -> usize {
     let nearest = if nearest { TEX_FLAG_NEAREST } else { 0 };
-    (nearest | (wrap_mode << 1)) as usize
+    (nearest | (wrap_u << WRAP_U_SHIFT) | (wrap_v << WRAP_V_SHIFT)) as usize
 }
 
 fn create_sampler(
@@ -1335,3 +1347,53 @@ const _: () = {
     const fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<Renderer>();
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every sampler state must get its own flag buffer, within the allocated range.
+    #[test]
+    fn texture_flags_are_distinct_and_in_range() {
+        let modes = [
+            WRAP_MODE_CLAMP_TO_EDGE,
+            WRAP_MODE_REPEAT,
+            WRAP_MODE_MIRRORED_REPEAT,
+        ];
+        let mut seen = std::collections::BTreeSet::new();
+        for nearest in [false, true] {
+            for wrap_u in modes {
+                for wrap_v in modes {
+                    let flags = texture_flags(nearest, wrap_u, wrap_v);
+                    assert!(flags < NUM_TEXTURE_FLAGS, "{flags} out of range");
+                    assert!(
+                        seen.insert(flags),
+                        "duplicate flags {flags} for nearest={nearest} u={wrap_u} v={wrap_v}"
+                    );
+                }
+            }
+        }
+        assert_eq!(seen.len(), 2 * modes.len() * modes.len());
+    }
+
+    /// wgpu address modes must map onto the shader wrap modes.
+    #[test]
+    fn address_modes_map_to_wrap_modes() {
+        assert_eq!(
+            address_mode_wrap_flag(wgpu::AddressMode::ClampToEdge),
+            WRAP_MODE_CLAMP_TO_EDGE
+        );
+        assert_eq!(
+            address_mode_wrap_flag(wgpu::AddressMode::ClampToBorder),
+            WRAP_MODE_CLAMP_TO_EDGE
+        );
+        assert_eq!(
+            address_mode_wrap_flag(wgpu::AddressMode::Repeat),
+            WRAP_MODE_REPEAT
+        );
+        assert_eq!(
+            address_mode_wrap_flag(wgpu::AddressMode::MirrorRepeat),
+            WRAP_MODE_MIRRORED_REPEAT
+        );
+    }
+}
