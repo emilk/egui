@@ -1937,9 +1937,9 @@ impl Tessellator {
             StrokeKind::Middle => 0.5 * stroke.width,
             StrokeKind::Outside => 0.0,
         };
-        let shrink = |y: Rangef| {
-            let center = y.center();
-            let width = (y.span() - 2.0 * inset).at_least(0.0);
+        let shrink = |range: Rangef| {
+            let center = range.center();
+            let width = (range.span() - 2.0 * inset).at_least(0.0);
             Rangef::new(center - 0.5 * width, center + 0.5 * width)
         };
 
@@ -1947,20 +1947,20 @@ impl Tessellator {
 
         for run in BandRuns::new(points) {
             let num_samples = run.len();
+            // Shrink in both directions, so that the stroke kind applies to the end
+            // caps as well as to the long edges:
+            let x_range = shrink(Rangef::new(run[0].x, run[num_samples - 1].x));
 
             // A clockwise outline of the run: the lower boundary,
             // then the upper boundary backwards.
             self.scratchpad_points.clear();
             self.scratchpad_points.reserve(2 * num_samples);
-            self.scratchpad_points.extend(
-                run.iter()
-                    .map(|point| rotate_band_point(rotation, point.x, shrink(point.y).min)),
-            );
-            self.scratchpad_points.extend(
-                run.iter()
-                    .rev()
-                    .map(|point| rotate_band_point(rotation, point.x, shrink(point.y).max)),
-            );
+            self.scratchpad_points.extend(run.iter().map(|point| {
+                rotate_band_point(rotation, x_range.clamp(point.x), shrink(point.y).min)
+            }));
+            self.scratchpad_points.extend(run.iter().rev().map(|point| {
+                rotate_band_point(rotation, x_range.clamp(point.x), shrink(point.y).max)
+            }));
 
             self.scratchpad_path.clear();
             self.scratchpad_path.add_line_loop(&self.scratchpad_points);
@@ -2954,11 +2954,15 @@ fn tessellate_band_stroke_kind() {
     }
 
     assert_eq!(
-        tessellate(StrokeKind::Inside).calc_bounds().y_range(),
-        0.0..=10.0
+        tessellate(StrokeKind::Inside).calc_bounds(),
+        Rect::from_min_max(pos2(0.0, 0.0), pos2(10.0, 10.0))
     );
     assert_eq!(
-        tessellate(StrokeKind::Outside).calc_bounds().y_range(),
-        -2.0..=12.0
+        tessellate(StrokeKind::Middle).calc_bounds(),
+        Rect::from_min_max(pos2(-1.0, -1.0), pos2(11.0, 11.0))
+    );
+    assert_eq!(
+        tessellate(StrokeKind::Outside).calc_bounds(),
+        Rect::from_min_max(pos2(-2.0, -2.0), pos2(12.0, 12.0))
     );
 }
