@@ -164,6 +164,9 @@ where
     pub fn add_undo(&mut self, current_state: &State) {
         if self.undos.back() != Some(current_state) {
             self.undos.push_back(current_state.clone());
+
+            // A new undo point means the state changed, so any redo history is now stale.
+            self.redos.clear();
         }
         while self.undos.len() > self.settings.max_undos {
             self.undos.pop_front();
@@ -217,5 +220,31 @@ where
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn add_undo_clears_redo_stack() {
+        let mut undoer = Undoer::default();
+        undoer.add_undo(&1);
+        undoer.add_undo(&2);
+
+        assert_eq!(undoer.undo(&2), Some(&1));
+        assert!(undoer.has_redo(&1));
+
+        // Adding an undo point for a new state invalidates the redo stack:
+        undoer.add_undo(&3);
+        assert!(!undoer.has_redo(&3));
+        assert_eq!(undoer.redo(&3), None);
+
+        // ...but re-adding the current state is a no-op that keeps the redo stack:
+        assert_eq!(undoer.undo(&3), Some(&1));
+        assert!(undoer.has_redo(&1));
+        undoer.add_undo(&1);
+        assert!(undoer.has_redo(&1));
     }
 }
