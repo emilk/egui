@@ -10,7 +10,7 @@ fn button_id(ui: &mut Ui) -> egui::Id {
                 id = Some(ui.add(egui::Button::new("button")).id);
             });
         });
-    id.unwrap()
+    id.expect("the strip cell should have added the button")
 }
 
 #[test]
