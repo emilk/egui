@@ -85,7 +85,6 @@ impl Mesh {
     pub fn clear(&mut self) {
         self.indices.clear();
         self.vertices.clear();
-        self.vertices = Default::default();
     }
 
     /// Returns the amount of memory used by the vertices and indices.
@@ -355,5 +354,34 @@ impl Mesh16 {
         } else {
             false
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clear_keeps_the_allocated_memory() {
+        let mut mesh = Mesh::with_texture(TextureId::Managed(7));
+        mesh.add_rect_with_uv(
+            Rect::from_min_size(Pos2::ZERO, emath::vec2(10.0, 10.0)),
+            Rect::from_min_max(Pos2::ZERO, emath::pos2(1.0, 1.0)),
+            Color32::WHITE,
+        );
+        let vertex_capacity = mesh.vertices.capacity();
+        let index_capacity = mesh.indices.capacity();
+        assert!(vertex_capacity > 0);
+        assert!(index_capacity > 0);
+
+        mesh.clear();
+
+        assert!(mesh.is_empty());
+        assert_eq!(
+            mesh.vertices.capacity(),
+            vertex_capacity,
+            "clear() is documented to not free memory"
+        );
+        assert_eq!(mesh.indices.capacity(), index_capacity);
     }
 }
