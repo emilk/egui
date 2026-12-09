@@ -189,7 +189,29 @@ impl Placer {
             frame_rect
         };
 
-        self.expand_to_include_rect(frame_rect); // e.g. for centered layouts: pretend we used whole frame
+        // `item_spacing` moves the cursor past the last widget, but that gap is
+        // not content. If the frame is empty along the main axis (e.g. from
+        // `Ui::allocate_space` with a zero height in a vertical layout), expanding
+        // `min_rect` to include it would make auto-sized containers grow by the
+        // item spacing on every frame. See https://github.com/emilk/egui/issues/5869
+        let main_axis_is_empty = if self.layout.is_horizontal() {
+            frame_rect.width() <= 0.0
+        } else {
+            frame_rect.height() <= 0.0
+        };
+        if main_axis_is_empty {
+            // Still grow in the other direction, so that e.g. a wide but
+            // zero-height allocation still widens the ui.
+            if self.layout.is_horizontal() {
+                self.region.expand_to_include_y(frame_rect.min.y);
+                self.region.expand_to_include_y(frame_rect.max.y);
+            } else {
+                self.region.expand_to_include_x(frame_rect.min.x);
+                self.region.expand_to_include_x(frame_rect.max.x);
+            }
+        } else {
+            self.expand_to_include_rect(frame_rect); // e.g. for centered layouts: pretend we used whole frame
+        }
 
         self.region.sanity_check();
     }
@@ -298,5 +320,35 @@ impl Placer {
             self.layout
                 .paint_text_at_cursor(painter, &self.region, stroke, text);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Align;
+
+    /// A zero-sized allocation at the end of an already filled region must not
+    /// grow `min_rect` by `item_spacing` (which made auto-sized containers grow
+    /// on every frame: <https://github.com/emilk/egui/issues/5869>).
+    #[test]
+    fn empty_frame_does_not_grow_min_rect() {
+        let max_rect = Rect::from_min_size(Pos2::ZERO, vec2(100.0, 100.0));
+        let item_spacing = vec2(4.0, 4.0);
+        let mut placer = Placer::new(max_rect, Layout::top_down(Align::Min));
+
+        // Fill the whole region:
+        let frame_rect = placer.next_space(max_rect.size(), item_spacing);
+        let widget_rect = placer.justify_and_align(frame_rect, max_rect.size());
+        placer.advance_after_rects(frame_rect, widget_rect, item_spacing);
+
+        let min_rect_before = placer.min_rect();
+
+        // Nothing left to allocate:
+        let frame_rect = placer.next_space(Vec2::ZERO, item_spacing);
+        let widget_rect = placer.justify_and_align(frame_rect, Vec2::ZERO);
+        placer.advance_after_rects(frame_rect, widget_rect, item_spacing);
+
+        assert_eq!(placer.min_rect(), min_rect_before);
     }
 }
