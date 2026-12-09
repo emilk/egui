@@ -177,7 +177,7 @@ fn arrow_navigation_outside_menus() {
         assert!(is_focused(&harness, to));
     }
     press(&mut harness, Key::Escape);
-    focus(&mut harness, "Menu");
+    assert!(is_focused(&harness, "Menu"));
     press(&mut harness, Key::ArrowDown);
     assert!(is_focused(&harness, "Other modal item"));
 
@@ -347,4 +347,46 @@ fn focused_layer(harness: &Harness<'_>) -> egui::LayerId {
         .read_response(id)
         .expect("the focused widget is still shown")
         .layer_id
+}
+
+#[test]
+fn closing_a_menu_with_the_keyboard_returns_focus_to_the_button() {
+    let mut harness = Harness::new_ui(|ui| {
+        ui.menu_button("Menu", |ui| {
+            if ui.button("Closes").clicked() {
+                ui.close();
+            }
+            ui.menu_button("Submenu", |ui| {
+                let _ = ui.button("Child");
+            });
+        });
+    });
+
+    // Escape returns focus to the button that opened the menu.
+    focus(&mut harness, "Menu");
+    press(&mut harness, Key::Enter);
+    press(&mut harness, Key::ArrowDown);
+    assert!(is_focused(&harness, "Closes"));
+    press(&mut harness, Key::Escape);
+    assert!(!is_shown(&harness, "Closes"));
+    assert!(is_focused(&harness, "Menu"));
+
+    // An entry that closes the menu returns focus to the button too.
+    press(&mut harness, Key::Enter);
+    press(&mut harness, Key::ArrowDown);
+    assert!(is_focused(&harness, "Closes"));
+    press(&mut harness, Key::Enter);
+    assert!(!is_shown(&harness, "Closes"));
+    assert!(is_focused(&harness, "Menu"));
+
+    // Escape in a submenu closes every menu and returns to the top-level button.
+    press(&mut harness, Key::Enter);
+    press(&mut harness, Key::ArrowDown);
+    press(&mut harness, Key::ArrowDown);
+    assert!(is_focused(&harness, "Submenu"));
+    press(&mut harness, Key::ArrowRight);
+    assert!(is_focused(&harness, "Child"));
+    press(&mut harness, Key::Escape);
+    assert!(!is_shown(&harness, "Child"));
+    assert!(is_focused(&harness, "Menu"));
 }

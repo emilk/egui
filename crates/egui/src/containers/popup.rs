@@ -692,13 +692,31 @@ impl<'a> Popup<'a> {
         // If a submenu is open, the CloseBehavior is handled there
         let is_any_submenu_open = !MenuState::is_deepest_open_sub_menu(&response.response.ctx, id);
 
-        let should_close = (!is_any_submenu_open && closed_by_click)
-            || ctx.input(|i| i.key_pressed(Key::Escape))
-            || response.response.should_close();
+        let closable_requested = response.response.should_close();
+        let escape_pressed = ctx.input(|i| i.key_pressed(Key::Escape));
+        let should_close =
+            (!is_any_submenu_open && closed_by_click) || escape_pressed || closable_requested;
 
         if should_close {
             response.response.set_close();
             ctx.data_mut(|d| d.remove::<bool>(press_started_while_open_id));
+
+            // Closing a menu with the keyboard should return focus to the widget that opened
+            // it, so keyboard users continue from the invoker instead of losing focus.
+            if kind == PopupKind::Menu
+                && !closed_by_click
+                && let Some(anchor_widget) = anchor_widget
+                && ctx.memory(|mem| mem.is_focusable(anchor_widget))
+                // Escape surrenders focus unless the focused widget keeps it (e.g. a text
+                // edit), in which case we must not steal it.
+                && (!escape_pressed
+                    || ctx.memory(|mem| {
+                        let focused = mem.focused();
+                        focused.is_none() || focused == Some(anchor_widget)
+                    }))
+            {
+                ctx.memory_mut(|mem| mem.request_focus_next_frame(anchor_widget));
+            }
         }
 
         match open_kind {

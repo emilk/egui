@@ -961,6 +961,12 @@ impl Memory {
         }
     }
 
+    /// Is this widget registered as focusable this frame?
+    pub(crate) fn is_focusable(&self, id: Id) -> bool {
+        self.focus()
+            .is_some_and(|focus| focus.focus_widgets_cache.contains_key(&id))
+    }
+
     /// How the keyboard focus got to the focused widget.
     ///
     /// Returns `None` if no widget has the focus.
