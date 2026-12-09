@@ -535,6 +535,11 @@ impl<'t> TextEdit<'t> {
             mut classes,
         } = self;
 
+        // A disabled widget must not accept input or advertise editing actions,
+        // even if it still has keyboard focus this pass (focus is released when a
+        // widget is disabled, but only after the widget has run):
+        let interactive = interactive && ui.is_enabled();
+
         let id = id.unwrap_or_else(|| {
             if let Some(id_salt) = id_salt {
                 ui.make_persistent_id(id_salt)
