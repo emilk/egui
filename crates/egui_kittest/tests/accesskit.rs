@@ -295,6 +295,24 @@ fn tooltip_text_names_an_unnamed_widget() {
     harness.get_by_role_and_label(Role::Button, "Play");
 }
 
+/// A modal dialog blocks the rest of the UI: assistive technologies must be
+/// able to find it by name and know that it is modal.
+#[test]
+fn modal_dialog_is_named_and_modal() {
+    let harness = Harness::new_ui(|ui| {
+        egui::Modal::new(egui::Id::unique("delete-dialog"))
+            .accessible_name("Delete object?")
+            .show(ui.ctx(), |ui| {
+                ui.label("Turnout W3 will be removed from the plan.");
+                let _ = ui.button("Delete");
+            });
+    });
+
+    let dialog = harness.get_by_role(Role::Dialog).accesskit_node();
+    assert_eq!(dialog.label().as_deref(), Some("Delete object?"));
+    assert!(dialog.is_modal(), "The dialog should be marked as modal");
+}
+
 fn accesskit_output_single_egui_frame(run_ui: impl FnMut(&mut Ui)) -> TreeUpdate {
     let ctx = Context::default();
     // Disable animations, so we do not need to wait for animations to end to see the result.
