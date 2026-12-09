@@ -66,12 +66,23 @@ pub struct ColorImage {
 }
 
 impl ColorImage {
+    /// Whether `resolution` describes exactly `len` values of `channels` bytes each.
+    ///
+    /// Uses checked arithmetic, so that absurd resolutions report a length
+    /// mismatch instead of panicking with an arithmetic overflow.
+    fn resolution_matches(resolution: [usize; 2], len: usize, channels: usize) -> bool {
+        resolution[0]
+            .checked_mul(resolution[1])
+            .and_then(|texels| texels.checked_mul(channels))
+            == Some(len)
+    }
+
     /// Create an image from the given pixels, row by row, from top to bottom.
     ///
     /// Panics if `resolution[0] * resolution[1] != pixels.len()`.
     pub fn new(resolution: [usize; 2], pixels: Vec<Color32>) -> Self {
         assert!(
-            resolution[0] * resolution[1] == pixels.len(),
+            Self::resolution_matches(resolution, pixels.len(), 1),
             "resolution: {resolution:?}, pixels.len(): {}",
             pixels.len()
         );
@@ -118,9 +129,8 @@ impl ColorImage {
     /// }
     /// ```
     pub fn from_rgba_unmultiplied(resolution: [usize; 2], rgba: &[u8]) -> Self {
-        assert_eq!(
-            resolution[0] * resolution[1] * 4,
-            rgba.len(),
+        assert!(
+            Self::resolution_matches(resolution, rgba.len(), 4),
             "resolution: {:?}, rgba.len(): {}",
             resolution,
             rgba.len()
@@ -133,9 +143,8 @@ impl ColorImage {
     }
 
     pub fn from_rgba_premultiplied(resolution: [usize; 2], rgba: &[u8]) -> Self {
-        assert_eq!(
-            resolution[0] * resolution[1] * 4,
-            rgba.len(),
+        assert!(
+            Self::resolution_matches(resolution, rgba.len(), 4),
             "resolution: {:?}, rgba.len(): {}",
             resolution,
             rgba.len()
@@ -151,9 +160,8 @@ impl ColorImage {
     ///
     /// Panics if `resolution[0] * resolution[1] != gray.len()`.
     pub fn from_gray(resolution: [usize; 2], gray: &[u8]) -> Self {
-        assert_eq!(
-            resolution[0] * resolution[1],
-            gray.len(),
+        assert!(
+            Self::resolution_matches(resolution, gray.len(), 1),
             "resolution: {:?}, gray.len(): {}",
             resolution,
             gray.len()
@@ -169,9 +177,8 @@ impl ColorImage {
     #[doc(alias = "from_grey_iter")]
     pub fn from_gray_iter(resolution: [usize; 2], gray_iter: impl Iterator<Item = u8>) -> Self {
         let pixels: Vec<_> = gray_iter.map(Color32::from_gray).collect();
-        assert_eq!(
-            resolution[0] * resolution[1],
-            pixels.len(),
+        assert!(
+            Self::resolution_matches(resolution, pixels.len(), 1),
             "resolution: {:?}, pixels.len(): {}",
             resolution,
             pixels.len()
@@ -198,9 +205,8 @@ impl ColorImage {
     ///
     /// Panics if `resolution[0] * resolution[1] * 3 != rgb.len()`.
     pub fn from_rgb(resolution: [usize; 2], rgb: &[u8]) -> Self {
-        assert_eq!(
-            resolution[0] * resolution[1] * 3,
-            rgb.len(),
+        assert!(
+            Self::resolution_matches(resolution, rgb.len(), 3),
             "resolution: {:?}, rgb.len(): {}",
             resolution,
             rgb.len()
@@ -548,5 +554,53 @@ impl ImageDelta {
     /// If `false`, this is a partial (sub-region) update.
     pub fn is_whole(&self) -> bool {
         self.pos.is_none()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn constructors_accept_matching_lengths() {
+        assert_eq!(
+            ColorImage::new([3, 2], vec![Color32::RED; 6]).resolution(),
+            [3, 2]
+        );
+        assert_eq!(
+            ColorImage::from_rgba_unmultiplied([2, 1], &[1, 2, 3, 4, 5, 6, 7, 8]).resolution(),
+            [2, 1]
+        );
+        assert_eq!(
+            ColorImage::from_rgba_premultiplied([2, 1], &[1, 2, 3, 4, 5, 6, 7, 8]).resolution(),
+            [2, 1]
+        );
+        assert_eq!(
+            ColorImage::from_rgb([2, 1], &[1, 2, 3, 4, 5, 6]).resolution(),
+            [2, 1]
+        );
+        assert_eq!(ColorImage::from_gray([2, 1], &[1, 2]).resolution(), [2, 1]);
+        assert_eq!(
+            ColorImage::from_gray_iter([2, 1], [1, 2].into_iter()).resolution(),
+            [2, 1]
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "resolution: [2, 3], pixels.len(): 5")]
+    fn new_rejects_mismatched_length() {
+        let _ = ColorImage::new([2, 3], vec![Color32::RED; 5]);
+    }
+
+    #[test]
+    #[should_panic(expected = "resolution: [18446744073709551615, 2], pixels.len(): 0")]
+    fn new_does_not_overflow_on_huge_resolution() {
+        let _ = ColorImage::new([usize::MAX, 2], Vec::new());
+    }
+
+    #[test]
+    #[should_panic(expected = "resolution: [18446744073709551615, 2], rgba.len(): 0")]
+    fn from_rgba_unmultiplied_does_not_overflow_on_huge_resolution() {
+        let _ = ColorImage::from_rgba_unmultiplied([usize::MAX, 2], &[]);
     }
 }
