@@ -1483,9 +1483,12 @@ impl Galley {
 
     pub fn cursor_end_of_row(&self, cursor: &CCursor) -> CCursor {
         let layout_cursor = self.layout_from_cursor(*cursor);
+        let Some(row) = self.rows.get(layout_cursor.row) else {
+            return self.end();
+        };
         self.cursor_from_layout(LayoutCursor {
             row: layout_cursor.row,
-            column: self.rows[layout_cursor.row].char_count_excluding_newline(),
+            column: row.char_count_excluding_newline(),
         })
     }
 
@@ -1516,8 +1519,7 @@ impl Galley {
 
     pub fn cursor_end_of_paragraph(&self, cursor: &CCursor) -> CCursor {
         let mut layout_cursor = self.layout_from_cursor(*cursor);
-        loop {
-            let row = &self.rows[layout_cursor.row];
+        while let Some(row) = self.rows.get(layout_cursor.row) {
             if row.ends_with_newline || layout_cursor.row == self.rows.len() - 1 {
                 layout_cursor.column = row.char_count_excluding_newline();
                 break;

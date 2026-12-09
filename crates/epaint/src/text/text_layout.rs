@@ -2606,6 +2606,29 @@ mod tests {
         );
     }
 
+    /// A galley can have no rows at all: `Galley::concat` of nothing, or a job
+    /// elided by `TextWrapping::max_rows = 0` (documented as "no text will be outputted").
+    /// Its cursor helpers must not index into the empty row list.
+    #[test]
+    fn cursor_helpers_on_a_galley_with_no_rows() {
+        let concat = Galley::concat(Arc::new(LayoutJob::default()), &[], 1.0);
+        assert!(concat.rows.is_empty());
+
+        let mut fonts = test_fonts();
+        let mut job =
+            LayoutJob::simple("hello".to_owned(), FontId::default(), Color32::WHITE, 100.0);
+        job.wrap.max_rows = 0;
+        let elided = layout(&mut fonts, 1.0, job.into());
+        assert!(elided.rows.is_empty());
+        assert!(elided.elided);
+
+        for galley in [&concat, &elided] {
+            let cursor = CCursor::default();
+            assert_eq!(galley.cursor_end_of_row(&cursor).index, cursor.index);
+            assert_eq!(galley.cursor_end_of_paragraph(&cursor).index, cursor.index);
+        }
+    }
+
     #[test]
     #[cfg(feature = "default_fonts")]
     fn test_end_with_newline() {
