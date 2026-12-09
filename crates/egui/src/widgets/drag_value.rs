@@ -61,6 +61,12 @@ pub struct DragValue<'a> {
     classes: Classes,
     min_size: Option<Vec2>,
     clip_text: bool,
+    /// Whether the value is an integer, as given to [`Self::new`].
+    ///
+    /// Integers are shown without decimals, so the fractional `speed` used for
+    /// dragging would be rounded away when stepping with the arrow keys: they
+    /// step by a whole unit instead.
+    integral: bool,
 }
 
 impl<'a> DragValue<'a> {
@@ -73,7 +79,7 @@ impl<'a> DragValue<'a> {
     ///
     /// Integer types get a step of one, a speed of a quarter per point, and their full range.
     pub fn new<Num: emath::Numeric>(value: &'a mut Num) -> Self {
-        let slf = Self::from_get_set(move |v: Option<f64>| {
+        let mut slf = Self::from_get_set(move |v: Option<f64>| {
             if let Some(v) = v {
                 *value = Num::from_f64(v);
             }
@@ -81,6 +87,7 @@ impl<'a> DragValue<'a> {
         });
 
         if Num::INTEGRAL {
+            slf.integral = true;
             slf.max_decimals(0).range(Num::MIN..=Num::MAX).speed(0.25)
         } else {
             slf
@@ -101,6 +108,7 @@ impl<'a> DragValue<'a> {
             classes: Classes::default().with_class(Self::CLASS),
             min_size: None,
             clip_text: false,
+            integral: false,
         }
     }
 
@@ -416,6 +424,7 @@ impl Widget for DragValue<'_> {
             classes,
             min_size,
             clip_text,
+            integral,
         } = self;
         let ValueFormat {
             prefix,
@@ -510,7 +519,12 @@ impl Widget for DragValue<'_> {
         }
 
         if change != 0.0 {
-            value += speed * change;
+            // The value is rounded to the displayed decimals below, which would
+            // swallow a step smaller than one displayed unit. Integers are shown
+            // without decimals but drag at a quarter per point, so step them by
+            // at least a whole unit.
+            let step = if integral { speed.max(1.0) } else { speed };
+            value += step * change;
             value = emath::round_to_decimals(value, auto_decimals);
         }
 
