@@ -1,4 +1,4 @@
-use crate::{Layout, Painter, Pos2, Rect, Region, Vec2, grid, vec2};
+use crate::{Direction, Layout, Painter, Pos2, Rect, Region, Vec2, grid, vec2};
 use emath::GuiRounding as _;
 
 #[cfg(debug_assertions)]
@@ -235,23 +235,39 @@ impl Placer {
     /// You won't be able to shrink it below the current minimum size.
     pub(crate) fn set_max_width(&mut self, width: f32) {
         let rect = self.next_widget_space_ignore_wrap_justify(vec2(width, 0.0));
+        let main_dir = self.layout.main_dir;
         let region = &mut self.region;
         region.max_rect.min.x = rect.min.x;
         region.max_rect.max.x = rect.max.x;
         region.max_rect |= region.min_rect; // make sure we didn't shrink too much
 
-        // Clamp the cursor instead of moving it back to the start of the layout,
-        // so we don't overlap widgets that were already added.
-        region.cursor.min.x = region
-            .cursor
-            .min
-            .x
-            .clamp(region.max_rect.min.x, region.max_rect.max.x);
-        region.cursor.max.x = region
-            .cursor
-            .max
-            .x
-            .clamp(region.max_rect.min.x, region.max_rect.max.x);
+        // Clamp the edge of the cursor where the next widget goes, instead of
+        // moving it back to the start of the layout, so we don't overlap
+        // widgets that were already added. The other edges follow the new max
+        // rect, so a larger max width still grows the available space (the
+        // width is the cross axis of a vertical layout, e.g. in tooltips).
+        match main_dir {
+            Direction::LeftToRight => {
+                region.cursor.min.x = region
+                    .cursor
+                    .min
+                    .x
+                    .clamp(region.max_rect.min.x, region.max_rect.max.x);
+                region.cursor.max.x = region.max_rect.max.x;
+            }
+            Direction::RightToLeft => {
+                region.cursor.max.x = region
+                    .cursor
+                    .max
+                    .x
+                    .clamp(region.max_rect.min.x, region.max_rect.max.x);
+                region.cursor.min.x = region.max_rect.min.x;
+            }
+            Direction::TopDown | Direction::BottomUp => {
+                region.cursor.min.x = region.max_rect.min.x;
+                region.cursor.max.x = region.max_rect.max.x;
+            }
+        }
 
         region.sanity_check();
     }
@@ -260,23 +276,38 @@ impl Placer {
     /// You won't be able to shrink it below the current minimum size.
     pub(crate) fn set_max_height(&mut self, height: f32) {
         let rect = self.next_widget_space_ignore_wrap_justify(vec2(0.0, height));
+        let main_dir = self.layout.main_dir;
         let region = &mut self.region;
         region.max_rect.min.y = rect.min.y;
         region.max_rect.max.y = rect.max.y;
         region.max_rect |= region.min_rect; // make sure we didn't shrink too much
 
-        // Clamp the cursor instead of moving it back to the start of the layout,
-        // so we don't overlap widgets that were already added.
-        region.cursor.min.y = region
-            .cursor
-            .min
-            .y
-            .clamp(region.max_rect.min.y, region.max_rect.max.y);
-        region.cursor.max.y = region
-            .cursor
-            .max
-            .y
-            .clamp(region.max_rect.min.y, region.max_rect.max.y);
+        // Clamp the edge of the cursor where the next widget goes, instead of
+        // moving it back to the start of the layout, so we don't overlap
+        // widgets that were already added. The other edges follow the new max
+        // rect, so a larger max height still grows the available space.
+        match main_dir {
+            Direction::TopDown => {
+                region.cursor.min.y = region
+                    .cursor
+                    .min
+                    .y
+                    .clamp(region.max_rect.min.y, region.max_rect.max.y);
+                region.cursor.max.y = region.max_rect.max.y;
+            }
+            Direction::BottomUp => {
+                region.cursor.max.y = region
+                    .cursor
+                    .max
+                    .y
+                    .clamp(region.max_rect.min.y, region.max_rect.max.y);
+                region.cursor.min.y = region.max_rect.min.y;
+            }
+            Direction::LeftToRight | Direction::RightToLeft => {
+                region.cursor.min.y = region.max_rect.min.y;
+                region.cursor.max.y = region.max_rect.max.y;
+            }
+        }
 
         region.sanity_check();
     }

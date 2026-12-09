@@ -87,3 +87,49 @@ fn shrink_height_to_current_limits_the_next_widget() {
         });
     }
 }
+
+fn run_in_child_with_max_rect(layout: Layout, max_rect: Rect, add_contents: impl FnOnce(&mut Ui)) {
+    let ctx = Context::default();
+    let mut add_contents = Some(add_contents);
+    let mut output = ctx.run_ui(Default::default(), |ui| {
+        let mut child = ui.new_child(UiBuilder::new().max_rect(max_rect).layout(layout));
+        if let Some(add_contents) = add_contents.take() {
+            add_contents(&mut child);
+        }
+    });
+    output.textures_delta.clear();
+}
+
+/// Setting a larger max width must grow the available width, even when the
+/// width is on the cross axis (e.g. the width of a tooltip in a vertical layout).
+#[test]
+fn set_max_width_can_grow_the_available_width() {
+    for layout in [Layout::top_down(Align::Min), Layout::bottom_up(Align::Min)] {
+        run_in_child_with_max_rect(
+            layout,
+            Rect::from_min_size(pos2(0.0, 0.0), vec2(50.0, 50.0)),
+            |ui| {
+                ui.set_max_width(300.0);
+                assert_eq!(ui.available_width(), 300.0, "{layout:?}");
+            },
+        );
+    }
+}
+
+/// Same as [`set_max_width_can_grow_the_available_width`], but for heights.
+#[test]
+fn set_max_height_can_grow_the_available_height() {
+    for layout in [
+        Layout::left_to_right(Align::Min),
+        Layout::right_to_left(Align::Min),
+    ] {
+        run_in_child_with_max_rect(
+            layout,
+            Rect::from_min_size(pos2(0.0, 0.0), vec2(50.0, 50.0)),
+            |ui| {
+                ui.set_max_height(300.0);
+                assert_eq!(ui.available_height(), 300.0, "{layout:?}");
+            },
+        );
+    }
+}
