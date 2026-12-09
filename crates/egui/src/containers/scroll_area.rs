@@ -1145,7 +1145,9 @@ impl ScrollArea {
         let inner = crate::Frame::NONE
             .inner_margin(margin)
             .show(&mut prepared.content_ui, |ui| {
-                add_contents(ui, prepared.viewport)
+                // The viewport is relative to the content ui, but the contents are placed
+                // inside the margin, so shift it into the contents' coordinate system:
+                add_contents(ui, prepared.viewport.translate(-margin.left_top()))
             })
             .inner;
 
@@ -1808,5 +1810,33 @@ mod tests {
         };
         assert_eq!(state.clamped_offset(), Vec2::new(0.0, 100.0));
         assert_eq!(state.overscroll(), Vec2::new(-10.0, 50.0));
+    }
+
+    /// The viewport is in the coordinates of the contents, which live inside the
+    /// `content_margin`, so `show_rows` must not skip rows that are visible only
+    /// because the margin pushed them into view.
+    #[test]
+    fn show_rows_viewport_is_inside_content_margin() {
+        let margin = Margin::same(100);
+        let row_height = 20.0;
+        let offset = 150.0;
+        let mut row_range = None;
+
+        crate::__run_test_ui(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ScrollArea::vertical()
+                .max_height(100.0)
+                .content_margin(margin)
+                .vertical_scroll_offset(offset)
+                .show_rows(ui, row_height, 100, |_ui, range| {
+                    row_range = Some(range);
+                });
+        });
+
+        let row_range = row_range.expect("show_rows should call the closure");
+        // Row 2 spans 140..160 in content coordinates and is visible at offset 150:
+        let first_visible = ((offset - margin.topf()) / row_height).floor() as usize;
+        assert_eq!(first_visible, 2);
+        assert_eq!(row_range.start, first_visible);
     }
 }
