@@ -613,12 +613,7 @@ impl State {
             }
 
             WindowEvent::RotationGesture { delta, .. } => {
-                // Positive delta values indicate counterclockwise rotation
-                // Negative delta values indicate clockwise rotation
-                // This is opposite of egui's sign convention for angles
-                self.egui_input
-                    .events
-                    .push(egui::Event::Rotate(-delta.to_radians()));
+                self.on_rotation_gesture(*delta);
                 EventResponse {
                     repaint: true,
                     consumed: self.egui_ctx.egui_wants_pointer_input(),
@@ -1026,6 +1021,24 @@ impl State {
                     self.egui_input.events.push(egui::Event::PointerGone);
                 }
             }
+        }
+    }
+
+    /// Translate a rotation gesture into an [`egui::Event::Rotate`].
+    ///
+    /// `winit` reports the rotation in degrees, positive counterclockwise,
+    /// while egui measures rotation clockwise, so the delta is negated after
+    /// conversion to radians.
+    ///
+    /// A platform gesture recognizer can report a non-finite delta, and egui
+    /// has no use for one: it is added to [`egui::InputState::rotation`] for
+    /// the frame, and a widget that accumulates that angle would never recover
+    /// from a `NaN`. Only forward finite deltas.
+    fn on_rotation_gesture(&mut self, delta: f32) {
+        if delta.is_finite() {
+            self.egui_input
+                .events
+                .push(egui::Event::Rotate(-delta.to_radians()));
         }
     }
 
@@ -2697,5 +2710,66 @@ pub fn short_window_event_description(event: &winit::event::WindowEvent) -> &'st
         WindowEvent::ThemeChanged { .. } => "WindowEvent::ThemeChanged",
         WindowEvent::Occluded { .. } => "WindowEvent::Occluded",
         WindowEvent::PanGesture { .. } => "WindowEvent::PanGesture",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A display target without a usable display handle; the clipboard falls
+    /// back to the in-app clipboard, which is all these tests need.
+    struct NoDisplay;
+
+    impl HasDisplayHandle for NoDisplay {
+        fn display_handle(
+            &self,
+        ) -> Result<raw_window_handle::DisplayHandle<'_>, raw_window_handle::HandleError> {
+            Err(raw_window_handle::HandleError::Unavailable)
+        }
+    }
+
+    fn state() -> State {
+        State::new(
+            egui::Context::default(),
+            ViewportId::ROOT,
+            &NoDisplay,
+            None,
+            None,
+            None,
+        )
+    }
+
+    fn rotations(state: &State) -> Vec<f32> {
+        state
+            .egui_input()
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                egui::Event::Rotate(radians) => Some(*radians),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A non-finite rotation delta would poison `InputState::rotation` for the
+    /// rest of the frame, and the angle of any widget that accumulates it.
+    #[test]
+    fn rotation_gesture_is_only_emitted_for_a_finite_delta() {
+        let mut state = state();
+
+        state.on_rotation_gesture(f32::NAN);
+        state.on_rotation_gesture(f32::INFINITY);
+        state.on_rotation_gesture(f32::NEG_INFINITY);
+        assert_eq!(rotations(&state), Vec::<f32>::new());
+
+        // winit reports degrees, counterclockwise-positive; egui wants
+        // clockwise-positive radians.
+        state.on_rotation_gesture(90.0);
+        state.on_rotation_gesture(-45.0);
+        let rotations = rotations(&state);
+        assert_eq!(rotations.len(), 2);
+        assert!((rotations[0] + core::f32::consts::FRAC_PI_2).abs() < 1e-6);
+        assert!((rotations[1] - core::f32::consts::FRAC_PI_4).abs() < 1e-6);
     }
 }
