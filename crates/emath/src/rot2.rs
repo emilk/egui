@@ -70,10 +70,14 @@ impl Rot2 {
     #[must_use]
     #[inline]
     pub fn inverse(self) -> Self {
-        Self {
+        // `length_squared()` overflows for long rotors and underflows for short ones,
+        // so divide by the length twice instead:
+        let length = self.length();
+        let conjugate = Self {
             s: -self.s,
             c: self.c,
-        } / self.length_squared()
+        };
+        conjugate / length / length
     }
 
     #[must_use]
@@ -216,6 +220,27 @@ mod test {
             let undone = rot.inverse() * rot;
             assert!(undone.angle().abs() < 1e-5);
             assert!((undone.length() - 1.0).abs() < 1e-5,);
+        }
+    }
+
+    #[test]
+    fn test_inverse_of_extreme_lengths() {
+        // `length_squared()` overflows for long rotors and underflows for short ones,
+        // so `inverse()` must not be built on it.
+        for scale in [1e-30, 1e-22, 1e-20, 1.0, 3.0, 1e20, 1e30, f32::MAX] {
+            let rot = Rot2::from_angle(0.7) * scale;
+            let undone = rot * rot.inverse();
+
+            assert!(
+                (undone.length() - 1.0).abs() < 1e-5,
+                "scale {scale}: (rot * rot.inverse()).length() = {}",
+                undone.length()
+            );
+            assert!(
+                undone.angle().abs() < 1e-5,
+                "scale {scale}: (rot * rot.inverse()).angle() = {}",
+                undone.angle()
+            );
         }
     }
 }
