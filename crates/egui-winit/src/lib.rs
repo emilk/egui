@@ -602,10 +602,7 @@ impl State {
             },
 
             WindowEvent::PinchGesture { delta, .. } => {
-                // Positive delta values indicate magnification (zooming in).
-                // Negative delta values indicate shrinking (zooming out).
-                let zoom_factor = (*delta as f32).exp();
-                self.egui_input.events.push(egui::Event::Zoom(zoom_factor));
+                self.on_pinch_gesture(*delta);
                 EventResponse {
                     repaint: true,
                     consumed: self.egui_ctx.egui_wants_pointer_input(),
@@ -1085,6 +1082,24 @@ impl State {
                 source,
                 modifiers,
             });
+        }
+    }
+
+    /// Translate a pinch gesture into an [`egui::Event::Zoom`].
+    ///
+    /// `winit` documents that a pinch delta may be `NaN`, and a large negative
+    /// delta underflows the exponential to zero. Forwarding either would leave
+    /// [`egui::InputState::zoom_delta`] non-finite (or stuck at zero) for the
+    /// whole frame, and a widget that folds that factor into its own state -
+    /// the scene view, plots, the multitouch demo - would stay broken, because
+    /// every later factor is multiplied into it. So only forward a factor that
+    /// can actually be used as a zoom.
+    fn on_pinch_gesture(&mut self, delta: f64) {
+        // Positive delta values indicate magnification (zooming in).
+        // Negative delta values indicate shrinking (zooming out).
+        let zoom_factor = (delta as f32).exp();
+        if zoom_factor.is_finite() && zoom_factor > 0.0 {
+            self.egui_input.events.push(egui::Event::Zoom(zoom_factor));
         }
     }
 
@@ -2697,5 +2712,66 @@ pub fn short_window_event_description(event: &winit::event::WindowEvent) -> &'st
         WindowEvent::ThemeChanged { .. } => "WindowEvent::ThemeChanged",
         WindowEvent::Occluded { .. } => "WindowEvent::Occluded",
         WindowEvent::PanGesture { .. } => "WindowEvent::PanGesture",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A display target without a usable display handle; the clipboard falls
+    /// back to the in-app clipboard, which is all these tests need.
+    struct NoDisplay;
+
+    impl HasDisplayHandle for NoDisplay {
+        fn display_handle(
+            &self,
+        ) -> Result<raw_window_handle::DisplayHandle<'_>, raw_window_handle::HandleError> {
+            Err(raw_window_handle::HandleError::Unavailable)
+        }
+    }
+
+    fn state() -> State {
+        State::new(
+            egui::Context::default(),
+            ViewportId::ROOT,
+            &NoDisplay,
+            None,
+            None,
+            None,
+        )
+    }
+
+    fn zooms(state: &State) -> Vec<f32> {
+        state
+            .egui_input()
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                egui::Event::Zoom(zoom) => Some(*zoom),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// `winit` documents that the pinch delta may be `NaN`, and `exp` underflows
+    /// to zero for a very negative one. Either would poison `zoom_delta` for the
+    /// rest of the frame, and a widget that multiplies it into its own zoom
+    /// would never recover from a `NaN` or zero factor.
+    #[test]
+    fn pinch_zoom_is_only_emitted_for_a_usable_factor() {
+        let mut state = state();
+
+        state.on_pinch_gesture(f64::NAN);
+        state.on_pinch_gesture(f64::INFINITY);
+        state.on_pinch_gesture(-1000.0); // `exp` underflows to zero
+        assert_eq!(zooms(&state), Vec::<f32>::new());
+
+        state.on_pinch_gesture(0.0);
+        state.on_pinch_gesture(f64::from(0.5_f32.ln()));
+        let zooms = zooms(&state);
+        assert_eq!(zooms.len(), 2);
+        assert_eq!(zooms[0], 1.0);
+        assert!((zooms[1] - 0.5).abs() < 1e-5);
     }
 }
