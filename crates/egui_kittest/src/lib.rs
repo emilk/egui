@@ -395,20 +395,31 @@ impl<'a, State> Harness<'a, State> {
     /// Run a frame for each queued event (or a single frame if there are no events).
     /// This will call the app closure with each queued event and
     /// update the Harness.
+    ///
+    /// One step advances the clock by [`HarnessBuilder::with_step_dt`],
+    /// no matter how many events were queued.
     pub fn step(&mut self) {
         let events = core::mem::take(&mut *self.queued_events.lock());
         if events.is_empty() {
-            self.step_impl(false);
+            self.step_impl(false, self.step_dt);
+            return;
         }
+        // Each event gets a pass of its own, but together they are one step,
+        // so they advance the clock by `step_dt` in total.
+        // Giving every event the full `step_dt` would drift the press and release
+        // of a click apart, and two clicks would never land inside egui's
+        // double-click window (<https://github.com/emilk/egui/issues/8697>).
+        #[expect(clippy::cast_precision_loss)]
+        let dt = self.step_dt / events.len() as f32;
         for event in events {
             self.input.events.push(event);
-            self.step_impl(false);
+            self.step_impl(false, dt);
         }
     }
 
     /// Run a single step. This will not process any events.
-    fn step_impl(&mut self, sizing_pass: bool) {
-        self.input.predicted_dt = self.step_dt;
+    fn step_impl(&mut self, sizing_pass: bool, dt: f32) {
+        self.input.predicted_dt = dt;
 
         let mut output = self.ctx.run_ui(self.input.take(), |ui| {
             self.ui_output = self.app.run(ui, &mut self.state, sizing_pass);
@@ -454,7 +465,7 @@ impl<'a, State> Harness<'a, State> {
     /// [`Harness::new_ui`] / [`Harness::new_ui_state`] or
     /// [`HarnessBuilder::build_ui`] / [`HarnessBuilder::build_ui_state`].
     pub fn fit_contents(&mut self) {
-        self.step_impl(true);
+        self.step_impl(true, self.step_dt);
 
         // Calculate size including all content (main UI + popups + tooltips)
         if let Some(rect) = self.compute_total_rect_with_popups() {
