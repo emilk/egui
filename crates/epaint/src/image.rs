@@ -312,6 +312,12 @@ impl ColorImage {
             min_x <= max_x && min_y <= max_y,
             "Screenshot region is invalid: {region:?}"
         );
+        assert!(
+            max_x <= self.width() && max_y <= self.height(),
+            "Screenshot region {region:?} is outside the {}x{} image",
+            self.width(),
+            self.height()
+        );
         let width = max_x - min_x;
         let height = max_y - min_y;
         let mut output = Vec::with_capacity(width * height);
@@ -548,5 +554,40 @@ impl ImageDelta {
     /// If `false`, this is a partial (sub-region) update.
     pub fn is_whole(&self) -> bool {
         self.pos.is_none()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn region_crops_the_requested_pixels() {
+        let image = ColorImage::new([3, 2], (0..6_u8).map(Color32::from_gray).collect());
+        let region = image.region(
+            &emath::Rect::from_min_max(emath::pos2(1.0, 0.0), emath::pos2(3.0, 2.0)),
+            None,
+        );
+        assert_eq!(region.resolution(), [2, 2]);
+        assert_eq!(
+            region.pixels(),
+            &[
+                Color32::from_gray(1),
+                Color32::from_gray(2),
+                Color32::from_gray(4),
+                Color32::from_gray(5),
+            ]
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "is outside the")]
+    fn region_larger_than_the_image_panics() {
+        // Without the bounds check this silently read the first pixels of the next row.
+        let image = ColorImage::filled([3, 2], Color32::WHITE);
+        let _ = image.region(
+            &emath::Rect::from_min_max(emath::pos2(0.0, 0.0), emath::pos2(4.0, 1.0)),
+            None,
+        );
     }
 }
