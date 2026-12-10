@@ -1473,8 +1473,11 @@ fn events(
                     // pre-edit text must not be left behind as if it had been committed.
                     ImeEvent::Commit(commit_text) if commit_text == "\n" || commit_text == "\r" => {
                         if state.cursor_purpose.is_ime_composition() {
+                            state.cursor_purpose = TextEditCursorPurpose::Selection;
+                            let was_empty = cursor_range.is_empty();
                             let ccursor = clear_preedit_text(text, &cursor_range);
-                            Some(CursorMutation::Selection(CCursorRange::one(ccursor)))
+                            (!was_empty)
+                                .then_some(CursorMutation::Selection(CCursorRange::one(ccursor)))
                         } else {
                             None
                         }
