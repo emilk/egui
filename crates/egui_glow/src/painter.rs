@@ -671,15 +671,7 @@ impl Painter {
 
         let mut pixels = vec![0_u8; (w * h * 4) as usize];
         unsafe {
-            self.gl.read_pixels(
-                0,
-                0,
-                w as _,
-                h as _,
-                glow::RGBA,
-                glow::UNSIGNED_BYTE,
-                glow::PixelPackData::Slice(Some(&mut pixels)),
-            );
+            read_pixels_tightly_packed(&self.gl, self.is_webgl_1, [w, h], glow::RGBA, &mut pixels);
         }
         let mut flipped = Vec::with_capacity((w * h * 4) as usize);
         for row in pixels.chunks_exact((w * 4) as usize).rev() {
@@ -692,15 +684,7 @@ impl Painter {
         profiling::function_scope!();
         let mut pixels = vec![0_u8; (w * h * 3) as usize];
         unsafe {
-            self.gl.read_pixels(
-                0,
-                0,
-                w as _,
-                h as _,
-                glow::RGB,
-                glow::UNSIGNED_BYTE,
-                glow::PixelPackData::Slice(Some(&mut pixels)),
-            );
+            read_pixels_tightly_packed(&self.gl, self.is_webgl_1, [w, h], glow::RGB, &mut pixels);
         }
         pixels
     }
@@ -763,6 +747,56 @@ impl Drop for Painter {
             log::warn!(
                 "You forgot to call destroy() on the egui glow painter. Resources will leak!"
             );
+        }
+    }
+}
+
+/// Reads `w * h` pixels into a tightly packed `pixels` buffer.
+///
+/// `glReadPixels` otherwise honours the `PACK_ROW_LENGTH`/`PACK_SKIP_*` settings
+/// of the GL context, which is shared with the embedding application: they shift
+/// every row and can make the driver write outside `pixels`.
+unsafe fn read_pixels_tightly_packed(
+    gl: &glow::Context,
+    is_webgl_1: bool,
+    [w, h]: [u32; 2],
+    format: u32,
+    pixels: &mut [u8],
+) {
+    // WebGL 1 has no `PACK_ROW_LENGTH`/`PACK_SKIP_*`.
+    let pack_state = if is_webgl_1 {
+        None
+    } else {
+        unsafe {
+            let state = [
+                gl.get_parameter_i32(glow::PACK_ROW_LENGTH),
+                gl.get_parameter_i32(glow::PACK_SKIP_ROWS),
+                gl.get_parameter_i32(glow::PACK_SKIP_PIXELS),
+            ];
+            gl.pixel_store_i32(glow::PACK_ROW_LENGTH, 0);
+            gl.pixel_store_i32(glow::PACK_SKIP_ROWS, 0);
+            gl.pixel_store_i32(glow::PACK_SKIP_PIXELS, 0);
+            Some(state)
+        }
+    };
+
+    unsafe {
+        gl.read_pixels(
+            0,
+            0,
+            w as _,
+            h as _,
+            format,
+            glow::UNSIGNED_BYTE,
+            glow::PixelPackData::Slice(Some(pixels)),
+        );
+    }
+
+    if let Some([row_length, skip_rows, skip_pixels]) = pack_state {
+        unsafe {
+            gl.pixel_store_i32(glow::PACK_ROW_LENGTH, row_length);
+            gl.pixel_store_i32(glow::PACK_SKIP_ROWS, skip_rows);
+            gl.pixel_store_i32(glow::PACK_SKIP_PIXELS, skip_pixels);
         }
     }
 }
