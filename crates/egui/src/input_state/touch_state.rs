@@ -193,16 +193,22 @@ impl TouchState {
             // was no change for the current frame.
             let state_previous = state.previous.unwrap_or(state.current);
 
-            let zoom_delta = state.current.avg_distance / state_previous.avg_distance;
+            let zoom_delta = zoom_ratio(state.current.avg_distance, state_previous.avg_distance);
 
             let zoom_delta_2d = match state.pinch_type {
                 PinchType::Horizontal => Vec2::new(
-                    state.current.avg_abs_distance2.x / state_previous.avg_abs_distance2.x,
+                    zoom_ratio(
+                        state.current.avg_abs_distance2.x,
+                        state_previous.avg_abs_distance2.x,
+                    ),
                     1.0,
                 ),
                 PinchType::Vertical => Vec2::new(
                     1.0,
-                    state.current.avg_abs_distance2.y / state_previous.avg_abs_distance2.y,
+                    zoom_ratio(
+                        state.current.avg_abs_distance2.y,
+                        state_previous.avg_abs_distance2.y,
+                    ),
                 ),
                 PinchType::Proportional => Vec2::splat(zoom_delta),
             };
@@ -315,6 +321,18 @@ impl Debug for TouchState {
     }
 }
 
+/// The ratio between two distance measurements, used for zooming.
+///
+/// A zero previous distance gives no meaningful ratio (it would be `NaN` or
+/// infinite), so we report no change instead.
+fn zoom_ratio(current: f32, previous: f32) -> f32 {
+    if previous > 0.0 {
+        current / previous
+    } else {
+        1.0
+    }
+}
+
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Deserialize, serde::Serialize))]
 enum PinchType {
@@ -351,5 +369,91 @@ impl PinchType {
         } else {
             Self::Proportional
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::emath::pos2;
+
+    fn touch(id: u64, phase: TouchPhase, x: f32, y: f32) -> Event {
+        Event::Touch {
+            device_id: TouchDeviceId(0),
+            id: TouchId(id),
+            phase,
+            pos: pos2(x, y),
+            force: None,
+        }
+    }
+
+    fn begin_pass(state: &mut TouchState, events: Vec<Event>, pointer_pos: Pos2) {
+        let raw = RawInput {
+            events,
+            ..Default::default()
+        };
+        state.begin_pass(0.0, &raw, Some(pointer_pos));
+    }
+
+    #[test]
+    fn zoom_is_finite_when_touches_coincide() {
+        let mut state = TouchState::new(TouchDeviceId(0));
+        begin_pass(
+            &mut state,
+            vec![
+                touch(0, TouchPhase::Start, 10.0, 10.0),
+                touch(1, TouchPhase::Start, 10.0, 10.0),
+            ],
+            pos2(10.0, 10.0),
+        );
+
+        let info = state.info().expect("two touches should start a gesture");
+        assert!(
+            info.zoom_delta.is_finite(),
+            "zoom_delta is {} for coincident touches",
+            info.zoom_delta
+        );
+    }
+
+    #[test]
+    fn zoom_2d_is_finite_when_pinch_direction_changes() {
+        let mut state = TouchState::new(TouchDeviceId(0));
+
+        // A horizontal pinch starts the gesture…
+        begin_pass(
+            &mut state,
+            vec![
+                touch(0, TouchPhase::Start, 0.0, 10.0),
+                touch(1, TouchPhase::Start, 20.0, 10.0),
+            ],
+            pos2(10.0, 10.0),
+        );
+
+        // … then the fingers line up vertically, so their x-distance is zero …
+        begin_pass(
+            &mut state,
+            vec![
+                touch(0, TouchPhase::Move, 10.0, 0.0),
+                touch(1, TouchPhase::Move, 10.0, 20.0),
+            ],
+            pos2(10.0, 10.0),
+        );
+
+        // … and then they spread out horizontally again.
+        begin_pass(
+            &mut state,
+            vec![
+                touch(0, TouchPhase::Move, 0.0, 0.0),
+                touch(1, TouchPhase::Move, 20.0, 20.0),
+            ],
+            pos2(10.0, 10.0),
+        );
+
+        let info = state.info().expect("the gesture is still ongoing");
+        assert!(
+            info.zoom_delta_2d.x.is_finite() && info.zoom_delta_2d.y.is_finite(),
+            "zoom_delta_2d is {:?} after the pinch direction changed",
+            info.zoom_delta_2d
+        );
     }
 }
