@@ -688,21 +688,28 @@ impl Widget for DragValue<'_> {
 
         ui.ctx().accesskit_node_builder(response.id, |builder| {
             use accesskit::Action;
+            // A range may run high-to-low (as it may for a `Slider`), but
+            // `aria-valuemin` must still be the smaller end:
+            let (range_min, range_max) = if range.start() > range.end() {
+                (*range.end(), *range.start())
+            } else {
+                (*range.start(), *range.end())
+            };
             // If either end of the range is unbounded, it's better
             // to leave the corresponding AccessKit field set to None,
             // to allow for platform-specific default behavior.
-            if range.start().is_finite() {
-                builder.set_min_numeric_value(*range.start());
+            if range_min.is_finite() {
+                builder.set_min_numeric_value(range_min);
             }
-            if range.end().is_finite() {
-                builder.set_max_numeric_value(*range.end());
+            if range_max.is_finite() {
+                builder.set_max_numeric_value(range_max);
             }
             builder.set_numeric_value_step(speed);
             builder.add_action(Action::SetValue);
-            if value < *range.end() {
+            if value < range_max {
                 builder.add_action(Action::Increment);
             }
-            if value > *range.start() {
+            if value > range_min {
                 builder.add_action(Action::Decrement);
             }
             // The name field is set to the current value by the button,
