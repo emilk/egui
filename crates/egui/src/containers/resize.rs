@@ -361,6 +361,11 @@ impl Resize {
                 // Probably a window.
                 size[d] = state.last_content_size[d];
             }
+
+            // `min_size` promises a minimum for the final size, not just for the
+            // rect offered to the contents, so a content-sized dimension must not
+            // end up smaller than the requested minimum.
+            size[d] = size[d].at_least(self.min_size[d]);
         }
         ui.advance_cursor_after_rect(Rect::from_min_size(content_ui.min_rect().min, size));
 

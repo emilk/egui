@@ -711,6 +711,11 @@ impl Window<'_> {
             resize.default_size = (resize.default_size - frame_margin).at_least(Vec2::ZERO);
         }
 
+        // The resize interaction clamps the dragged rect against the same limits,
+        // so keep them before `resize` is moved into `Resize::show` below.
+        let resize_min_size = resize.min_size;
+        let resize_max_size = resize.max_size;
+
         let mut area_content_ui = area.content_ui(ctx);
 
         if is_open {
@@ -788,6 +793,8 @@ impl Window<'_> {
                     resize_interaction,
                     ctx,
                     margins,
+                    resize_min_size,
+                    resize_max_size,
                     area_layer_id,
                     &mut area,
                     resize_id,
@@ -987,15 +994,24 @@ impl ResizeInteraction {
     }
 }
 
+#[expect(clippy::too_many_arguments)] // window geometry: drag, limits, margins, area state
 fn resize_response(
     resize_interaction: ResizeInteraction,
     ctx: &Context,
     margins: Vec2,
+    min_size: Vec2,
+    max_size: Vec2,
     area_layer_id: LayerId,
     area: &mut area::Prepared,
     resize_id: Id,
 ) {
-    let Some(mut new_rect) = move_and_resize_window(ctx, resize_id, &resize_interaction) else {
+    let Some(mut new_rect) = move_and_resize_window(
+        ctx,
+        resize_id,
+        &resize_interaction,
+        min_size + margins,
+        max_size + margins,
+    ) else {
         return;
     };
 
@@ -1017,7 +1033,13 @@ fn resize_response(
 }
 
 /// Acts on outer rect (outside the stroke)
-fn move_and_resize_window(ctx: &Context, id: Id, interaction: &ResizeInteraction) -> Option<Rect> {
+fn move_and_resize_window(
+    ctx: &Context,
+    id: Id,
+    interaction: &ResizeInteraction,
+    min_size: Vec2,
+    max_size: Vec2,
+) -> Option<Rect> {
     // Used to prevent drift
     let rect_at_start_of_drag_id = id.with("window_rect_at_drag_start");
 
@@ -1053,6 +1075,28 @@ fn move_and_resize_window(ctx: &Context, id: Id, interaction: &ResizeInteraction
 
     // Return to having the rect outside the stroke:
     rect = rect.expand(interaction.window_frame.stroke.width * 0.5);
+
+    // Clamp the dragged size to the limits of the window, keeping the edge the
+    // user is not dragging fixed. Without this, dragging an edge across the
+    // opposite one inverts the rect, and the committed position is arbitrary
+    // (the window jumps or moves instead of resizing).
+    let max_size = max_size.max(min_size);
+    if interaction.left.drag || interaction.right.drag {
+        let width = rect.width().clamp(min_size.x, max_size.x);
+        if interaction.left.drag {
+            rect.min.x = rect.max.x - width;
+        } else {
+            rect.max.x = rect.min.x + width;
+        }
+    }
+    if interaction.top.drag || interaction.bottom.drag {
+        let height = rect.height().clamp(min_size.y, max_size.y);
+        if interaction.top.drag {
+            rect.min.y = rect.max.y - height;
+        } else {
+            rect.max.y = rect.min.y + height;
+        }
+    }
 
     Some(rect.round_ui())
 }
@@ -1572,18 +1616,159 @@ mod tests {
     }
 
     fn drag(ctx: &Context, from: Pos2, to: Pos2) {
+        drag_with(ctx, from, to, 2, |window| {
+            window.default_size([340.0, 420.0])
+        });
+    }
+
+    /// Press at `from`, drag to `to` in `steps` moves, and release,
+    /// showing `window` every frame.
+    fn drag_with(
+        ctx: &Context,
+        from: Pos2,
+        to: Pos2,
+        steps: usize,
+        window: impl Fn(Window<'static>) -> Window<'static> + Copy,
+    ) {
         let button = |pos, pressed| Event::PointerButton {
             pos,
             button: PointerButton::Primary,
             pressed,
             modifiers: Modifiers::NONE,
         };
-        run_frame(ctx, vec![Event::PointerMoved(from)]);
-        run_frame(ctx, vec![button(from, true)]);
-        run_frame(ctx, vec![Event::PointerMoved(from.lerp(to, 0.5))]);
-        run_frame(ctx, vec![Event::PointerMoved(to)]);
-        run_frame(ctx, vec![button(to, false)]);
-        run_frame(ctx, vec![]);
+        run_frame_with(ctx, vec![Event::PointerMoved(from)], window, 1);
+        run_frame_with(ctx, vec![button(from, true)], window, 1);
+        for step in 1..=steps {
+            let pos = from.lerp(to, step as f32 / steps as f32);
+            run_frame_with(ctx, vec![Event::PointerMoved(pos)], window, 1);
+        }
+        run_frame_with(ctx, vec![button(to, false)], window, 1);
+        run_frame_with(ctx, vec![], window, 1);
+    }
+
+    /// Dragging the left edge past the right edge must stop at the minimum
+    /// width and keep the right edge fixed, instead of inverting the rect and
+    /// throwing the window across the screen.
+    #[test]
+    fn dragging_left_edge_past_right_edge_keeps_right_edge() {
+        let ctx = Context::default();
+        let config = |window: Window<'static>| {
+            window
+                .default_pos([200.0, 120.0])
+                .default_width(300.0)
+                .min_size([220.0, 140.0])
+        };
+        for _ in 0..3 {
+            run_frame_with(&ctx, vec![], config, 1);
+        }
+        let before = run_frame_with(&ctx, vec![], config, 1);
+        assert_eq!(before.width(), 300.0);
+
+        let y = before.center().y;
+        drag_with(
+            &ctx,
+            pos2(before.left() + 0.5, y),
+            pos2(before.left() + 500.0, y),
+            10,
+            config,
+        );
+
+        let after = run_frame_with(&ctx, vec![], config, 1);
+        assert_eq!(
+            after.right(),
+            before.right(),
+            "the right edge must stay put"
+        );
+        assert_eq!(after.width(), 220.0, "the width must stop at the minimum");
+    }
+
+    /// Dragging the right edge outward past the maximum width must stop at the
+    /// maximum and keep the left edge fixed.
+    #[test]
+    fn dragging_right_edge_past_max_keeps_left_edge() {
+        let ctx = Context::default();
+        let config = |window: Window<'static>| {
+            window
+                .default_pos([200.0, 120.0])
+                .default_width(300.0)
+                .max_size([360.0, 260.0])
+        };
+        for _ in 0..3 {
+            run_frame_with(&ctx, vec![], config, 1);
+        }
+        let before = run_frame_with(&ctx, vec![], config, 1);
+        assert_eq!(before.width(), 300.0);
+
+        let y = before.center().y;
+        drag_with(
+            &ctx,
+            pos2(before.right() - 0.5, y),
+            pos2(before.right() + 500.0, y),
+            10,
+            config,
+        );
+
+        let after = run_frame_with(&ctx, vec![], config, 1);
+        assert_eq!(after.left(), before.left(), "the left edge must stay put");
+        assert_eq!(after.width(), 360.0, "the width must stop at the maximum");
+    }
+
+    /// Dragging the top edge of a scrollable window must keep the bottom edge
+    /// fixed and stop at the minimum height.
+    #[test]
+    fn dragging_top_edge_keeps_bottom_edge() {
+        let ctx = Context::default();
+        let config = |window: Window<'static>| {
+            window
+                .default_pos([200.0, 120.0])
+                .default_width(300.0)
+                .min_size([220.0, 140.0])
+                .vscroll(true)
+        };
+        for _ in 0..3 {
+            run_frame_with(&ctx, vec![], config, 1);
+        }
+        let before = run_frame_with(&ctx, vec![], config, 1);
+        assert_eq!(before.height(), 420.0);
+
+        let x = before.center().x;
+        drag_with(
+            &ctx,
+            pos2(x, before.top() + 0.5),
+            pos2(x, before.top() + 300.0),
+            10,
+            config,
+        );
+
+        let after = run_frame_with(&ctx, vec![], config, 1);
+        assert_eq!(
+            after.bottom(),
+            before.bottom(),
+            "the bottom edge must stay put"
+        );
+        assert_eq!(after.height(), 140.0, "the height must stop at the minimum");
+    }
+
+    /// `min_size` must apply to the final window size, also when the contents
+    /// are smaller than the minimum and there is no title bar to fill the width.
+    #[test]
+    fn window_without_title_bar_respects_min_size() {
+        let ctx = Context::default();
+        let config = |window: Window<'static>| {
+            window
+                .default_pos([200.0, 120.0])
+                .min_size([220.0, 140.0])
+                .title_bar(false)
+        };
+        for _ in 0..3 {
+            run_frame_with(&ctx, vec![], config, 1);
+        }
+        let rect = run_frame_with(&ctx, vec![], config, 1);
+        assert_eq!(
+            rect.size(),
+            vec2(220.0, 140.0),
+            "the window must be at least its minimum size"
+        );
     }
 
     /// `Window::current_pos` moves the window regardless of the drag mode.
