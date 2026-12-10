@@ -251,11 +251,12 @@ impl Color32 {
             // Common-case optimization.
             0 | 255 => self.to_array(),
             a => {
-                let factor = 255.0 / a as f32;
-                let r = fast_round(factor * r as f32);
-                let g = fast_round(factor * g as f32);
-                let b = fast_round(factor * b as f32);
-                [r, g, b, a]
+                // Unmultiply with integer arithmetic: doing it in `f32` rounds
+                // down when the exact value is a half, e.g. `255/14 * 7` is
+                // 127.5, but `f32` computes 127.49999, which rounds to 127.
+                let a32 = a as u32;
+                let unmultiply = |c: u8| ((c as u32 * 255 + a32 / 2) / a32).min(255) as u8;
+                [unmultiply(r), unmultiply(g), unmultiply(b), a]
             }
         }
     }
@@ -509,6 +510,21 @@ mod test {
             Color32::from(Rgba::from_rgba_unmultiplied(1.0, 0.0, 0.0, 0.5)),
             Color32::from_rgba_unmultiplied(255, 0, 0, 128)
         );
+    }
+
+    #[test]
+    fn unmultiply_alpha_is_exact() {
+        // `to_srgba_unmultiplied` must compute `round(c * 255 / a)`.
+        // Doing the unmultiply in `f32` rounds down when the exact value is a
+        // half, e.g. `a = 14, c = 7` gives 127.5, but `f32` computes 127.49999.
+        for a in 1..=255u8 {
+            for c in 0..=255u8 {
+                let expected = ((c as u32 * 255 + a as u32 / 2) / a as u32).min(255) as u8;
+                let got = Color32::from_rgba_premultiplied(c, 0, 0, a).to_srgba_unmultiplied();
+                assert_eq!(got[0], expected, "c = {c}, a = {a}");
+                assert_eq!(got[3], a, "alpha changed: c = {c}, a = {a}");
+            }
+        }
     }
 
     #[test]
