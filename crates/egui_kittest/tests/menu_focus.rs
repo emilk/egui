@@ -91,6 +91,34 @@ fn submenu_navigation() {
 }
 
 #[test]
+fn closing_a_submenu_by_hover_keeps_keyboard_focus() {
+    let mut harness = navigation_menu(false);
+    open_navigation_menu(&mut harness);
+
+    focus(&mut harness, "Second item");
+    press(&mut harness, Key::ArrowDown);
+    assert!(is_focused(&harness, "Submenu"));
+    assert!(is_shown(&harness, "First child"));
+
+    press(&mut harness, Key::ArrowRight);
+    assert!(is_focused(&harness, "First child"));
+
+    // Moving the pointer onto another entry of the parent menu closes the submenu.
+    // (The first hover only sets the pointer position, the second one moves it.)
+    harness.get_by_label("First item").hover();
+    harness.run();
+    harness.get_by_label("Last item").hover();
+    harness.run();
+    assert!(!is_shown(&harness, "First child"));
+
+    // The focused entry disappeared, but focus must not be lost: it returns to the
+    // submenu button, so the next arrow key continues after it.
+    assert!(is_focused(&harness, "Submenu"));
+    press(&mut harness, Key::ArrowDown);
+    assert!(is_focused(&harness, "Last item"));
+}
+
+#[test]
 fn menu_controls_keep_their_arrow_keys() {
     let mut harness = Harness::new_ui_state(
         |ui, (text, value)| {
