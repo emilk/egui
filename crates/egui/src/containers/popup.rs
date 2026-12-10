@@ -386,7 +386,9 @@ impl<'a> Popup<'a> {
     /// Set the gap between the anchor and the popup.
     #[inline]
     pub fn gap(mut self, gap: f32) -> Self {
-        self.gap = gap;
+        // A non-finite gap would put the popup at a non-finite position,
+        // which in turn produces a NaN widget rect:
+        self.gap = if gap.is_finite() { gap } else { 0.0 };
         self
     }
 
@@ -774,5 +776,33 @@ impl Popup<'_> {
     /// Get the position for this popup, if it is open.
     pub fn position_of_id(ctx: &Context, popup_id: Id) -> Option<Pos2> {
         ctx.memory(|mem| mem.popup_position(popup_id))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::RawInput;
+
+    /// A non-finite gap used to put the popup at a non-finite position,
+    /// which produced a NaN widget rect (and a panic in debug builds).
+    #[test]
+    fn non_finite_gap_does_not_panic() {
+        for gap in [f32::INFINITY, f32::NEG_INFINITY, f32::NAN] {
+            let ctx = Context::default();
+            for _ in 0..3 {
+                let output = ctx.run_ui(RawInput::default(), |ui| {
+                    let response = ui.button("anchor");
+                    let popup = Popup::from_response(&response)
+                        .open(true)
+                        .gap(gap)
+                        .show(|ui| {
+                            ui.label("popup");
+                        });
+                    assert!(popup.is_some(), "the popup should be shown");
+                });
+                output.drop_without_applying_deltas();
+            }
+        }
     }
 }
