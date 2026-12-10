@@ -1467,11 +1467,17 @@ fn events(
                     ImeEvent::Preedit {
                         text: composition_text,
                         ..
-                    }
-                    | ImeEvent::Commit(composition_text)
-                        if composition_text == "\n" || composition_text == "\r" =>
-                    {
-                        None
+                    } if composition_text == "\n" || composition_text == "\r" => None,
+                    // A newline commit is not inserted here: the newline is handled by
+                    // `Key::Enter`. But the commit still ends the composition, so the
+                    // pre-edit text must not be left behind as if it had been committed.
+                    ImeEvent::Commit(commit_text) if commit_text == "\n" || commit_text == "\r" => {
+                        if state.cursor_purpose.is_ime_composition() {
+                            let ccursor = clear_preedit_text(text, &cursor_range);
+                            Some(CursorMutation::Selection(CCursorRange::one(ccursor)))
+                        } else {
+                            None
+                        }
                     }
                     ImeEvent::Preedit {
                         text: preedit_text,
