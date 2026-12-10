@@ -68,12 +68,18 @@ impl WidgetRect {
             enabled,
             visible,
         } = self;
+        let rect = transform * rect;
+        let interact_rect = transform * interact_rect;
         Self {
             id,
             parent_id,
             layer_id,
-            rect: transform * rect,
-            interact_rect: transform * interact_rect,
+            // A layer transform may mirror its layer (negative scaling is valid,
+            // see [`emath::TSTransform::is_valid`]), which swaps the corners.
+            // Normalize so the rects stay valid regions: hit-testing discards
+            // non-positive rectangles.
+            rect: Rect::from_two_pos(rect.min, rect.max),
+            interact_rect: Rect::from_two_pos(interact_rect.min, interact_rect.max),
             sense,
             enabled,
             visible,
@@ -250,5 +256,62 @@ impl WidgetRects {
 
     pub fn info(&self, id: Id) -> Option<&WidgetInfo> {
         self.infos.get(&id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Context, Event, Pos2, RawInput, vec2};
+    use emath::TSTransform;
+
+    fn empty_input() -> RawInput {
+        RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(200.0, 200.0))),
+            ..Default::default()
+        }
+    }
+
+    /// A layer transform may mirror its layer: negative scaling is valid (see
+    /// [`emath::TSTransform::is_valid`]). Mirroring swaps the corners of every
+    /// widget rect, and hit-testing discards non-positive rectangles, so an
+    /// un-normalized transform makes everything in a mirrored layer
+    /// non-interactive.
+    #[test]
+    fn mirrored_layer_widgets_are_still_hoverable() {
+        let ctx = Context::default();
+        let mut button_center = Pos2::ZERO;
+
+        let mut output = ctx.run_ui(empty_input(), |ui| {
+            button_center = ui.button("mirror me").rect.center();
+        });
+        output.textures_delta.clear();
+
+        let layer_id = LayerId::background();
+        ctx.set_transform_layer(
+            layer_id,
+            TSTransform::new(button_center.to_vec2() * 2.0, -1.0),
+        );
+
+        let mut hovered = false;
+        let mut contains_pointer = false;
+        let mut output = ctx.run_ui(
+            RawInput {
+                events: vec![Event::PointerMoved(button_center)],
+                ..empty_input()
+            },
+            |ui| {
+                let response = ui.button("mirror me");
+                hovered = response.hovered();
+                contains_pointer = response.contains_pointer();
+            },
+        );
+        output.textures_delta.clear();
+
+        assert!(
+            hovered,
+            "a widget in a mirrored layer should still be hoverable \
+             (button center {button_center:?}, contains_pointer: {contains_pointer})"
+        );
     }
 }
