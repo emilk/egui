@@ -142,17 +142,34 @@ impl Sizing {
             0.0
         } else {
             let mut remainder_length = length - sum_non_remainder;
-            let avg_remainder_length = 0.0f32.max(remainder_length / num_remainders as f32).floor();
-            for &size in &self.sizes {
-                if let Size::Remainder { range } = size
-                    && avg_remainder_length < range.min
-                {
-                    remainder_length -= range.min;
-                    num_remainders -= 1;
+
+            // A remainder whose minimum does not fit in the equal share is pinned to its
+            // minimum, and the rest share what is left. Pinning one lowers the share of the
+            // others, which can push another below its minimum, so repeat until it settles:
+            // otherwise the lengths add up to more than `length` even when all minimums fit.
+            let mut is_pinned = vec![false; self.sizes.len()];
+            let mut num_unpinned = num_remainders;
+            loop {
+                let share = 0.0f32.max(remainder_length / num_unpinned as f32).floor();
+                let mut newly_pinned = false;
+                for (index, &size) in self.sizes.iter().enumerate() {
+                    if !is_pinned[index]
+                        && let Size::Remainder { range } = size
+                        && share < range.min
+                    {
+                        is_pinned[index] = true;
+                        remainder_length -= range.min;
+                        num_unpinned -= 1;
+                        newly_pinned = true;
+                    }
+                }
+                if !newly_pinned || num_unpinned == 0 {
+                    break;
                 }
             }
-            if num_remainders > 0 {
-                0.0f32.max(remainder_length / num_remainders as f32)
+
+            if num_unpinned > 0 {
+                0.0f32.max(remainder_length / num_unpinned as f32)
             } else {
                 0.0
             }
@@ -195,4 +212,26 @@ fn test_sizing() {
     assert_eq!(sizing.to_lengths(30.0, 0.0), vec![15.0, 10.0]);
     assert_eq!(sizing.to_lengths(20.0, 0.0), vec![10.0, 10.0]);
     assert_eq!(sizing.to_lengths(10.0, 0.0), vec![10.0, 10.0]);
+
+    // Pinning a remainder to its minimum lowers the share of the others,
+    // which can push another below its minimum. All minimums still fit here,
+    // so the lengths must add up to the available length:
+    let sizing: Sizing = vec![
+        Size::remainder().at_least(30.0),
+        Size::remainder().at_least(30.0),
+        Size::remainder().at_least(24.0),
+        Size::remainder(),
+    ]
+    .into();
+    assert_eq!(sizing.to_lengths(100.0, 0.0), vec![30.0, 30.0, 24.0, 16.0]);
+
+    // The same with spacing between the cells:
+    let sizing: Sizing = vec![
+        Size::remainder().at_least(30.0),
+        Size::remainder().at_least(30.0),
+        Size::remainder().at_least(20.0),
+        Size::remainder(),
+    ]
+    .into();
+    assert_eq!(sizing.to_lengths(120.0, 10.0), vec![30.0, 30.0, 20.0, 10.0]);
 }
