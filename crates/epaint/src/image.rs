@@ -83,8 +83,13 @@ impl ColorImage {
     }
 
     /// Create an image filled with the given color.
+    ///
+    /// Panics if `resolution[0] * resolution[1]` overflows `usize`.
     pub fn filled(resolution: [usize; 2], color: Color32) -> Self {
-        Self::new(resolution, vec![color; resolution[0] * resolution[1]])
+        let texels = resolution[0].checked_mul(resolution[1]).unwrap_or_else(|| {
+            panic!("resolution: {resolution:?} is too large (texel count overflows usize)")
+        });
+        Self::new(resolution, vec![color; texels])
     }
 
     /// Create a [`ColorImage`] from flat un-multiplied RGBA data.
@@ -548,5 +553,25 @@ impl ImageDelta {
     /// If `false`, this is a partial (sub-region) update.
     pub fn is_whole(&self) -> bool {
         self.pos.is_none()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filled_matching_resolution() {
+        let image = ColorImage::filled([3, 2], Color32::RED);
+        assert_eq!(image.resolution(), [3, 2]);
+        assert_eq!(image.pixels(), &[Color32::RED; 6]);
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "resolution: [18446744073709551615, 2] is too large (texel count overflows usize)"
+    )]
+    fn filled_does_not_overflow_on_huge_resolution() {
+        let _ = ColorImage::filled([usize::MAX, 2], Color32::RED);
     }
 }
