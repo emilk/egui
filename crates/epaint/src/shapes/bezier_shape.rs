@@ -1,6 +1,6 @@
 use core::ops::Range;
 
-use crate::{Color32, PathShape, PathStroke, Shape};
+use crate::{Color32, PathShape, PathStroke, Shape, StrokeKind};
 use emath::{Pos2, Rect, RectTransform, fast_midpoint};
 
 // ----------------------------------------------------------------------------
@@ -78,7 +78,8 @@ impl CubicBezierShape {
         if self.fill == Color32::TRANSPARENT && self.stroke.is_empty() {
             Rect::NOTHING
         } else {
-            self.logical_bounding_rect().expand(self.stroke.width * 0.5)
+            self.logical_bounding_rect()
+                .expand(stroke_reach(&self.stroke))
         }
     }
 
@@ -393,7 +394,8 @@ impl QuadraticBezierShape {
         if self.fill == Color32::TRANSPARENT && self.stroke.is_empty() {
             Rect::NOTHING
         } else {
-            self.logical_bounding_rect().expand(self.stroke.width * 0.5)
+            self.logical_bounding_rect()
+                .expand(stroke_reach(&self.stroke))
         }
     }
 
@@ -718,11 +720,74 @@ fn cubic_for_each_local_extremum<F: FnMut(f32)>(p0: f32, p1: f32, p2: f32, p3: f
     }
 }
 
+/// How far a stroke can reach from the curve.
+///
+/// The tessellator offsets an inside or outside stroke by half a stroke
+/// width before drawing the stroke around it, so either can reach a full
+/// stroke width from the curve. Which side it lands on depends on the
+/// direction of the path normal, which for an open curve is not the
+/// visually enclosed side.
+fn stroke_reach(stroke: &PathStroke) -> f32 {
+    match stroke.kind {
+        StrokeKind::Inside | StrokeKind::Outside => stroke.width,
+        StrokeKind::Middle => stroke.width * 0.5,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use emath::pos2;
 
     use super::*;
+    use crate::{Mesh, TessellationOptions, Tessellator};
+
+    fn assert_painted_inside_bounds(shape: Shape, tessellator: &mut Tessellator) {
+        let declared = shape.visual_bounding_rect();
+        let mut mesh = Mesh::default();
+        tessellator.tessellate_shape(shape, &mut mesh);
+        let painted = mesh.calc_bounds();
+        // The flattened curve is a polyline, so miter joins can poke a hair
+        // outside the exact curve bounds; the stroke reach is what we test here.
+        assert!(
+            declared.expand(0.05).contains_rect(painted),
+            "painted mesh {painted:?} escapes visual bounds {declared:?}"
+        );
+    }
+
+    #[test]
+    fn inside_and_outside_strokes_are_inside_visual_bounds() {
+        // Pure geometry: no anti-aliasing feather and no pixel snapping.
+        let options = TessellationOptions {
+            feathering: false,
+            round_line_segments_to_pixels: false,
+            coarse_tessellation_culling: false,
+            ..Default::default()
+        };
+        let mut tessellator = Tessellator::new(1.0, options, [1024, 1024], vec![]);
+
+        for kind in [StrokeKind::Inside, StrokeKind::Outside] {
+            let quadratic = QuadraticBezierShape {
+                points: [pos2(0.0, 0.0), pos2(50.0, 50.0), pos2(100.0, 0.0)],
+                closed: false,
+                fill: Color32::TRANSPARENT,
+                stroke: PathStroke::new(8.0, Color32::RED).with_kind(kind),
+            };
+            assert_painted_inside_bounds(Shape::QuadraticBezier(quadratic), &mut tessellator);
+
+            let cubic = CubicBezierShape {
+                points: [
+                    pos2(0.0, 0.0),
+                    pos2(30.0, 60.0),
+                    pos2(70.0, 60.0),
+                    pos2(100.0, 0.0),
+                ],
+                closed: false,
+                fill: Color32::TRANSPARENT,
+                stroke: PathStroke::new(8.0, Color32::RED).with_kind(kind),
+            };
+            assert_painted_inside_bounds(Shape::CubicBezier(cubic), &mut tessellator);
+        }
+    }
 
     #[test]
     fn test_quadratic_bounding_box() {
