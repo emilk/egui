@@ -2542,12 +2542,29 @@ impl Tessellator {
 
         use rayon::prelude::*;
 
+        /// Can [`Tessellator::tessellate_shape`] handle this shape on its own?
+        ///
+        /// Callbacks and clear commands can not: they are handled specially by
+        /// [`Tessellator::tessellate_clipped_shape`].
+        fn is_tessellatable(shape: &Shape) -> bool {
+            match shape {
+                Shape::Vec(shapes) => shapes.iter().all(is_tessellatable),
+                Shape::Callback(_) | Shape::Clear(_) => false,
+                _ => true,
+            }
+        }
+
         // We only parallelize large/slow stuff, because each tessellation job
         // will allocate a new Mesh, and so it creates a lot of extra memory fragmentation
         // and allocations that is only worth it for large shapes.
         fn should_parallelize(shape: &Shape) -> bool {
             match shape {
-                Shape::Vec(shapes) => 4 < shapes.len() || shapes.iter().any(should_parallelize),
+                Shape::Vec(shapes) => {
+                    // A `Vec` containing a callback or clear command must go through
+                    // `tessellate_clipped_shape`, which handles those shapes.
+                    shapes.iter().all(is_tessellatable)
+                        && (4 < shapes.len() || shapes.iter().any(should_parallelize))
+                }
 
                 Shape::Path(path_shape) => 32 < path_shape.points.len(),
 
@@ -2960,5 +2977,49 @@ fn tessellate_band_stroke_kind() {
     assert_eq!(
         tessellate(StrokeKind::Outside).calc_bounds().y_range(),
         -2.0..=12.0
+    );
+}
+
+#[cfg(feature = "rayon")]
+#[test]
+fn parallel_tessellation_handles_a_callback_in_a_vec() {
+    use crate::*;
+
+    // Enough shapes that the `Vec` would be tessellated in parallel:
+    let mut shapes = vec![Shape::Noop; 4];
+    shapes.push(Shape::Callback(PaintCallback {
+        rect: Rect::from_min_size(Pos2::ZERO, Vec2::splat(10.0)),
+        callback: alloc::sync::Arc::new(()),
+    }));
+    let clipped_shapes = vec![ClippedShape::new(Rect::EVERYTHING, Shape::Vec(shapes))];
+
+    let primitives =
+        Tessellator::new(1.0, Default::default(), [1, 1], vec![]).tessellate_shapes(clipped_shapes);
+
+    assert!(
+        matches!(primitives[0].primitive, Primitive::Callback(_)),
+        "the callback was lost: {primitives:?}"
+    );
+}
+
+#[cfg(feature = "rayon")]
+#[test]
+fn parallel_tessellation_handles_clear_in_a_vec() {
+    use crate::*;
+
+    // Enough shapes that the `Vec` would be tessellated in parallel:
+    let mut shapes = vec![Shape::Noop; 4];
+    shapes.push(Shape::Clear(Rect::from_min_size(
+        Pos2::ZERO,
+        Vec2::splat(10.0),
+    )));
+    let clipped_shapes = vec![ClippedShape::new(Rect::EVERYTHING, Shape::Vec(shapes))];
+
+    let primitives =
+        Tessellator::new(1.0, Default::default(), [1, 1], vec![]).tessellate_shapes(clipped_shapes);
+
+    assert!(
+        matches!(primitives[0].primitive, Primitive::Clear(_)),
+        "the clear command was lost: {primitives:?}"
     );
 }
