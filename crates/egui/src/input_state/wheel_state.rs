@@ -143,7 +143,9 @@ impl WheelState {
                 let mut delta = match unit {
                     MouseWheelUnit::Point => delta,
                     MouseWheelUnit::Line => options.line_scroll_speed * delta,
-                    MouseWheelUnit::Page => viewport_rect.height() * delta,
+                    // A page is one viewport in the direction of the scroll,
+                    // so scale each axis by its own extent.
+                    MouseWheelUnit::Page => viewport_rect.size() * delta,
                 };
 
                 let is_horizontal = self
@@ -411,6 +413,49 @@ mod tests {
             scroll,
             vec2(0.0, -5.0),
             "a new scroll action without shift is vertical"
+        );
+    }
+
+    /// A page scroll is one viewport, so each axis must scale by its own extent.
+    ///
+    /// The web backend reports `DOM_DELTA_PAGE` for some devices
+    /// (see `eframe::web`), and the horizontal extent of a viewport is not its height.
+    #[test]
+    fn page_unit_scrolls_one_viewport_per_axis() {
+        let ctx = Context::default();
+        let page = |delta: Vec2, phase: TouchPhase| Event::MouseWheel {
+            unit: MouseWheelUnit::Page,
+            delta,
+            phase,
+            source: MouseWheelSource::Unknown,
+            modifiers: Modifiers::NONE,
+        };
+        let input = RawInput {
+            time: Some(0.0),
+            screen_rect: Some(emath::Rect::from_min_size(
+                emath::Pos2::ZERO,
+                vec2(800.0, 600.0),
+            )),
+            events: vec![
+                page(Vec2::ZERO, TouchPhase::Start),
+                page(vec2(1.0, 1.0), TouchPhase::Move),
+            ],
+            ..Default::default()
+        };
+
+        let mut scroll = None;
+        let output = ctx.run_ui(input, |ui| {
+            // Only the first pass sees the events:
+            if scroll.is_none() {
+                scroll = Some(ui.input(|i| i.smooth_scroll_delta()));
+            }
+        });
+        output.drop_without_applying_deltas();
+
+        assert_eq!(
+            scroll,
+            Some(vec2(800.0, 600.0)),
+            "one page is one viewport in each direction"
         );
     }
 
