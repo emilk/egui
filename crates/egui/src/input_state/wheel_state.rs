@@ -139,51 +139,55 @@ impl WheelState {
                         self.modifiers |= latest_modifiers;
                     }
                 }
-
-                let mut delta = match unit {
-                    MouseWheelUnit::Point => delta,
-                    MouseWheelUnit::Line => options.line_scroll_speed * delta,
-                    MouseWheelUnit::Page => viewport_rect.height() * delta,
-                };
-
-                let is_horizontal = self
-                    .modifiers
-                    .matches_any(options.horizontal_scroll_modifier);
-                let is_vertical = self.modifiers.matches_any(options.vertical_scroll_modifier);
-
-                if is_horizontal && !is_vertical {
-                    // Treat all scrolling as horizontal scrolling.
-                    // Note: on Mac we already get horizontal scroll events when shift is down.
-                    delta = vec2(delta.x + delta.y, 0.0);
-                }
-                if !is_horizontal && is_vertical {
-                    // Treat all scrolling as vertical scrolling.
-                    delta = vec2(0.0, delta.x + delta.y);
-                }
-
-                // Mouse wheels often go very large steps.
-                // A single notch on a logitech mouse wheel connected to a Macbook returns 14.0 raw scroll delta.
-                // So we smooth it out over several frames for a nicer user experience when scrolling in egui.
-                // BUT: if the user is using a nice smooth mac trackpad, we don't add smoothing,
-                // because it adds latency.
-                let is_smooth = self.status == Status::InTouch
-                    || match unit {
-                        MouseWheelUnit::Point => delta.length() < 8.0, // a bit arbitrary here
-                        MouseWheelUnit::Line | MouseWheelUnit::Page => false,
-                    };
-
-                if is_smooth {
-                    self.smooth_wheel_delta += delta;
-                } else {
-                    self.unprocessed_wheel_delta += delta;
-                }
             }
             crate::TouchPhase::End | crate::TouchPhase::Cancel => {
                 self.status = Status::Static;
                 self.modifiers = Default::default();
                 self.unprocessed_wheel_delta = Default::default();
                 self.smooth_wheel_delta = Default::default();
+                return;
             }
+        }
+
+        // `winit` reports the first scroll event of a gesture as `TouchPhase::Start`,
+        // and that event already carries a delta (e.g. on macOS and Wayland),
+        // so `Start` must apply its delta just like `Move` does.
+        let mut delta = match unit {
+            MouseWheelUnit::Point => delta,
+            MouseWheelUnit::Line => options.line_scroll_speed * delta,
+            MouseWheelUnit::Page => viewport_rect.height() * delta,
+        };
+
+        let is_horizontal = self
+            .modifiers
+            .matches_any(options.horizontal_scroll_modifier);
+        let is_vertical = self.modifiers.matches_any(options.vertical_scroll_modifier);
+
+        if is_horizontal && !is_vertical {
+            // Treat all scrolling as horizontal scrolling.
+            // Note: on Mac we already get horizontal scroll events when shift is down.
+            delta = vec2(delta.x + delta.y, 0.0);
+        }
+        if !is_horizontal && is_vertical {
+            // Treat all scrolling as vertical scrolling.
+            delta = vec2(0.0, delta.x + delta.y);
+        }
+
+        // Mouse wheels often go very large steps.
+        // A single notch on a logitech mouse wheel connected to a Macbook returns 14.0 raw scroll delta.
+        // So we smooth it out over several frames for a nicer user experience when scrolling in egui.
+        // BUT: if the user is using a nice smooth mac trackpad, we don't add smoothing,
+        // because it adds latency.
+        let is_smooth = self.status == Status::InTouch
+            || match unit {
+                MouseWheelUnit::Point => delta.length() < 8.0, // a bit arbitrary here
+                MouseWheelUnit::Line | MouseWheelUnit::Page => false,
+            };
+
+        if is_smooth {
+            self.smooth_wheel_delta += delta;
+        } else {
+            self.unprocessed_wheel_delta += delta;
         }
     }
 
@@ -385,7 +389,7 @@ mod tests {
         );
         assert_eq!(
             scroll,
-            vec2(-5.0, 0.0),
+            vec2(-10.0, 0.0),
             "shift+scroll should scroll horizontally"
         );
 
@@ -409,7 +413,7 @@ mod tests {
         );
         assert_eq!(
             scroll,
-            vec2(0.0, -5.0),
+            vec2(0.0, -10.0),
             "a new scroll action without shift is vertical"
         );
     }
@@ -442,5 +446,21 @@ mod tests {
         run_frame(&ctx, 2.0, vec![wheel(TouchPhase::Start, Modifiers::NONE)]);
         let (_, _, is_scrolling) = run_frame(&ctx, 2.5, vec![]);
         assert!(!is_scrolling);
+    }
+
+    /// `winit` reports the first scroll event of a gesture with `TouchPhase::Start`,
+    /// and that event already carries a delta (e.g. on macOS and Wayland).
+    #[test]
+    fn start_phase_delta_is_not_lost() {
+        let ctx = Context::default();
+
+        let (scroll, zoom, _) =
+            run_frame(&ctx, 0.0, vec![wheel(TouchPhase::Start, Modifiers::NONE)]);
+        assert_eq!(
+            scroll,
+            vec2(0.0, -5.0),
+            "the delta of the Start event should scroll"
+        );
+        assert_eq!(zoom, 1.0, "scrolling without ctrl should not zoom");
     }
 }
