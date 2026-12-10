@@ -619,9 +619,16 @@ impl Widget for DragValue<'_> {
                 .gap(0.0)
                 .min_size(min_size.unwrap_or_else(|| ui.spacing().interact_size)); // TODO(emilk): find some more generic solution to `min_size`
 
-            let cursor_icon = if value <= *range.start() {
+            // A range may run high-to-low, but the value is still bounded by the
+            // smaller end on the low side, exactly as in `clamp_value_to_range`.
+            let (range_min, range_max) = if range.start() <= range.end() {
+                (*range.start(), *range.end())
+            } else {
+                (*range.end(), *range.start())
+            };
+            let cursor_icon = if value <= range_min {
                 CursorIcon::ResizeEast
-            } else if value < *range.end() {
+            } else if value < range_max {
                 CursorIcon::ResizeHorizontal
             } else {
                 CursorIcon::ResizeWest
@@ -824,6 +831,66 @@ mod tests {
         total_assert_eq!(5.0_f64, clamp_value_to_range(5.0, 10.0..=1.0));
         total_assert_eq!(5.0_f64, clamp_value_to_range(15.0, 5.0..=1.0));
         total_assert_eq!(1.0_f64, clamp_value_to_range(-5.0, 5.0..=1.0));
+    }
+
+    /// The resize cursor must follow the same bounds as the clamping.
+    ///
+    /// A reversed range (`10.0..=0.0`) still spans `0..=10`, so in the middle the
+    /// value can be dragged both ways and the cursor must say so.
+    #[test]
+    fn test_cursor_icon_of_reversed_range() {
+        use core::ops::RangeInclusive;
+
+        use crate::{Context, CursorIcon, Event, Pos2, RawInput, Rect, vec2};
+
+        fn cursor_icon(range: RangeInclusive<f64>, value: f64) -> CursorIcon {
+            let ctx = Context::default();
+            let mut value = value;
+            let mut rect = Rect::ZERO;
+            let mut output = ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(200.0, 100.0))),
+                    ..Default::default()
+                },
+                |ui| {
+                    rect = ui
+                        .add(super::DragValue::new(&mut value).range(range.clone()))
+                        .rect;
+                },
+            );
+            output.textures_delta.clear();
+
+            let mut output = ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(200.0, 100.0))),
+                    events: vec![Event::PointerMoved(rect.center())],
+                    ..Default::default()
+                },
+                |ui| {
+                    ui.add(super::DragValue::new(&mut value).range(range.clone()));
+                },
+            );
+            output.textures_delta.clear();
+            output.platform_output.cursor_icon
+        }
+
+        for range in [0.0..=10.0, 10.0..=0.0] {
+            assert_eq!(
+                cursor_icon(range.clone(), 0.0),
+                CursorIcon::ResizeEast,
+                "at the low end of {range:?}"
+            );
+            assert_eq!(
+                cursor_icon(range.clone(), 5.0),
+                CursorIcon::ResizeHorizontal,
+                "in the middle of {range:?}"
+            );
+            assert_eq!(
+                cursor_icon(range, 10.0),
+                CursorIcon::ResizeWest,
+                "at the high end"
+            );
+        }
     }
 
     #[test]
