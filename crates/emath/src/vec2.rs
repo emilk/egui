@@ -170,7 +170,22 @@ impl Vec2 {
     #[inline(always)]
     pub fn normalized(self) -> Self {
         let len = self.length();
-        if len <= 0.0 { self } else { self / len }
+        if len == 0.0 {
+            self
+        } else if len.is_normal() {
+            self / len
+        } else {
+            // `len` overflowed (very large vector), is subnormal (very small vector)
+            // or is not finite. Rescale by the largest component first, so that the
+            // length of the rescaled vector is neither zero, infinite nor subnormal.
+            let scale = self.x.abs().max(self.y.abs());
+            if scale > 0.0 && scale.is_finite() {
+                let scaled = self / scale;
+                scaled / scaled.length()
+            } else {
+                self / len
+            }
+        }
     }
 
     /// Checks if `self` has length `1.0` up to a precision of `1e-6`.
@@ -579,5 +594,30 @@ mod test {
             almost_eq!(vn.length(), 1.0);
             assert!(vn.is_normalized());
         }
+    }
+
+    #[test]
+    fn test_vec2_normalized_extreme() {
+        // Huge vectors: the length overflows to infinity, but the direction is
+        // still well-defined and the result should be a unit vector.
+        for v in [
+            vec2(3e38, 3e38),
+            vec2(f32::MAX, -f32::MAX),
+            vec2(-3e38, 1e38),
+        ] {
+            let vn = v.normalized();
+            assert!(vn.is_normalized(), "{v:?}.normalized() = {vn:?}");
+        }
+
+        // Subnormal vectors: the length is subnormal, so dividing by it
+        // directly gives an inaccurate result.
+        let tiny = f32::from_bits(1); // Smallest positive subnormal.
+        for v in [vec2(tiny, tiny), vec2(tiny, 0.0), vec2(1e-40, -1e-40)] {
+            let vn = v.normalized();
+            assert!(vn.is_normalized(), "{v:?}.normalized() = {vn:?}");
+        }
+
+        // Zero still normalizes to zero.
+        assert_eq!(Vec2::ZERO.normalized(), Vec2::ZERO);
     }
 }
