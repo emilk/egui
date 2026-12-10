@@ -1845,7 +1845,9 @@ mod tests {
         );
 
         assert_eq!(area.height(), 5.0);
-        for region in painted_regions(&output) {
+        let regions = painted_regions(&output);
+        assert!(!regions.is_empty(), "the ScrollArea should paint its fades");
+        for region in regions {
             assert!(
                 area.contains_rect(region),
                 "{region:?} is painted outside of the ScrollArea at {area:?}"
