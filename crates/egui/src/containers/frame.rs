@@ -506,10 +506,11 @@ impl Prepared {
     /// This can be called before or after [`Self::allocate_space`].
     pub fn paint(&self, ui: &Ui) {
         let content_rect = self.content_ui.min_rect();
-        let widget_rect = self.frame.widget_rect(content_rect);
+        let shape = self.frame.paint(content_rect);
 
-        if ui.is_rect_visible(widget_rect) {
-            let shape = self.frame.paint(content_rect);
+        // The shadow can extend outside the frame, so cull against everything
+        // that is painted, or we would drop a shadow that is still visible.
+        if ui.is_rect_visible(shape.visual_bounding_rect()) {
             ui.painter().set(self.where_to_put_background, shape);
         }
     }
