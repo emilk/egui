@@ -27,6 +27,8 @@ mod macos_scroll_momentum;
 pub mod clipboard;
 #[cfg(not(target_arch = "wasm32"))]
 mod dropped_file;
+#[cfg(test)]
+mod pan_gesture_tests;
 mod safe_area;
 mod window_settings;
 
@@ -627,14 +629,7 @@ impl State {
 
             WindowEvent::PanGesture { delta, phase, .. } => {
                 let pixels_per_point = pixels_per_point(&self.egui_ctx, window);
-
-                self.egui_input.events.push(egui::Event::MouseWheel {
-                    unit: egui::MouseWheelUnit::Point,
-                    delta: Vec2::new(delta.x, delta.y) / pixels_per_point,
-                    phase: to_egui_touch_phase(*phase),
-                    source: egui::MouseWheelSource::Trackpad,
-                    modifiers: self.modifiers,
-                });
+                self.on_pan_gesture(pixels_per_point, *delta, *phase);
                 EventResponse {
                     repaint: true,
                     consumed: self.egui_ctx.egui_wants_pointer_input(),
@@ -1086,6 +1081,35 @@ impl State {
                 modifiers,
             });
         }
+    }
+
+    /// Translate a pan gesture into an [`egui::Event::MouseWheel`].
+    ///
+    /// `winit` reports the delta in physical pixels, so it is converted to
+    /// points first. A gesture recognizer can report a non-finite delta, and
+    /// egui has no use for one: the wheel state only resets once its
+    /// accumulated delta is exactly zero, so a single `NaN` would keep
+    /// [`egui::InputState::smooth_scroll_delta`] non-finite for the rest of the
+    /// run and poison the scroll offset of every `ScrollArea` it reaches.
+    /// Only forward a finite delta.
+    fn on_pan_gesture(
+        &mut self,
+        pixels_per_point: f32,
+        delta: winit::dpi::PhysicalPosition<f32>,
+        phase: winit::event::TouchPhase,
+    ) {
+        let delta = Vec2::new(delta.x, delta.y) / pixels_per_point;
+        if !delta.is_finite() {
+            return;
+        }
+
+        self.egui_input.events.push(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta,
+            phase: to_egui_touch_phase(phase),
+            source: egui::MouseWheelSource::Trackpad,
+            modifiers: self.modifiers,
+        });
     }
 
     fn on_keyboard_input(&mut self, event: &winit::event::KeyEvent) {
