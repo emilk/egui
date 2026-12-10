@@ -96,6 +96,10 @@ pub struct InputOptions {
 
     /// When should we surrender focus from the focused widget?
     pub surrender_focus_on: SurrenderFocusOn,
+
+    /// On Mac, treat Control-click as a secondary (right) click,
+    /// like native Mac apps do. On by default.
+    pub ctrl_click_is_secondary_on_mac: bool,
 }
 
 impl Default for InputOptions {
@@ -118,6 +122,7 @@ impl Default for InputOptions {
             horizontal_scroll_modifier: Modifiers::SHIFT,
             vertical_scroll_modifier: Modifiers::ALT,
             surrender_focus_on: SurrenderFocusOn::default(),
+            ctrl_click_is_secondary_on_mac: true,
         }
     }
 }
@@ -135,6 +140,7 @@ impl InputOptions {
             horizontal_scroll_modifier,
             vertical_scroll_modifier,
             surrender_focus_on,
+            ctrl_click_is_secondary_on_mac,
         } = self;
         crate::Grid::new("InputOptions")
             .num_columns(2)
@@ -198,6 +204,10 @@ impl InputOptions {
                 surrender_focus_on.ui(ui);
                 ui.end_row();
 
+                ui.label("ctrl_click_is_secondary_on_mac");
+                ui.checkbox(ctrl_click_is_secondary_on_mac, "")
+                    .on_hover_text("On Mac, treat Control-click as a secondary (right) click");
+                ui.end_row();
             });
     }
 }
@@ -1052,6 +1062,10 @@ pub struct PointerState {
     /// `None` if no mouse button is down.
     press_start_time: Option<f64>,
 
+    /// Which modifiers were held when the current press started?
+    /// `None` if no mouse button is down.
+    press_modifiers: Option<Modifiers>,
+
     /// Set to `true` if the pointer has moved too much (since being pressed)
     /// for it to be registered as a click.
     pub(crate) has_moved_too_much_for_a_click: bool,
@@ -1117,11 +1131,38 @@ impl Default for PointerState {
             last_move_time: f64::NEG_INFINITY,
             pointer_events: vec![],
             options: Default::default(),
+            press_modifiers: None,
         }
     }
 }
 
 impl PointerState {
+    /// On Mac, Control-click is the standard secondary click (e.g. with a one-button mouse),
+    /// so this turns primary presses made with Control held, and their releases, into secondary ones.
+    pub(crate) fn ctrl_click_to_secondary(&self, events: &mut [Event]) {
+        // Start from a press still held from an earlier pass, if any.
+        let mut press_modifiers = self.press_modifiers;
+        for event in events {
+            if let Event::PointerButton {
+                button,
+                pressed,
+                modifiers,
+                ..
+            } = event
+            {
+                if *pressed {
+                    press_modifiers = Some(*modifiers);
+                }
+                if *button == PointerButton::Primary && press_modifiers.is_some_and(|m| m.ctrl) {
+                    *button = PointerButton::Secondary;
+                }
+                if !*pressed {
+                    press_modifiers = None;
+                }
+            }
+        }
+    }
+
     #[must_use]
     pub(crate) fn begin_pass(mut self, time: f64, new: &RawInput, options: InputOptions) -> Self {
         let was_decidedly_dragging = self.is_decidedly_dragging();
@@ -1177,6 +1218,7 @@ impl PointerState {
                     if pressed {
                         self.press_origin = Some(pos);
                         self.press_start_time = Some(time);
+                        self.press_modifiers = Some(modifiers);
                         self.has_moved_too_much_for_a_click = false;
 
                         // Would a click ending this press be a double- or triple-click?
@@ -1211,6 +1253,7 @@ impl PointerState {
 
                         self.press_origin = None;
                         self.press_start_time = None;
+                        self.press_modifiers = None;
                     }
 
                     self.down[button as usize] = pressed; // must be done after the above call to `could_any_button_be_click`
@@ -1317,6 +1360,13 @@ impl PointerState {
     #[inline(always)]
     pub fn press_start_time(&self) -> Option<f64> {
         self.press_start_time
+    }
+
+    /// Which modifiers were held when the current press started?
+    /// `None` if no mouse button is down.
+    #[inline(always)]
+    pub fn press_modifiers(&self) -> Option<Modifiers> {
+        self.press_modifiers
     }
 
     /// Latest reported pointer position.
@@ -1724,6 +1774,7 @@ impl PointerState {
             pointer_events,
             last_move_time,
             options: _,
+            press_modifiers,
         } = self;
 
         ui.label(format!("latest_pos: {latest_pos:?}"));
@@ -1750,5 +1801,6 @@ impl PointerState {
         ui.label(format!("last_last_click_time: {last_last_click_time:#?}"));
         ui.label(format!("last_move_time: {last_move_time:#?}"));
         ui.label(format!("pointer_events: {pointer_events:?}"));
+        ui.label(format!("press_modifiers: {press_modifiers:?}"));
     }
 }
