@@ -660,7 +660,9 @@ fn new_table_ui(
         egui::UiBuilder::new()
             .scope_id(parent.scope_id())
             .max_rect(parent.available_rect_before_wrap().shrink2(inset) + outside)
-            .layout(*parent.layout()),
+            // The header goes above the body, also in a horizontal parent layout.
+            // The cells themselves use `TableBuilder::cell_layout`.
+            .layout(egui::Layout::top_down(egui::Align::LEFT)),
     );
     // Everything in the table reads the margin from the style of its `Ui`:
     table_ui.visuals_mut().table.cell_margin = cell_margin;
