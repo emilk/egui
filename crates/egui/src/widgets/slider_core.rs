@@ -153,7 +153,8 @@ impl SliderGeometry {
 
     /// How much the value changes per point of travel, at `value`.
     ///
-    /// The speed of the [`DragValue`] next to the rail, so both gestures move at the same rate.
+    /// Negative on a rail that runs high-to-low, or vertically: there, moving the handle
+    /// towards larger screen coordinates lowers the value.
     pub fn gradient_at(&self, value: f64) -> f64 {
         let position = self.position_from_value(value);
         self.value_from_position(position + 0.5) - self.value_from_position(position - 0.5)
@@ -346,10 +347,13 @@ impl SliderCore<'_> {
 
         match self.step {
             Some(step) if 0 < arrow_presses => step,
+            // The number is an ordinary number field: it must grow when dragged right or up,
+            // and when stepped up, also on a rail whose gradient is negative (see
+            // `gradient_at`). `DragValue` asks for a positive speed.
             _ => self
                 .drag_value
                 .speed
-                .unwrap_or_else(|| geom.gradient_at(value)),
+                .unwrap_or_else(|| geom.gradient_at(value).abs()),
         }
     }
 
@@ -737,11 +741,16 @@ fn logarithmic_zero_cutoff(min: f64, max: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{SliderGeometry, SliderSpec};
+    use super::{SliderCore, SliderGeometry, SliderSpec};
     use crate::widgets::slider::SliderOrientation;
     use crate::{Rect, pos2};
 
     fn geometry(orientation: SliderOrientation) -> SliderGeometry {
+        // A horizontal slider is wide and short, a vertical one tall and narrow.
+        let rect = match orientation {
+            SliderOrientation::Horizontal => Rect::from_min_max(pos2(0.0, 0.0), pos2(200.0, 20.0)),
+            SliderOrientation::Vertical => Rect::from_min_max(pos2(0.0, 0.0), pos2(20.0, 200.0)),
+        };
         SliderGeometry {
             orientation,
             handle_shape: crate::style::HandleShape::Circle,
@@ -751,7 +760,7 @@ mod tests {
                 smallest_positive: 1e-6,
                 largest_finite: f64::INFINITY,
             },
-            rect: Rect::from_min_max(pos2(0.0, 0.0), pos2(200.0, 20.0)),
+            rect,
         }
     }
 
@@ -767,6 +776,27 @@ mod tests {
                     "{orientation:?}: {value} came back as {round_tripped}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn the_number_beside_the_rail_gets_a_positive_speed() {
+        // A vertical rail, and one that runs high-to-low, map larger values to smaller screen
+        // coordinates, so their gradient is negative. The number beside the rail is an
+        // ordinary number field, and `DragValue` asks for a positive speed: ArrowUp and the
+        // AccessKit increment must raise it, never lower it.
+        for (orientation, range) in [
+            (SliderOrientation::Horizontal, 0.0..=100.0),
+            (SliderOrientation::Vertical, 0.0..=100.0),
+            (SliderOrientation::Horizontal, 100.0..=0.0),
+        ] {
+            let mut geom = geometry(orientation);
+            geom.range = range.clone();
+            let core = SliderCore::new(range);
+            crate::__run_test_ui(|ui| {
+                let speed = core.drag_value_speed_at(ui, &geom, 50.0);
+                assert!(0.0 < speed, "{orientation:?}: speed was {speed}");
+            });
         }
     }
 
