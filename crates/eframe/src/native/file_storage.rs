@@ -24,9 +24,12 @@ pub fn storage_dir(app_id: &str) -> Option<PathBuf> {
             .or_else(|| std::env::home_dir().map(|p| p.join(".local").join("share")))
             .map(|p| {
                 p.join(
+                    // Same as `directories`: split on any whitespace, lowercase
+                    // each part on its own, and join without separators.
                     app_id
-                        .to_lowercase()
-                        .replace(|c: char| c.is_ascii_whitespace(), ""),
+                        .split_whitespace()
+                        .map(str::to_lowercase)
+                        .collect::<String>(),
                 )
             }),
         OS::Mac => std::env::home_dir().map(|p| {
@@ -263,7 +266,16 @@ mod tests {
     fn storage_path_matches_directories() {
         use super::storage_dir;
         for app_id in [
-            "MyApp", "My App", "my_app", "my-app", "My.App", "my/app", "my:app", r"my\app",
+            "MyApp",
+            "My App",
+            "my_app",
+            "my-app",
+            "My.App",
+            "my/app",
+            "my:app",
+            r"my\app",
+            // `directories` also drops non-ASCII whitespace:
+            "My\u{a0}App",
         ] {
             assert_eq!(directories_storage_dir(app_id), storage_dir(app_id));
         }
