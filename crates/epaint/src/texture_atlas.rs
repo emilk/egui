@@ -247,9 +247,19 @@ impl TextureAtlas {
 
             self.cursor = (0, self.image.height() / 3); // Restart a bit down - the top of the atlas has too many important things in it
             self.overflowed = true; // this will signal the user that we need to recreate the texture atlas next frame.
-        } else if self.image.grow_to_min_height(required_height) {
+        }
+
+        // Make room for the allocation (also after an overflow), but never grow
+        // past the max texture side: GPUs limit both dimensions of a texture.
+        while self.cursor.1 + h > self.image.height()
+            && self.image.height() * 2 <= self.max_height()
+        {
+            self.image.grow_to_min_height(self.image.height());
             self.dirty = Rectu::EVERYTHING;
         }
+
+        // Never hand out a region that does not fit in the image:
+        self.cursor.1 = self.cursor.1.min(self.image.height().saturating_sub(h));
 
         let pos = self.cursor;
         self.cursor.0 += w + PADDING;
@@ -260,5 +270,53 @@ impl TextureAtlas {
         self.dirty.max_y = self.dirty.max_y.max(pos.1 + h);
 
         (pos, &mut self.image)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allocation_never_exceeds_the_max_texture_side() {
+        let options = TextOptions {
+            max_texture_side: 1024,
+            ..Default::default()
+        };
+        let mut atlas = TextureAtlas::new([1024, 32], options);
+
+        let _ = atlas.allocate((1024, 512)); // grows the atlas to 1024 rows
+        let _ = atlas.allocate((1024, 491)); // exactly fills those 1024 rows
+
+        assert_eq!(
+            atlas.resolution(),
+            [1024, 1024],
+            "the atlas must not grow past the max texture side"
+        );
+    }
+
+    #[test]
+    fn allocation_after_an_overflow_stays_inside_the_image() {
+        let mut atlas = TextureAtlas::new([1024, 32], TextOptions::default());
+
+        // A glyph that is taller than the whole image overflows the atlas:
+        let (pos, [_, height]) = {
+            let (pos, image) = atlas.allocate((1024, 1024));
+            let [width, height] = image.resolution();
+            let last = (pos.0 + 1023, pos.1 + 1023);
+            assert!(
+                last.0 < width && last.1 < height,
+                "last texel {last:?} of {pos:?} is outside the {width}x{height} image"
+            );
+            image[last] = Color32::RED;
+            (pos, [width, height])
+        };
+        assert!(
+            pos.1 + 1024 <= height,
+            "allocation {pos:?} with height 1024 does not fit in the image height {height}"
+        );
+
+        // The dirty region must be inside the image too:
+        let _ = atlas.take_delta();
     }
 }
