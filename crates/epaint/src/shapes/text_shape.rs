@@ -61,10 +61,17 @@ impl TextShape {
     /// The visual bounding rectangle
     #[inline]
     pub fn visual_bounding_rect(&self) -> Rect {
-        self.galley
-            .mesh_bounds
-            .rotate_bb(emath::Rot2::from_angle(self.angle))
-            .translate(self.pos.to_vec2())
+        let bounds = self.galley.mesh_bounds;
+        if bounds == Rect::NOTHING {
+            // An empty galley paints nothing.
+            // `Rect::NOTHING` does not survive rotation (`0 * inf` is `NaN`),
+            // so return it before rotating.
+            Rect::NOTHING
+        } else {
+            bounds
+                .rotate_bb(emath::Rot2::from_angle(self.angle))
+                .translate(self.pos.to_vec2())
+        }
     }
 
     #[inline]
@@ -209,5 +216,28 @@ mod tests {
         // make sure the box is actually rotated
         assert!(almost_equal(size_orig.x, size_rot.y, 1e-4));
         assert!(almost_equal(size_orig.y, size_rot.x, 1e-4));
+    }
+
+    #[test]
+    fn empty_text_has_no_visual_bounds() {
+        let mut fonts = Fonts::new(TextOptions::default(), FontDefinitions::default());
+        let mut fonts = fonts.with_pixels_per_point(1.0);
+        let galley = fonts.layout_no_wrap(String::new(), FontId::monospace(12.0), Color32::BLACK);
+        assert_eq!(galley.mesh_bounds, Rect::NOTHING, "nothing is painted");
+
+        for angle in [0.0, 0.25 * core::f32::consts::TAU] {
+            let text = TextShape::new(Pos2::new(10.0, 20.0), Arc::clone(&galley), Color32::BLACK)
+                .with_angle(angle);
+            let bounds = text.visual_bounding_rect();
+            assert!(
+                !bounds.any_nan(),
+                "NaN visual bounds at angle {angle}: {bounds:?}"
+            );
+            assert_eq!(
+                bounds,
+                Rect::NOTHING,
+                "a galley that paints nothing has no visual bounds, also at angle {angle}"
+            );
+        }
     }
 }
