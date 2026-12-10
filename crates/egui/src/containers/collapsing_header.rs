@@ -97,6 +97,17 @@ impl CollapsingState {
             self.toggle(ui);
         }
 
+        let is_open = self.state.open;
+        response.widget_info(|| {
+            WidgetInfo::labeled(
+                Role::DisclosureTriangle,
+                ui.is_enabled(),
+                if is_open { "Collapse" } else { "Expand" },
+            )
+        });
+        ui.ctx()
+            .accesskit_node_builder(response.id, |node| node.set_expanded(is_open));
+
         let (mut icon_rect, _) = ui.spacing().icon_rectangles(response.rect);
         icon_rect.set_center(pos2(
             response.rect.left() + ui.spacing().indent / 2.0,
