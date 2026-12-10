@@ -751,11 +751,35 @@ impl Drop for Painter {
     }
 }
 
+/// The `glPixelStorei` pack parameters that affect how `glReadPixels` lays out
+/// rows in memory, together with the value that makes the layout tightly
+/// packed.
+///
+/// `PACK_ALIGNMENT` (default: 4) pads the start of every row to a multiple of
+/// it, so e.g. an `RGB` read of an odd width is already shifted with the
+/// default value. It exists in WebGL 1 as well, unlike
+/// `PACK_ROW_LENGTH`/`PACK_SKIP_*`.
+///
+/// `PACK_SWAP_BYTES` is a no-op for `UNSIGNED_BYTE` data,
+/// `PACK_IMAGE_HEIGHT`/`PACK_SKIP_IMAGES` only apply to multi-image reads, and
+/// `PACK_LSB_FIRST`/`PACK_BIT_ORDER` only to bitmap data.
+fn tight_pack_params(is_webgl_1: bool) -> Vec<(u32, i32)> {
+    let mut params = vec![(glow::PACK_ALIGNMENT, 1)];
+    if !is_webgl_1 {
+        params.extend([
+            (glow::PACK_ROW_LENGTH, 0),
+            (glow::PACK_SKIP_ROWS, 0),
+            (glow::PACK_SKIP_PIXELS, 0),
+        ]);
+    }
+    params
+}
+
 /// Reads `w * h` pixels into a tightly packed `pixels` buffer.
 ///
-/// `glReadPixels` otherwise honours the `PACK_ROW_LENGTH`/`PACK_SKIP_*` settings
-/// of the GL context, which is shared with the embedding application: they shift
-/// every row and can make the driver write outside `pixels`.
+/// `glReadPixels` otherwise honours the pack settings of the GL context, which
+/// is shared with the embedding application: they shift every row and can make
+/// the driver write outside `pixels`.
 unsafe fn read_pixels_tightly_packed(
     gl: &glow::Context,
     is_webgl_1: bool,
@@ -763,22 +787,18 @@ unsafe fn read_pixels_tightly_packed(
     format: u32,
     pixels: &mut [u8],
 ) {
-    // WebGL 1 has no `PACK_ROW_LENGTH`/`PACK_SKIP_*`.
-    let pack_state = if is_webgl_1 {
-        None
-    } else {
-        unsafe {
-            let state = [
-                gl.get_parameter_i32(glow::PACK_ROW_LENGTH),
-                gl.get_parameter_i32(glow::PACK_SKIP_ROWS),
-                gl.get_parameter_i32(glow::PACK_SKIP_PIXELS),
-            ];
-            gl.pixel_store_i32(glow::PACK_ROW_LENGTH, 0);
-            gl.pixel_store_i32(glow::PACK_SKIP_ROWS, 0);
-            gl.pixel_store_i32(glow::PACK_SKIP_PIXELS, 0);
-            Some(state)
-        }
+    let params = tight_pack_params(is_webgl_1);
+    let saved: Vec<(u32, i32)> = unsafe {
+        params
+            .iter()
+            .map(|&(pname, _)| (pname, gl.get_parameter_i32(pname)))
+            .collect()
     };
+    unsafe {
+        for &(pname, value) in &params {
+            gl.pixel_store_i32(pname, value);
+        }
+    }
 
     unsafe {
         gl.read_pixels(
@@ -792,11 +812,9 @@ unsafe fn read_pixels_tightly_packed(
         );
     }
 
-    if let Some([row_length, skip_rows, skip_pixels]) = pack_state {
-        unsafe {
-            gl.pixel_store_i32(glow::PACK_ROW_LENGTH, row_length);
-            gl.pixel_store_i32(glow::PACK_SKIP_ROWS, skip_rows);
-            gl.pixel_store_i32(glow::PACK_SKIP_PIXELS, skip_pixels);
+    unsafe {
+        for &(pname, value) in &saved {
+            gl.pixel_store_i32(pname, value);
         }
     }
 }
@@ -832,5 +850,69 @@ fn set_clip_rect(
             clip_max_x - clip_min_x,
             clip_max_y - clip_min_y,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tight_pack_params;
+
+    /// Model of the GL row stride (in bytes) for a pixel pack operation.
+    fn row_stride_bytes(
+        pack_alignment: i32,
+        pack_row_length: i32,
+        width: u32,
+        bytes_per_pixel: u32,
+    ) -> u32 {
+        let row_elements = if pack_row_length == 0 {
+            width
+        } else {
+            u32::try_from(pack_row_length).unwrap()
+        };
+        let alignment = u32::try_from(pack_alignment).unwrap();
+        let unpadded = row_elements * bytes_per_pixel;
+        unpadded.div_ceil(alignment) * alignment
+    }
+
+    #[test]
+    fn tight_pack_params_cover_every_row_layout_parameter() {
+        assert_eq!(
+            tight_pack_params(false),
+            [
+                (glow::PACK_ALIGNMENT, 1),
+                (glow::PACK_ROW_LENGTH, 0),
+                (glow::PACK_SKIP_ROWS, 0),
+                (glow::PACK_SKIP_PIXELS, 0),
+            ]
+        );
+
+        // `PACK_ALIGNMENT` exists in WebGL 1, the row/skip parameters do not:
+        assert_eq!(tight_pack_params(true), [(glow::PACK_ALIGNMENT, 1)]);
+    }
+
+    #[test]
+    fn tight_pack_params_remove_all_row_padding() {
+        let params = tight_pack_params(false);
+        let value_of = |pname| {
+            params
+                .iter()
+                .find_map(|&(p, value)| (p == pname).then_some(value))
+                .unwrap()
+        };
+        let alignment = value_of(glow::PACK_ALIGNMENT);
+        let row_length = value_of(glow::PACK_ROW_LENGTH);
+
+        for width in 0..=9 {
+            for bytes_per_pixel in [3, 4] {
+                assert_eq!(
+                    row_stride_bytes(alignment, row_length, width, bytes_per_pixel),
+                    width * bytes_per_pixel
+                );
+            }
+        }
+
+        // The default `PACK_ALIGNMENT` of 4 already pads `RGB` rows of an odd
+        // width, which is why the alignment has to be normalized as well:
+        assert!(row_stride_bytes(4, 0, 3, 3) > 3 * 3);
     }
 }
