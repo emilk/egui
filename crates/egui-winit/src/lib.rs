@@ -1031,7 +1031,7 @@ impl State {
     /// conversion to radians.
     ///
     /// A platform gesture recognizer can report a non-finite delta, and egui
-    /// has no use for one: it is added to [`egui::InputState::rotation`] for
+    /// has no use for one: it is added to [`egui::InputState::rotation_delta`] for
     /// the frame, and a widget that accumulates that angle would never recover
     /// from a `NaN`. Only forward finite deltas.
     fn on_rotation_gesture(&mut self, delta: f32) {
