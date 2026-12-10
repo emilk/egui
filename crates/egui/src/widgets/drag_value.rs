@@ -58,6 +58,7 @@ pub struct DragValue<'a> {
     range: RangeInclusive<f64>,
     clamp_existing_to_range: bool,
     format: ValueFormat<'a>,
+
     /// Whether typed text is rounded to the display precision before being stored.
     ///
     /// Off for integral values, where the conversion of the target type already
