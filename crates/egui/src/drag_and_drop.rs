@@ -30,17 +30,19 @@ impl Plugin for DragAndDrop {
         "DragAndDrop"
     }
 
-    /// Interrupt drag-and-drop if the user presses the escape key.
+    /// Interrupt drag-and-drop on Escape or when the integration cancels the pointer.
     ///
-    /// This needs to happen at frame start so we can properly capture the escape key.
+    /// This needs to happen at frame start to capture Escape and to prevent a drop after cancellation.
     fn on_begin_pass(&mut self, ui: &mut Ui) {
         let has_any_payload = self.payload.is_some();
 
         if has_any_payload {
-            let abort_dnd_due_to_escape_key =
-                ui.input_mut(|i| i.consume_key(crate::Modifiers::NONE, crate::Key::Escape));
+            let abort_dnd = ui.input_mut(|i| {
+                i.consume_key(crate::Modifiers::NONE, crate::Key::Escape)
+                    || i.raw.events.contains(&crate::Event::PointerCancelled)
+            });
 
-            if abort_dnd_due_to_escape_key {
+            if abort_dnd {
                 self.payload = None;
             }
         }
