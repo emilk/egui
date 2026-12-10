@@ -545,7 +545,9 @@ impl Area {
         // TODO(emilk): if last frame was sizing pass, it should be considered invisible for smoother fade-in
         let visible_last_frame = ctx.memory(|mem| mem.areas().visible_last_frame(&layer_id));
 
-        if !visible_last_frame || state.last_became_visible_at.is_none() {
+        // Don't start the fade-in during a sizing pass: the area is invisible then,
+        // and starting the clock anyway would leave the first visible frame partially faded in.
+        if !sizing_pass && (!visible_last_frame || state.last_became_visible_at.is_none()) {
             state.last_became_visible_at = Some(ctx.input(|i| i.time));
         }
 
@@ -839,4 +841,49 @@ fn automatic_area_position(ctx: &Context, constrain_rect: Rect, layer_id: LayerI
         }
     }
     best_pos
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::RawInput;
+
+    #[test]
+    fn fade_in_starts_after_the_sizing_pass() {
+        let ctx = Context::default();
+        let id = Id::unique("fade_in_area");
+
+        let run = |time: f64| {
+            let mut output = ctx.run_ui(
+                RawInput {
+                    time: Some(time),
+                    predicted_dt: 0.016,
+                    ..Default::default()
+                },
+                |ui| {
+                    Area::new(id)
+                        .fixed_pos(pos2(10.0, 10.0))
+                        .show(ui.ctx(), |ui| {
+                            ui.label("hello");
+                        });
+                },
+            );
+            output.textures_delta.clear();
+        };
+
+        // The first frame of an area is always a sizing pass, and the area is invisible then.
+        run(10.0);
+        assert_eq!(
+            AreaState::load(&ctx, id).unwrap().last_became_visible_at,
+            None,
+            "the fade-in must not start during the sizing pass"
+        );
+
+        // The fade-in starts on the first frame the area is actually visible.
+        run(10.5);
+        assert_eq!(
+            AreaState::load(&ctx, id).unwrap().last_became_visible_at,
+            Some(10.5)
+        );
+    }
 }
