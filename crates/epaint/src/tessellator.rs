@@ -2045,7 +2045,7 @@ impl Tessellator {
 
                 // We blend so that if the stroke is semi-transparent,
                 // the fill still shines through.
-                fill = stroke.color;
+                fill = fill.blend(stroke.color);
 
                 stroke = Stroke::NONE;
             }
@@ -2960,5 +2960,37 @@ fn tessellate_band_stroke_kind() {
     assert_eq!(
         tessellate(StrokeKind::Outside).calc_bounds().y_range(),
         -2.0..=12.0
+    );
+}
+
+#[test]
+fn covering_translucent_stroke_keeps_the_fill() {
+    use crate::*;
+
+    // A stroke that is wide enough to cover the fill is painted as one fill-only
+    // shape. If that stroke is translucent, the painted color must be the stroke
+    // blended over the original fill - not the stroke color on its own.
+    let rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(10.0, 10.0));
+    let fill = Color32::RED;
+    let stroke = Stroke::new(6.0, Color32::from_white_alpha(128));
+
+    let mut mesh = Mesh::default();
+    Tessellator::new(1.0, Default::default(), [1, 1], vec![]).tessellate_shape(
+        RectShape::new(rect, 0, fill, stroke, StrokeKind::Inside).into(),
+        &mut mesh,
+    );
+
+    assert!(!mesh.is_empty());
+
+    let expected = fill.blend(stroke.color);
+    assert_eq!(expected, Color32::from_rgb(255, 128, 128));
+    let colors: Vec<Color32> = mesh.vertices.iter().map(|v| v.color).collect();
+    assert!(
+        colors.contains(&expected),
+        "expected a vertex with the blended color {expected:?}, got {colors:?}"
+    );
+    assert!(
+        !colors.contains(&stroke.color),
+        "the translucent stroke was painted without the fill under it: {colors:?}"
     );
 }
