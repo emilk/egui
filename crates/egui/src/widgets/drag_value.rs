@@ -512,6 +512,9 @@ impl Widget for DragValue<'_> {
         if change != 0.0 {
             value += speed * change;
             value = emath::round_to_decimals(value, auto_decimals);
+            // Keyboard and accessibility steps are user edits, so they must stay
+            // in the range, also when `clamp_existing_to_range` is `false`:
+            value = clamp_value_to_range(value, range.clone());
         }
 
         if old_value != value {
@@ -824,6 +827,55 @@ mod tests {
         total_assert_eq!(5.0_f64, clamp_value_to_range(5.0, 10.0..=1.0));
         total_assert_eq!(5.0_f64, clamp_value_to_range(15.0, 5.0..=1.0));
         total_assert_eq!(1.0_f64, clamp_value_to_range(-5.0, 5.0..=1.0));
+    }
+
+    /// Arrow keys and accessibility actions are user edits, so stepping must
+    /// respect the range, also with `clamp_existing_to_range(false)`.
+    #[test]
+    fn test_stepping_stays_within_range() {
+        use crate::{Context, Event, Key, Modifiers, Pos2, RawInput, Rect, vec2};
+
+        fn key(key: Key) -> Vec<Event> {
+            let event = |pressed| Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            };
+            vec![event(true), event(false)]
+        }
+
+        fn frame(ctx: &Context, value: &mut f64, clamp: bool, events: Vec<Event>) {
+            let mut output = ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(200.0, 100.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    ui.add(
+                        super::DragValue::new(value)
+                            .range(0.0..=10.0)
+                            .clamp_existing_to_range(clamp),
+                    );
+                },
+            );
+            output.textures_delta.clear();
+        }
+
+        for clamp in [true, false] {
+            let ctx = Context::default();
+            let mut value = 10.0;
+            frame(&ctx, &mut value, clamp, vec![]);
+            frame(&ctx, &mut value, clamp, key(Key::Tab));
+            frame(&ctx, &mut value, clamp, key(Key::ArrowUp));
+            assert!(value <= 10.0, "ArrowUp at the max: {value}, clamp={clamp}");
+
+            value = 0.0;
+            frame(&ctx, &mut value, clamp, key(Key::ArrowDown));
+            assert!(value >= 0.0, "ArrowDown at the min: {value}, clamp={clamp}");
+        }
     }
 
     #[test]
