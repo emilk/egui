@@ -172,8 +172,16 @@ pub(crate) fn interact(
             }
 
             PointerEvent::Released { click, button: _ } => {
+                // If the widget was already reported as being dragged, the gesture is a
+                // drag, even if the button is released within `max_click_dist` of the
+                // press. Otherwise the same gesture would be both a drag and a click.
+                let clicked_widget_was_dragged = interaction
+                    .potential_click_id
+                    .is_some_and(|id| dragged == Some(id));
+
                 if click.is_some()
                     && !input.pointer.is_decidedly_dragging()
+                    && !clicked_widget_was_dragged
                     && let Some(widget) = interaction
                         .potential_click_id
                         .and_then(|id| widgets.get(id))
