@@ -776,16 +776,25 @@ impl<'a, State> Harness<'a, State> {
     pub fn key_combination_modifiers(&self, modifiers: Modifiers, keys: &[Key]) {
         self.modifiers(modifiers);
 
-        for pressed in [true, false] {
-            for key in keys {
-                self.event(egui::Event::Key {
-                    key: *key,
-                    pressed,
-                    modifiers,
-                    repeat: false,
-                    physical_key: None,
-                });
-            }
+        for key in keys {
+            self.event(egui::Event::Key {
+                key: *key,
+                pressed: true,
+                modifiers,
+                repeat: false,
+                physical_key: None,
+            });
+        }
+        // Release the keys in reverse order, like a real keyboard chord
+        // (and like [`Self::key_combination`]):
+        for key in keys.iter().rev() {
+            self.event(egui::Event::Key {
+                key: *key,
+                pressed: false,
+                modifiers,
+                repeat: false,
+                physical_key: None,
+            });
         }
 
         self.modifiers(Modifiers::default());
