@@ -784,6 +784,8 @@ fn line_break(
 
             if first_row_indentation > 0.0
                 && !row_break_candidates.has_good_candidate(job.wrap.break_anywhere)
+                // The empty row is only worth it if the text still gets a row after it:
+                && out_rows.len() + 1 < job.wrap.max_rows
             {
                 // Allow the first row to be completely empty, because we know there will be more space on the next row:
                 // TODO(emilk): this records the height of this first row as zero, though that is probably fine since first_row_indentation usually comes with a first_row_min_height.
@@ -1741,6 +1743,32 @@ mod tests {
             "the strikethrough at {strikethrough_y} is outside the font {:?}",
             row.glyphs[0].font_rect()
         );
+    }
+
+    /// The empty first row that `leading_space` can create must not use up the whole
+    /// row budget: with `max_rows = 1` the text row was never laid out, so a long
+    /// word was replaced by nothing but the overflow character.
+    #[test]
+    fn leading_space_does_not_hide_all_text_when_rows_are_limited() {
+        let mut fonts = test_fonts();
+        let mut job = LayoutJob::single_section(
+            "o".repeat(60),
+            TextFormat::simple(FontId::monospace(14.0), Color32::WHITE),
+        );
+        job.sections[0].leading_space = 40.0;
+        job.wrap.max_width = 100.0;
+        job.wrap.max_rows = 1;
+
+        let galley = layout(&mut fonts, 1.0, job.into());
+
+        assert!(galley.elided);
+        assert_eq!(galley.rows.len(), 1);
+        let row_text = galley.rows[0].text();
+        assert!(
+            row_text.starts_with('o'),
+            "the whole text was hidden: {row_text:?}"
+        );
+        assert!(row_text.ends_with('…'), "{row_text:?}");
     }
 
     /// Regression test for <https://github.com/emilk/egui/issues/8968>:
