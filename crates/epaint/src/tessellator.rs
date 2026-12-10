@@ -2545,9 +2545,36 @@ impl Tessellator {
         // We only parallelize large/slow stuff, because each tessellation job
         // will allocate a new Mesh, and so it creates a lot of extra memory fragmentation
         // and allocations that is only worth it for large shapes.
+        // The result of each job is a single `Mesh`, which replaces the whole shape.
+        // That is only correct if the shape tessellates into a single mesh, so we
+        // only parallelize shapes that are homogeneous in texture and contain no
+        // callbacks or clears.
+        //
+        // The clip rectangle is the same for the whole `ClippedShape`, so the job
+        // only has to be told which one it is (see below).
+        fn mesh_texture(shape: &Shape) -> Option<TextureId> {
+            match shape {
+                Shape::Callback(_) | Shape::Clear(_) => None,
+                Shape::Vec(shapes) => {
+                    let mut texture_id = None;
+                    for shape in shapes {
+                        let id = mesh_texture(shape)?;
+                        if *texture_id.get_or_insert(id) != id {
+                            return None; // A mix of textures needs one mesh per texture.
+                        }
+                    }
+                    texture_id
+                }
+                _ => Some(shape.texture_id()),
+            }
+        }
+
         fn should_parallelize(shape: &Shape) -> bool {
             match shape {
-                Shape::Vec(shapes) => 4 < shapes.len() || shapes.iter().any(should_parallelize),
+                Shape::Vec(shapes) => {
+                    mesh_texture(shape).is_some()
+                        && (4 < shapes.len() || shapes.iter().any(should_parallelize))
+                }
 
                 Shape::Path(path_shape) => 32 < path_shape.points.len(),
 
@@ -2574,6 +2601,9 @@ impl Tessellator {
                 profiling::scope!("tessellate_big_shape");
                 // TODO(emilk): reuse tessellator in a thread local
                 let mut tessellator = (*self).clone();
+                // Cull against this shape's own clip rect, not whatever rect the
+                // tessellator last happened to see:
+                tessellator.set_clip_rect(clipped_shape.clip_rect);
                 let mut mesh = Mesh::default();
                 tessellator.tessellate_shape(clipped_shape.shape.clone(), &mut mesh);
                 (index, mesh)
@@ -2617,6 +2647,92 @@ impl Tessellator {
             })
             .collect()
     }
+}
+
+/// The parallel tessellator must produce the same mesh split as the serial one:
+/// one mesh per run of equal clip rect and texture.
+#[cfg(feature = "rayon")]
+#[test]
+fn parallel_tessellation_keeps_textures_separate() {
+    use crate::*;
+
+    let clip = Rect::from_min_max(pos2(0.0, 0.0), pos2(100.0, 100.0));
+    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+
+    let ellipse = || Shape::ellipse_filled(clip.center(), vec2(10.0, 10.0), Color32::WHITE);
+    let textured_mesh = |texture_id| {
+        let mut mesh = Mesh::with_texture(texture_id);
+        mesh.add_rect_with_uv(clip.shrink(10.0), uv, Color32::WHITE);
+        Shape::mesh(mesh)
+    };
+
+    // A vec of more than four shapes is parallelized as a whole, and this one mixes
+    // two textures (also inside a nested vec), so it must still be split into one
+    // mesh per texture:
+    let children = vec![
+        ellipse(),
+        textured_mesh(TextureId::Managed(2)),
+        ellipse(),
+        textured_mesh(TextureId::Managed(2)),
+        Shape::Vec(vec![ellipse(), textured_mesh(TextureId::Managed(3))]),
+    ];
+    let shapes = vec![ClippedShape::new(clip, Shape::Vec(children))];
+
+    let tessellate = |parallel: bool| {
+        let options = TessellationOptions {
+            parallel_tessellation: parallel,
+            ..Default::default()
+        };
+        Tessellator::new(1.0, options, [1024, 1024], vec![]).tessellate_shapes(shapes.clone())
+    };
+
+    // Merging these into one mesh would paint them all with one texture:
+    let split = |primitives: &[ClippedPrimitive]| -> Vec<(Rect, TextureId)> {
+        primitives
+            .iter()
+            .map(|primitive| {
+                let Primitive::Mesh(mesh) = &primitive.primitive else {
+                    panic!("expected a mesh");
+                };
+                (primitive.clip_rect, mesh.texture_id)
+            })
+            .collect()
+    };
+    assert_eq!(split(&tessellate(true)), split(&tessellate(false)));
+}
+
+/// A reused tessellator must cull each parallel job against that shape's own clip
+/// rect, not against the clip rect left over from the previous tessellation.
+#[cfg(feature = "rayon")]
+#[test]
+fn parallel_tessellation_culls_with_own_clip_rect() {
+    use crate::*;
+
+    let mut tessellator = Tessellator::new(
+        1.0,
+        TessellationOptions {
+            parallel_tessellation: true,
+            ..Default::default()
+        },
+        [1024, 1024],
+        vec![],
+    );
+    let near = Rect::from_min_max(pos2(0.0, 0.0), pos2(10.0, 10.0));
+    tessellator.tessellate_shapes(vec![ClippedShape::new(
+        near,
+        Shape::rect_filled(near, 0, Color32::WHITE),
+    )]);
+
+    let far = Rect::from_min_max(pos2(500.0, 500.0), pos2(700.0, 700.0));
+    let children = (0..6)
+        .map(|_| Shape::ellipse_filled(far.center(), vec2(5.0, 5.0), Color32::WHITE))
+        .collect();
+    let primitives =
+        tessellator.tessellate_shapes(vec![ClippedShape::new(far, Shape::Vec(children))]);
+    assert!(
+        !primitives.is_empty(),
+        "the shape was culled against a stale clip rect"
+    );
 }
 
 #[test]
