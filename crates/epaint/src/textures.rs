@@ -316,7 +316,15 @@ impl TexturesDelta {
         // Only clear previous entries on append, not on set, since within a frame a texture might
         // be created and immediately removed again.
         for id in &newer.free {
-            self.set.remove(id);
+            // A partial update can only be applied to a texture the backend already has,
+            // so keep the pending entries if `newer` has a partial update for this texture.
+            let has_partial_update = newer
+                .set
+                .get(id)
+                .is_some_and(|deltas| deltas.first().is_some_and(|delta| !delta.is_whole()));
+            if !has_partial_update {
+                self.set.remove(id);
+            }
         }
         for (id, deltas) in newer.set.drain() {
             for delta in deltas {
@@ -376,5 +384,62 @@ impl core::fmt::Debug for TexturesDelta {
             debug_struct.field("free", &self.free);
         }
         debug_struct.finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ColorImage;
+
+    fn image([w, h]: [usize; 2]) -> ImageData {
+        ColorImage::filled([w, h], crate::Color32::WHITE).into()
+    }
+
+    #[test]
+    fn append_keeps_the_base_of_a_pending_partial_update() {
+        let id = TextureId::Managed(0);
+        let options = TextureOptions::LINEAR;
+
+        // The texture is created, but the backend has not applied it yet.
+        let mut pending = TexturesDelta::default();
+        pending.push(id, ImageDelta::full(image([2, 2]), options));
+
+        // The texture is partially updated and then freed before the upload happens.
+        let mut newer = TexturesDelta::default();
+        newer.push(id, ImageDelta::partial([0, 0], image([1, 1]), options));
+        newer.free(id);
+
+        pending.append(newer);
+
+        let first_delta_is_whole = pending.set[&id].first().is_some_and(ImageDelta::is_whole);
+        let was_freed = pending.free.contains(&id);
+        pending.clear(); // avoid the debug panic on drop of unapplied deltas
+
+        assert!(
+            first_delta_is_whole,
+            "the pending upload was dropped, leaving the partial update without a texture"
+        );
+        assert!(was_freed);
+    }
+
+    #[test]
+    fn append_drops_the_pending_updates_of_a_freed_texture() {
+        let id = TextureId::Managed(0);
+
+        let mut pending = TexturesDelta::default();
+        pending.push(id, ImageDelta::full(image([2, 2]), TextureOptions::LINEAR));
+
+        let mut newer = TexturesDelta::default();
+        newer.free(id);
+
+        pending.append(newer);
+
+        let set_is_empty = pending.set.is_empty();
+        let was_freed = pending.free.contains(&id);
+        pending.clear(); // avoid the debug panic on drop of unapplied deltas
+
+        assert!(set_is_empty, "a free should drop the pending updates");
+        assert!(was_freed);
     }
 }
