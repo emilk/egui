@@ -653,6 +653,15 @@ impl Window<'_> {
             return None;
         }
 
+        // A window that is closing is still painted while it fades out, but it must not
+        // keep receiving input: its widgets would otherwise stay clickable, and it would
+        // swallow clicks meant for whatever is behind it.
+        let area = if is_open {
+            area
+        } else {
+            area.interactable(false)
+        };
+
         let area_id = area.id;
         let area_layer_id = area.layer();
         let resize_id = area_id.with("resize");
