@@ -545,10 +545,11 @@ pub fn color_picker_hsva_2d(ui: &mut Ui, hsva: &mut Hsva, alpha: Alpha) -> bool 
 ///
 /// Returns `true` on change.
 pub fn color_picker_color32(ui: &mut Ui, srgba: &mut Color32, alpha: Alpha) -> bool {
-    let mut hsva = color_cache_get(ui.ctx(), *srgba);
+    let id = ui.next_auto_id();
+    let mut hsva = color_cache_get(ui.ctx(), id, *srgba);
     let changed = color_picker_hsva_2d(ui, &mut hsva, alpha);
     *srgba = Color32::from(hsva);
-    color_cache_set(ui.ctx(), *srgba, hsva);
+    color_cache_set(ui.ctx(), id, *srgba, hsva);
     changed
 }
 
@@ -578,10 +579,11 @@ pub fn color_edit_button_hsva(ui: &mut Ui, hsva: &mut Hsva, alpha: Alpha) -> Res
 /// Shows a button with the given color.
 /// If the user clicks the button, a full color picker is shown.
 pub fn color_edit_button_srgba(ui: &mut Ui, srgba: &mut Color32, alpha: Alpha) -> Response {
-    let mut hsva = color_cache_get(ui.ctx(), *srgba);
+    let id = ui.next_auto_id();
+    let mut hsva = color_cache_get(ui.ctx(), id, *srgba);
     let response = color_edit_button_hsva(ui, &mut hsva, alpha);
     *srgba = Color32::from(hsva);
-    color_cache_set(ui.ctx(), *srgba, hsva);
+    color_cache_set(ui.ctx(), id, *srgba, hsva);
     response
 }
 
@@ -600,10 +602,11 @@ pub fn color_edit_button_srgb(ui: &mut Ui, srgb: &mut [u8; 3]) -> Response {
 /// Shows a button with the given color.
 /// If the user clicks the button, a full color picker is shown.
 pub fn color_edit_button_rgba(ui: &mut Ui, rgba: &mut Rgba, alpha: Alpha) -> Response {
-    let mut hsva = color_cache_get(ui.ctx(), *rgba);
+    let id = ui.next_auto_id();
+    let mut hsva = color_cache_get(ui.ctx(), id, *rgba);
     let response = color_edit_button_hsva(ui, &mut hsva, alpha);
     *rgba = Rgba::from(hsva);
-    color_cache_set(ui.ctx(), *rgba, hsva);
+    color_cache_set(ui.ctx(), id, *rgba, hsva);
     response
 }
 
@@ -619,18 +622,124 @@ pub fn color_edit_button_rgb(ui: &mut Ui, rgb: &mut [f32; 3]) -> Response {
 }
 
 // To ensure we keep hue slider when `srgba` is gray we store the full [`Hsva`] in a cache:
-fn color_cache_get(ctx: &Context, rgba: impl Into<Rgba>) -> Hsva {
+fn color_cache_get(ctx: &Context, id: Id, rgba: impl Into<Rgba>) -> Hsva {
     let rgba = rgba.into();
-    use_color_cache(ctx, |cc| cc.get(&rgba).copied()).unwrap_or_else(|| Hsva::from(rgba))
+    use_color_cache(ctx, |cc| cc.get(&(id, rgba)).copied()).unwrap_or_else(|| Hsva::from(rgba))
 }
 
 // To ensure we keep hue slider when `srgba` is gray we store the full [`Hsva`] in a cache:
-fn color_cache_set(ctx: &Context, rgba: impl Into<Rgba>, hsva: Hsva) {
+fn color_cache_set(ctx: &Context, id: Id, rgba: impl Into<Rgba>, hsva: Hsva) {
     let rgba = rgba.into();
-    use_color_cache(ctx, |cc| cc.set(rgba, hsva));
+    use_color_cache(ctx, |cc| cc.set((id, rgba), hsva));
 }
 
 // To ensure we keep hue slider when `srgba` is gray we store the full [`Hsva`] in a cache:
-fn use_color_cache<R>(ctx: &Context, f: impl FnOnce(&mut FixedCache<Rgba, Hsva>) -> R) -> R {
+//
+// The cache is keyed by both widget and color: the remembered hue belongs to the editing
+// state of one picker, so two pickers showing the same color must not share one hue.
+fn use_color_cache<R>(ctx: &Context, f: impl FnOnce(&mut FixedCache<(Id, Rgba), Hsva>) -> R) -> R {
     ctx.data_mut(|d| f(d.get_temp_mut_or_default(Id::NULL)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Event, Modifiers, PointerButton, RawInput};
+
+    fn click(pos: epaint::Pos2) -> Vec<Event> {
+        let button = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        vec![Event::PointerMoved(pos), button(true), button(false)]
+    }
+
+    fn run_two_pickers(
+        ctx: &Context,
+        events: Vec<Event>,
+        a: &mut Color32,
+        b: &mut Color32,
+    ) -> Vec<epaint::ClippedShape> {
+        let output = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 800.0))),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                ui.spacing_mut().slider_width = 150.0;
+                color_picker_color32(ui, a, Alpha::OnlyBlend);
+                color_picker_color32(ui, b, Alpha::OnlyBlend);
+            },
+        );
+        let shapes = output.shapes.clone();
+        output.drop_without_applying_deltas();
+        shapes
+    }
+
+    /// The gradient rects in draw order, without the checkers texture shared by several rects.
+    fn gradient_rects(shapes: &[epaint::ClippedShape]) -> Vec<Rect> {
+        let pairs: Vec<(Rect, epaint::TextureId)> = shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                Shape::Rect(r) => r.brush.as_ref().map(|b| (r.rect, b.fill_texture_id)),
+                _ => None,
+            })
+            .collect();
+        let mut counts = std::collections::HashMap::new();
+        for (_, id) in &pairs {
+            *counts.entry(*id).or_insert(0usize) += 1;
+        }
+        let checkers = counts
+            .iter()
+            .find(|(_, count)| **count > 1)
+            .map(|(id, _)| *id);
+        pairs
+            .iter()
+            .filter(|(_, id)| Some(*id) != checkers)
+            .map(|(rect, _)| *rect)
+            .collect()
+    }
+
+    /// Two pickers showing the same color must remember their own hue.
+    ///
+    /// The hue is kept in a cache so that it survives while the saturation or value is zero.
+    /// Keying that cache by color alone made two pickers share one hue: editing the hue of
+    /// one moved the hue of the other, and the next edit of the other used the wrong hue.
+    #[test]
+    fn pickers_do_not_share_hue() {
+        let ctx = Context::default();
+        let gray = Color32::from_rgb(128, 128, 128);
+
+        let mut a = gray;
+        let mut b = gray;
+        let shapes = run_two_pickers(&ctx, vec![], &mut a, &mut b);
+        let rects = gradient_rects(&shapes);
+        assert_eq!(rects.len(), 6);
+        // Each picker draws its 2D area, hue slider and alpha slider:
+        let (a_hue, b_2d) = (rects[1], rects[3]);
+
+        // Give the first picker a hue of 0.5:
+        let mut a = gray;
+        let mut b = gray;
+        run_two_pickers(&ctx, click(a_hue.center()), &mut a, &mut b);
+
+        // Drag the second picker to full saturation:
+        let mut a = gray;
+        let mut b = gray;
+        run_two_pickers(
+            &ctx,
+            click(pos2(b_2d.right(), b_2d.center().y)),
+            &mut a,
+            &mut b,
+        );
+
+        let hue = Hsva::from(b).h;
+        assert!(
+            hue < 1e-3 || 1.0 - hue < 1e-3,
+            "the second picker used the hue of the first one: {b:?} has hue {hue}"
+        );
+    }
 }
