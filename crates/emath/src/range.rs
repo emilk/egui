@@ -1,7 +1,5 @@
 use core::ops::{Div, Mul, RangeFrom, RangeFull, RangeInclusive, RangeToInclusive};
 
-use crate::fast_midpoint;
-
 /// Inclusive range of floats, i.e. `min..=max`, but more ergonomic than [`RangeInclusive`].
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -54,7 +52,8 @@ impl Rangef {
     /// The center of the range
     #[inline]
     pub fn center(self) -> f32 {
-        fast_midpoint(self.min, self.max)
+        // `fast_midpoint` overflows to infinity for large ranges, e.g. `Rangef::new(1e38, 3e38)`.
+        self.min.midpoint(self.max)
     }
 
     #[inline]
@@ -289,5 +288,18 @@ impl Div<f32> for Rangef {
             min: self.min / factor,
             max: self.max / factor,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn center_does_not_overflow() {
+        assert_eq!(Rangef::new(1e38, 3e38).center(), 2e38);
+        assert_eq!(Rangef::new(-3e38, -1e38).center(), -2e38);
+        assert_eq!(Rangef::new(-1e38, 1e38).center(), 0.0);
+        assert_eq!(Rangef::new(1.0, 5.0).center(), 3.0);
     }
 }

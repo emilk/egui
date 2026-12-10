@@ -1,6 +1,6 @@
 use alloc::fmt;
 
-use crate::{Div, Mul, NumExt as _, Pos2, Rangef, Rot2, Vec2, fast_midpoint, lerp, pos2, vec2};
+use crate::{Div, Mul, NumExt as _, Pos2, Rangef, Rot2, Vec2, lerp, pos2, vec2};
 use core::ops::{BitOr, BitOrAssign};
 
 /// A rectangular region of space.
@@ -419,9 +419,10 @@ impl Rect {
 
     #[inline(always)]
     pub fn center(&self) -> Pos2 {
+        // `fast_midpoint` overflows to infinity for large rects.
         Pos2 {
-            x: fast_midpoint(self.min.x, self.max.x),
-            y: fast_midpoint(self.min.y, self.max.y),
+            x: self.min.x.midpoint(self.max.x),
+            y: self.min.y.midpoint(self.max.y),
         }
     }
 
@@ -925,6 +926,16 @@ mod tests {
         assert_eq!(r.distance_sq_to_pos(pos2(15.0, 5.0)), 25.0); // above
         assert_eq!(r.distance_sq_to_pos(pos2(15.0, 25.0)), 25.0); // below
         assert_eq!(r.distance_sq_to_pos(pos2(25.0, 5.0)), 50.0); // right and above
+    }
+
+    #[test]
+    fn center_does_not_overflow() {
+        let huge = Rect::from_min_max(pos2(1e38, -3e38), pos2(3e38, -1e38));
+        assert_eq!(huge.center(), pos2(2e38, -2e38));
+        assert_eq!(
+            Rect::from_min_max(pos2(-1e38, 1.0), pos2(1e38, 5.0)).center(),
+            pos2(0.0, 3.0)
+        );
     }
 
     #[test]
