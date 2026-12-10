@@ -111,11 +111,14 @@ impl Aligned {
         let mut cursor = cursor_before;
         match (main_dir, align2.0[axis]) {
             (Direction::LeftToRight | Direction::TopDown, Align::Max) => {
-                cursor.max[axis] = placed_rect.min[axis] - spacing;
+                // If the contents are larger than the available space, there is no room to
+                // reserve in front of them, so the cursor stays at the start of the Ui.
+                cursor.max[axis] = (placed_rect.min[axis] - spacing).max(cursor.min[axis]);
                 ui.set_cursor(cursor);
             }
             (Direction::RightToLeft | Direction::BottomUp, Align::Min) => {
-                cursor.min[axis] = placed_rect.max[axis] + spacing;
+                // Same as above, mirrored: keep the cursor at the end of the Ui.
+                cursor.min[axis] = (placed_rect.max[axis] + spacing).min(cursor.max[axis]);
                 ui.set_cursor(cursor);
             }
             _ => {}
@@ -141,7 +144,7 @@ fn place(align2: Align2, size: Vec2, available_rect: Rect) -> Rect {
 mod tests {
     use emath::vec2;
 
-    use crate::{Align2, Aligned, Context, FontDefinitions, Rect};
+    use crate::{Align2, Aligned, Context, FontDefinitions, Rect, Vec2};
 
     /// Run one frame of a single [`Aligned`] and return the rect of its contents, and the rect of the parent.
     fn run_frame(ctx: &Context) -> (Rect, Rect) {
@@ -155,6 +158,90 @@ mod tests {
         });
         output.drop_without_applying_deltas();
         rects.expect("The closure was not called")
+    }
+
+    /// Run one frame of a single [`Aligned`] with contents of `content_size`,
+    /// in a parent [`Ui`] of `parent_size` with the given layout and alignment,
+    /// returning the rect of the contents and the rect of the widget added after them.
+    fn run_frame_with(
+        ctx: &Context,
+        parent_size: Vec2,
+        layout: crate::Layout,
+        align2: Align2,
+        content_size: Vec2,
+    ) -> (Rect, Rect) {
+        let mut rects = None;
+        let input = crate::RawInput {
+            screen_rect: Some(Rect::from_min_size(crate::Pos2::ZERO, parent_size)),
+            ..Default::default()
+        };
+        let output = ctx.run_ui(input, |ui| {
+            ui.with_layout(layout, |ui| {
+                let response = Aligned::new(align2).show(ui, |ui| {
+                    ui.allocate_space(content_size);
+                });
+                let next_rect = ui.allocate_space(vec2(10.0, 10.0)).1;
+                rects = Some((response.response.rect, next_rect));
+            });
+        });
+        output.drop_without_applying_deltas();
+        rects.expect("The closure was not called")
+    }
+
+    /// Contents larger than the space they are aligned in must not push the cursor out of the
+    /// parent [`Ui`] - there is simply no room to reserve in front of them.
+    #[test]
+    fn oversized_contents_keep_the_cursor_inside() {
+        let ctx = Context::default();
+        ctx.set_fonts(FontDefinitions::empty());
+
+        let parent_size = vec2(100.0, 100.0);
+        let content_size = vec2(200.0, 200.0);
+        let layout = crate::Layout::top_down(crate::Align::Min);
+
+        // First frame measures, second frame places:
+        let _ = run_frame_with(
+            &ctx,
+            parent_size,
+            layout,
+            Align2::RIGHT_BOTTOM,
+            content_size,
+        );
+        let (content_rect, next_rect) = run_frame_with(
+            &ctx,
+            parent_size,
+            layout,
+            Align2::RIGHT_BOTTOM,
+            content_size,
+        );
+
+        assert_eq!(content_rect.size(), content_size);
+        assert!(
+            next_rect.min.y >= 0.0,
+            "The cursor was pushed above the parent Ui: the next widget ended up at {next_rect:?}"
+        );
+    }
+
+    /// The mirror case: right-to-left layout, contents aligned to the left.
+    #[test]
+    fn oversized_contents_keep_the_cursor_inside_rtl() {
+        let ctx = Context::default();
+        ctx.set_fonts(FontDefinitions::empty());
+
+        let parent_size = vec2(100.0, 100.0);
+        let content_size = vec2(200.0, 200.0);
+        let layout = crate::Layout::right_to_left(crate::Align::Center);
+
+        // First frame measures, second frame places:
+        let _ = run_frame_with(&ctx, parent_size, layout, Align2::LEFT_TOP, content_size);
+        let (content_rect, next_rect) =
+            run_frame_with(&ctx, parent_size, layout, Align2::LEFT_TOP, content_size);
+
+        assert_eq!(content_rect.size(), content_size);
+        assert!(
+            next_rect.max.x <= parent_size.x,
+            "The cursor was pushed right of the parent Ui: the next widget ended up at {next_rect:?}"
+        );
     }
 
     #[test]
