@@ -140,7 +140,11 @@ impl Widget for ProgressBar {
                 .rect_filled(outer_rect, corner_radius, visuals.extreme_bg_color);
             let min_width =
                 2.0 * f32::max(corner_radius.sw as _, corner_radius.nw as _).at_most(half_height);
-            let filled_width = (outer_rect.width() * progress).at_least(min_width);
+            // The cap is as wide as it is tall, so it may not fit in a bar that is narrower
+            // than it is tall. Never paint the fill outside the bar:
+            let filled_width = (outer_rect.width() * progress)
+                .at_least(min_width)
+                .at_most(outer_rect.width());
             let inner_rect =
                 Rect::from_min_size(outer_rect.min, vec2(filled_width, outer_rect.height()));
 
@@ -204,5 +208,40 @@ impl Widget for ProgressBar {
         }
 
         response
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Context, RawInput};
+
+    /// The fill must stay inside the bar it belongs to,
+    /// even when the bar is narrower than it is tall (where the rounded cap does not fit).
+    #[test]
+    fn fill_stays_inside_a_narrow_bar() {
+        let ctx = Context::default();
+        ctx.set_fonts(crate::FontDefinitions::empty());
+
+        let mut bar_rect = Rect::NOTHING;
+        let mut output = ctx.run_ui(RawInput::default(), |ui| {
+            bar_rect = ui.add(ProgressBar::new(0.5).desired_width(10.0)).rect;
+        });
+        output.textures_delta.clear();
+
+        let mut painted = Vec::new();
+        for clipped in &output.shapes {
+            if let Shape::Rect(rect_shape) = &clipped.shape {
+                painted.push(rect_shape.rect);
+            }
+        }
+
+        assert!(!painted.is_empty(), "expected the bar to be painted");
+        for rect in painted {
+            assert!(
+                bar_rect.contains_rect(rect),
+                "painted {rect:?} outside the bar {bar_rect:?}"
+            );
+        }
     }
 }
