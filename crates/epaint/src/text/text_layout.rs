@@ -872,6 +872,23 @@ fn line_break(
     }
 }
 
+/// For each glyph, whether it starts a grapheme cluster.
+///
+/// There is one glyph per char (see [`emit_continuation_glyphs`]), so this is the
+/// grapheme segmentation of the glyph chars.
+fn grapheme_starts(glyphs: &[Glyph]) -> Vec<bool> {
+    use unicode_segmentation::UnicodeSegmentation as _;
+
+    let text: String = glyphs.iter().map(|glyph| glyph.chr).collect();
+    let mut starts = vec![false; glyphs.len()];
+    let mut char_index = 0;
+    for cluster in text.graphemes(true) {
+        starts[char_index] = true;
+        char_index += cluster.chars().count();
+    }
+    starts
+}
+
 /// Trims the last glyphs in the row and replaces it with an overflow character (e.g. `…`).
 ///
 /// Called before we have any Y coordinates.
@@ -884,6 +901,9 @@ fn replace_last_glyph_with_overflow_character(
     let Some(overflow_character) = job.wrap.overflow_character else {
         return;
     };
+
+    // A row may only end between grapheme clusters, so we trim whole clusters.
+    let cluster_starts = grapheme_starts(&row.glyphs);
 
     let mut section_index = row
         .glyphs
@@ -985,11 +1005,24 @@ fn replace_last_glyph_with_overflow_character(
             return;
         }
 
-        // We didn't fit - pop the last glyph and try again.
-        if let Some(last_glyph) = row.glyphs.pop() {
+        // We didn't fit - drop the last grapheme cluster and try again.
+        //
+        // Popping one glyph at a time could leave half a cluster behind (a base
+        // without its combining mark, or half an emoji), rendering different
+        // text than the one that was laid out.
+        loop {
+            let Some(last_glyph) = row.glyphs.pop() else {
+                section_index = row.section_index_at_start;
+                break;
+            };
             section_index = last_glyph.section_index;
-        } else {
-            section_index = row.section_index_at_start;
+            if cluster_starts
+                .get(row.glyphs.len())
+                .copied()
+                .unwrap_or(true)
+            {
+                break;
+            }
         }
     }
 }
@@ -3004,5 +3037,88 @@ mod tests {
         let glyphs = &galley.rows[0].row.glyphs;
         let details: Vec<_> = glyphs.iter().map(|g| (g.chr, g.advance_width)).collect();
         (galley.size().x, glyphs.len(), details)
+    }
+
+    /// Truncation must not split a grapheme cluster.
+    ///
+    /// A combining mark is placed on a rounded pixel, so it can sit to the right
+    /// of its base glyph's unrounded advance. At such a width the mark alone can
+    /// leave no room for the overflow character while its base does, and trimming
+    /// glyph by glyph would keep the base and drop the mark.
+    #[test]
+    #[cfg(feature = "default_fonts")]
+    fn truncation_does_not_split_a_grapheme_cluster() {
+        use unicode_segmentation::UnicodeSegmentation as _;
+
+        let mut fonts = test_fonts();
+        let font_id = FontId::proportional(14.0);
+        let ellipsis_width = layout(
+            &mut fonts,
+            1.0,
+            Arc::new(LayoutJob::simple(
+                "\u{2026}".to_owned(),
+                font_id.clone(),
+                Color32::WHITE,
+                f32::INFINITY,
+            )),
+        )
+        .rows[0]
+            .glyphs[0]
+            .advance_width;
+
+        // Find the base character whose combining mark rounds furthest past its
+        // base's advance.
+        let mut best: Option<(char, f32, f32)> = None;
+        for base in "abcdefghijklmnopqrstuvwxyz".chars() {
+            let mut job = LayoutJob::simple(
+                format!("{base}\u{301}").repeat(4),
+                font_id.clone(),
+                Color32::WHITE,
+                f32::INFINITY,
+            );
+            job.round_output_to_gui = false;
+            let galley = layout(&mut fonts, 1.0, Arc::new(job));
+            let glyphs = &galley.rows[0].glyphs;
+            if let [base_glyph, mark_glyph, ..] = glyphs.as_slice() {
+                let gap = mark_glyph.pos.x - base_glyph.max_x();
+                if 0.0 < gap && best.is_none_or(|(_, _, best_gap)| best_gap < gap) {
+                    best = Some((base, base_glyph.max_x(), mark_glyph.pos.x));
+                }
+            }
+        }
+        let Some((base, base_end, mark_x)) = best else {
+            panic!("no base character whose combining mark rounds past its advance");
+        };
+
+        let wrap_width = base_end + ellipsis_width + (mark_x - base_end) / 2.0;
+        let text = format!("{base}\u{301}").repeat(4);
+        let mut job = LayoutJob::simple(text.clone(), font_id, Color32::WHITE, wrap_width);
+        job.round_output_to_gui = false;
+        job.wrap.max_rows = 1;
+        job.wrap.break_anywhere = true;
+        let galley = layout(&mut fonts, 1.0, Arc::new(job));
+
+        assert!(galley.elided);
+        let row = &galley.rows[0];
+        assert_eq!(
+            row.glyphs.last().map(|glyph| glyph.chr),
+            Some('\u{2026}'),
+            "the row should end with the overflow character: {:?}",
+            row.text()
+        );
+
+        // The glyphs kept before the ellipsis must be whole grapheme clusters.
+        let mut cluster_starts = vec![];
+        let mut char_index = 0;
+        for cluster in text.graphemes(true) {
+            cluster_starts.push(char_index);
+            char_index += cluster.chars().count();
+        }
+        let kept = row.glyphs.len() - 1;
+        assert!(
+            cluster_starts.contains(&kept),
+            "kept {kept} glyphs of {text:?}, which ends inside a grapheme cluster: {:?}",
+            row.text()
+        );
     }
 }
