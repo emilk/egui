@@ -600,7 +600,51 @@ impl Painter {
                 (glow::RGBA8, glow::RGBA)
             };
 
+            // The GL context is shared with the embedding application, which may
+            // have left unpack state set that does not match our tightly packed
+            // RGBA `data`: `UNPACK_ROW_LENGTH`/`UNPACK_SKIP_*` shift every row (and
+            // can read out of bounds), `UNPACK_ALIGNMENT` pads the rows, and a bound
+            // `PIXEL_UNPACK_BUFFER` replaces `data` as the source. Save it, reset it
+            // for the upload, and restore it afterwards.
+            let unpack_alignment = self.gl.get_parameter_i32(glow::UNPACK_ALIGNMENT);
             self.gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
+
+            // `UNPACK_ROW_LENGTH`/`UNPACK_SKIP_*` do not exist in OpenGL ES 2/WebGL 1.
+            let unpack_rows = if self.is_webgl_1 {
+                None
+            } else {
+                let saved = [
+                    self.gl.get_parameter_i32(glow::UNPACK_ROW_LENGTH),
+                    self.gl.get_parameter_i32(glow::UNPACK_SKIP_ROWS),
+                    self.gl.get_parameter_i32(glow::UNPACK_SKIP_PIXELS),
+                ];
+                self.gl.pixel_store_i32(glow::UNPACK_ROW_LENGTH, 0);
+                self.gl.pixel_store_i32(glow::UNPACK_SKIP_ROWS, 0);
+                self.gl.pixel_store_i32(glow::UNPACK_SKIP_PIXELS, 0);
+                Some(saved)
+            };
+
+            #[cfg(not(target_arch = "wasm32"))]
+            let unpack_buffer = if self.supports_pixel_buffer_objects() {
+                let bound = self.gl.get_parameter_i32(glow::PIXEL_UNPACK_BUFFER_BINDING);
+                let buffer = core::num::NonZeroU32::new(bound as u32).map(glow::NativeBuffer);
+                if buffer.is_some() {
+                    self.gl.bind_buffer(glow::PIXEL_UNPACK_BUFFER, None);
+                }
+                buffer
+            } else {
+                None
+            };
+            #[cfg(target_arch = "wasm32")]
+            let unpack_buffer: Option<glow::Buffer> = {
+                // `glow`'s web backend cannot turn the raw binding back into a
+                // `Buffer` key, so the binding cannot be restored here; unbind it
+                // anyway, as a bound `PIXEL_UNPACK_BUFFER` breaks the upload entirely.
+                if self.supports_pixel_buffer_objects() {
+                    self.gl.bind_buffer(glow::PIXEL_UNPACK_BUFFER, None);
+                }
+                None
+            };
 
             let level = 0;
             if let Some([x, y]) = pos {
@@ -634,10 +678,39 @@ impl Painter {
                 check_for_gl_error!(&self.gl, "tex_image_2d");
             }
 
+            self.gl
+                .pixel_store_i32(glow::UNPACK_ALIGNMENT, unpack_alignment);
+            if let Some([row_length, skip_rows, skip_pixels]) = unpack_rows {
+                self.gl.pixel_store_i32(glow::UNPACK_ROW_LENGTH, row_length);
+                self.gl.pixel_store_i32(glow::UNPACK_SKIP_ROWS, skip_rows);
+                self.gl
+                    .pixel_store_i32(glow::UNPACK_SKIP_PIXELS, skip_pixels);
+            }
+            if let Some(buffer) = unpack_buffer {
+                self.gl.bind_buffer(glow::PIXEL_UNPACK_BUFFER, Some(buffer));
+            }
+
             if options.mipmap_mode.is_some() {
                 self.gl.generate_mipmap(glow::TEXTURE_2D);
                 check_for_gl_error!(&self.gl, "generate_mipmap");
             }
+        }
+    }
+
+    /// Whether pixel buffer objects (`PIXEL_UNPACK_BUFFER`) are supported.
+    fn supports_pixel_buffer_objects(&self) -> bool {
+        let version = self.gl.version();
+        if version.is_embedded {
+            // Core in OpenGL ES 3.0 and WebGL 2.
+            version.major >= 3
+        } else {
+            // Core in desktop OpenGL 2.1, an extension before that.
+            version.major > 2
+                || (version.major == 2 && version.minor >= 1)
+                || self
+                    .gl
+                    .supported_extensions()
+                    .contains("GL_ARB_pixel_buffer_object")
         }
     }
 
