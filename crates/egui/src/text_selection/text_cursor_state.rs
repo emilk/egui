@@ -339,6 +339,7 @@ fn select_word_at(text: &str, ccursor: CCursor) -> CCursorRange {
 enum WordSegmentAt {
     /// The cursor is on this word.
     Word(core::ops::Range<CharIndex>),
+
     /// The cursor is inside this run of non-word characters (whitespace or punctuation).
     Other(core::ops::Range<CharIndex>),
 }
