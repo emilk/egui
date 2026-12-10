@@ -62,6 +62,9 @@ impl TextureManager {
                 meta.resolution = delta.image.resolution();
                 meta.bytes_per_pixel = delta.image.bytes_per_pixel();
             }
+            // The painter samples with the options of the latest delta,
+            // also for partial updates:
+            meta.options = delta.options;
             self.delta.push(id, delta);
         } else {
             debug_assert!(false, "Tried setting texture {id:?} which is not allocated");
@@ -376,5 +379,47 @@ impl core::fmt::Debug for TexturesDelta {
             debug_struct.field("free", &self.free);
         }
         debug_struct.finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Color32, ColorImage};
+
+    #[test]
+    fn set_keeps_texture_meta_in_sync() {
+        let mut manager = TextureManager::default();
+        let id = manager.alloc(
+            "test".to_owned(),
+            ColorImage::new([2, 2], vec![Color32::WHITE; 4]).into(),
+            TextureOptions::LINEAR,
+        );
+        assert_eq!(manager.meta(id).unwrap().options, TextureOptions::LINEAR);
+
+        // A whole-texture update changes the resolution and the options:
+        manager.set(
+            id,
+            ImageDelta::full(
+                ColorImage::new([4, 1], vec![Color32::WHITE; 4]),
+                TextureOptions::NEAREST,
+            ),
+        );
+        let meta = manager.meta(id).unwrap();
+        assert_eq!(meta.resolution, [4, 1]);
+        assert_eq!(meta.options, TextureOptions::NEAREST);
+
+        // A partial update can also change the sampler options:
+        manager.set(
+            id,
+            ImageDelta::partial(
+                [0, 0],
+                ColorImage::new([1, 1], vec![Color32::WHITE]),
+                TextureOptions::LINEAR_REPEAT,
+            ),
+        );
+        let meta = manager.meta(id).unwrap();
+        assert_eq!(meta.resolution, [4, 1]);
+        assert_eq!(meta.options, TextureOptions::LINEAR_REPEAT);
     }
 }
