@@ -1732,13 +1732,18 @@ fn paint_fade_areas_impl(ui: &Ui, inner_rect: Rect, content_size: Vec2, offset: 
 
     let paint_rect = inner_rect.intersect(ui.min_rect());
 
+    // Don't let a fade grow longer than the edge it is painted on,
+    // or it would paint outside of a small scroll area:
+    let fade_height = fade_size.min(paint_rect.height());
+    let fade_width = fade_size.min(paint_rect.width());
+
     // Top fade: animate opacity based on how far we've scrolled down.
     if 0.0 < offset.y {
         let t = (offset.y / fade_size).clamp(0.0, 1.0) * strength;
         let bg_faded = bg.gamma_multiply(t);
         let rect = Rect::from_min_max(
             paint_rect.left_top(),
-            pos2(paint_rect.right(), paint_rect.top() + fade_size),
+            pos2(paint_rect.right(), paint_rect.top() + fade_height),
         );
         ui.painter().add(Shape::gradient_rect(
             rect,
@@ -1753,7 +1758,7 @@ fn paint_fade_areas_impl(ui: &Ui, inner_rect: Rect, content_size: Vec2, offset: 
         let t = (distance_from_bottom / fade_size).clamp(0.0, 1.0) * strength;
         let bg_faded = bg.gamma_multiply(t);
         let rect = Rect::from_min_max(
-            pos2(paint_rect.left(), paint_rect.bottom() - fade_size),
+            pos2(paint_rect.left(), paint_rect.bottom() - fade_height),
             paint_rect.right_bottom(),
         );
         ui.painter().add(Shape::gradient_rect(
@@ -1769,7 +1774,7 @@ fn paint_fade_areas_impl(ui: &Ui, inner_rect: Rect, content_size: Vec2, offset: 
         let bg_faded = bg.gamma_multiply(t);
         let rect = Rect::from_min_max(
             paint_rect.left_top(),
-            pos2(paint_rect.left() + fade_size, paint_rect.bottom()),
+            pos2(paint_rect.left() + fade_width, paint_rect.bottom()),
         );
         ui.painter().add(Shape::gradient_rect(
             rect,
@@ -1784,7 +1789,7 @@ fn paint_fade_areas_impl(ui: &Ui, inner_rect: Rect, content_size: Vec2, offset: 
         let t = (distance_from_right / fade_size).clamp(0.0, 1.0) * strength;
         let bg_faded = bg.gamma_multiply(t);
         let rect = Rect::from_min_max(
-            pos2(paint_rect.right() - fade_size, paint_rect.top()),
+            pos2(paint_rect.right() - fade_width, paint_rect.top()),
             paint_rect.right_bottom(),
         );
         ui.painter().add(Shape::gradient_rect(
@@ -1798,6 +1803,57 @@ fn paint_fade_areas_impl(ui: &Ui, inner_rect: Rect, content_size: Vec2, offset: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A `ScrollArea` that is shorter than the fade size must not paint its
+    /// edge fade outside of itself.
+    #[test]
+    fn fade_stays_inside_a_short_scroll_area() {
+        use crate::{RawInput, vec2};
+
+        fn painted_regions(output: &crate::FullOutput) -> Vec<Rect> {
+            output
+                .shapes
+                .iter()
+                .filter_map(|clipped| {
+                    // The fades are the only meshes painted by the scroll area.
+                    let Shape::Mesh(mesh) = &clipped.shape else {
+                        return None;
+                    };
+                    Some(mesh.calc_bounds().intersect(clipped.clip_rect))
+                })
+                .collect()
+        }
+
+        let ctx = Context::default();
+        let mut area = Rect::NOTHING;
+        let output = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 300.0))),
+                ..Default::default()
+            },
+            |ui| {
+                ui.add_space(10.0); // So painting outside of the area is visible in the output.
+                let output = ScrollArea::vertical()
+                    .min_scrolled_height(0.0)
+                    .max_height(5.0)
+                    .show(ui, |ui| {
+                        ui.set_width(300.0);
+                        ui.set_height(200.0);
+                    });
+                area = output.inner_rect;
+            },
+        );
+
+        assert_eq!(area.height(), 5.0);
+        for region in painted_regions(&output) {
+            assert!(
+                area.contains_rect(region),
+                "{region:?} is painted outside of the ScrollArea at {area:?}"
+            );
+        }
+
+        output.drop_without_applying_deltas();
+    }
 
     #[test]
     fn clamped_offset() {
