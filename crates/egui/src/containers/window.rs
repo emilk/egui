@@ -649,7 +649,10 @@ impl Window<'_> {
             is_open,
             emath::easing::cubic_out,
         );
-        if opacity <= 0.0 {
+        if opacity <= 0.0 || (!is_open && !fade_out) {
+            // Either the fade-out animation finished, or it was disabled and we
+            // should hide the window right away instead of keeping it fully
+            // visible (and interactive) for the duration of the animation.
             return None;
         }
 
