@@ -65,28 +65,31 @@ impl crate::View for BandDemo {
                 );
                 ui.end_row();
 
-                ui.label("Fill opacity");
+                let label = ui.label("Fill opacity");
                 ui.add(
                     egui::DragValue::new(&mut self.fill_opacity)
                         .speed(0.01)
                         .range(0.0..=1.0),
-                );
+                )
+                .labelled_by(label.id);
                 ui.end_row();
 
-                ui.label("Stroke opacity");
+                let label = ui.label("Stroke opacity");
                 ui.add(
                     egui::DragValue::new(&mut self.stroke_opacity)
                         .speed(0.01)
                         .range(0.0..=1.0),
-                );
+                )
+                .labelled_by(label.id);
                 ui.end_row();
 
-                ui.label("Stroke width");
+                let label = ui.label("Stroke width");
                 ui.add(
                     egui::DragValue::new(&mut self.stroke_width)
                         .speed(0.1)
                         .range(0.0..=10.0),
-                );
+                )
+                .labelled_by(label.id);
                 ui.end_row();
 
                 ui.label("Stroke kind");
