@@ -150,7 +150,7 @@ impl Widget for DatePickerButton<'_> {
         }
         let mut button_response = ui.add(button);
         if button_response.clicked() {
-            button_state.picker_visible = true;
+            button_state.picker_visible = !button_state.picker_visible;
             ui.data_mut(|data| data.insert_persisted(id, button_state.clone()));
         }
 
