@@ -1129,3 +1129,26 @@ pub fn scene_with_zero_rect_and_unbounded_zoom_should_not_produce_nan() {
         "scene_rect: {scene_rect:?}"
     );
 }
+
+/// <https://github.com/emilk/egui/issues/8697>
+///
+/// A step used to advance the clock by a full `step_dt` for every queued event,
+/// so the press and release of a click drifted apart and two clicks never landed
+/// inside egui's double-click window.
+#[test]
+pub fn double_click_from_queued_events_registers() {
+    let mut harness = Harness::new_ui_state(
+        |ui, double_clicks: &mut usize| {
+            if ui.button("Double click me").double_clicked() {
+                *double_clicks += 1;
+            }
+        },
+        0,
+    );
+
+    harness.get_by_label("Double click me").click();
+    harness.get_by_label("Double click me").click();
+    harness.run();
+
+    assert_eq!(*harness.state(), 1);
+}
