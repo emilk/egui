@@ -30,6 +30,7 @@ default = [
   "macos-window-resize-jitter-fix",
   "wgpu/default",
   "wgpu/webgl", # A very important fallback for web support
+  "windows-present-above-child-windows",
 ]
 
 ## Enables the `capture` module for capturing screenshots.
@@ -56,6 +57,11 @@ fragile-send-sync-non-atomic-wasm = ["wgpu/fragile-send-sync-non-atomic-wasm"]
 ## with a different backend (e.g. Vulkan or GL) on macOS without pulling in Metal.
 macos-window-resize-jitter-fix = ["wgpu/metal"]
 
+## Lets egui present above the child windows of its window on Windows,
+## see `WgpuConfiguration::present_above_child_windows`.
+## This requires the `wgpu/dx12` backend. It does nothing on other platforms.
+windows-present-above-child-windows = ["dep:windows", "wgpu/dx12"]
+
 [dependencies]
 epaint = { workspace = true, default-features = false, features = ["bytemuck"] }
 
@@ -73,3 +79,10 @@ wgpu = { workspace = true, features = ["wgsl", "web"] }
 
 egui = { workspace = true, optional = true, default-features = false }
 winit = { workspace = true, optional = true, default-features = false }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { workspace = true, optional = true, features = [
+  "Win32_Foundation",
+  "Win32_Graphics_DirectComposition",
+  "Win32_System_LibraryLoader",
+] }

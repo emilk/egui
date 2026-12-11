@@ -331,6 +331,27 @@ pub struct WgpuConfiguration {
     /// How to create the wgpu adapter & device
     pub wgpu_setup: WgpuSetup,
 
+    /// On Windows, present egui above the child windows of its windows.
+    ///
+    /// A child window, such as a web view, normally covers everything egui paints. With this,
+    /// egui presents into a `DirectComposition` visual above the child windows instead. egui
+    /// then paints over them, and they show through where egui clears its surface, e.g. under
+    /// an `egui::EmbeddedView` below egui's surface.
+    ///
+    /// The surface keeps its alpha from the start, as in a transparent window, since DX12
+    /// can't change the alpha mode of a surface once it is configured.
+    ///
+    /// The surface needs wgpu's DX12 backend, so with [`WgpuSetup::CreateNew`], egui picks a
+    /// DX12 adapter. If egui can't present above the child windows, it logs a warning and
+    /// presents as usual.
+    ///
+    /// Requires the `windows-present-above-child-windows` feature, which is on by default.
+    /// Does nothing on other platforms. Off by default.
+    //
+    // TODO(gfx-rs/wgpu#11392): Revert this commit once we are on a wgpu with
+    // `Dx12SwapchainKind::DxgiFromTopmostVisual`, which does the same thing.
+    pub present_above_child_windows: bool,
+
     /// Callback for surface status changes.
     ///
     /// Called with the [`wgpu::CurrentSurfaceTexture`] result whenever acquiring a frame
@@ -363,11 +384,13 @@ impl core::fmt::Debug for WgpuConfiguration {
         let Self {
             surface,
             wgpu_setup,
+            present_above_child_windows,
             on_surface_status: _,
         } = self;
         f.debug_struct("WgpuConfiguration")
             .field("surface", &surface)
             .field("wgpu_setup", &wgpu_setup)
+            .field("present_above_child_windows", &present_above_child_windows)
             .finish_non_exhaustive()
     }
 }
@@ -388,6 +411,7 @@ impl Default for WgpuConfiguration {
             // No display handle available at this point — callers should replace this with
             // `WgpuSetup::from_display_handle(...)` before creating the instance if one is available.
             wgpu_setup: WgpuSetup::without_display_handle(),
+            present_above_child_windows: false,
             on_surface_status: Arc::new(|status| match status {
                 wgpu::CurrentSurfaceTexture::Outdated => {
                     // The compositor changed the surface (resize, scale, output, …). wgpu
