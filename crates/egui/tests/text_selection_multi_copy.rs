@@ -1,7 +1,7 @@
 //! Regression tests for copying a multi-widget label text selection.
 //!
 //! When a drag that started in one label is released just past that label's edge,
-//! the neighbouring label only touches the selection at its very edge.
+//! the neighboring label only touches the selection at its very edge.
 //! It must not contribute its whole text to the clipboard.
 
 use core::cell::Cell;
@@ -27,7 +27,7 @@ fn frame(ctx: &Context, events: Vec<Event>) -> FrameResult {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             first.set(ui.add(Label::new("b37cc68")).rect);
-            second.set(ui.add(Label::new("neighbour")).rect);
+            second.set(ui.add(Label::new("neighbor")).rect);
         });
     });
     output.textures_delta.clear();
@@ -92,8 +92,8 @@ fn releasing_past_the_right_edge_does_not_copy_the_next_label() {
 
     let copied = copy(&ctx);
     assert!(
-        !copied.iter().any(|text| text.contains("neighbour")),
-        "copied the neighbouring run: {copied:?}"
+        !copied.iter().any(|text| text.contains("neighbor")),
+        "copied the neighboring run: {copied:?}"
     );
     // The selection only covers the end of the first label:
     assert!(
