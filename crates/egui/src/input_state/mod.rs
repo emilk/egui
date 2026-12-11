@@ -1087,6 +1087,13 @@ pub struct PointerState {
     /// `None` if no mouse click occurred.
     last_click_pos: Option<Pos2>,
 
+    /// Which button made the last click?
+    ///
+    /// Used so that a click of one button is not counted as a double click
+    /// together with a previous click of another button.
+    #[cfg_attr(feature = "serde", serde(default))]
+    last_click_button: Option<PointerButton>,
+
     /// When did the pointer get click last?
     /// Used to check for double-clicks.
     last_click_time: f64,
@@ -1126,6 +1133,7 @@ impl Default for PointerState {
             started_decidedly_dragging: false,
             press_click_count: 0,
             last_click_pos: None,
+            last_click_button: None,
             last_click_time: f64::NEG_INFINITY,
             last_last_click_time: f64::NEG_INFINITY,
             last_move_time: f64::NEG_INFINITY,
@@ -1222,7 +1230,7 @@ impl PointerState {
                         self.has_moved_too_much_for_a_click = false;
 
                         // Would a click ending this press be a double- or triple-click?
-                        self.press_click_count = self.click_count(time, pos);
+                        self.press_click_count = self.click_count(time, pos, button);
 
                         self.pointer_events.push(PointerEvent::Pressed {
                             position: pos,
@@ -1233,11 +1241,18 @@ impl PointerState {
                         let clicked = self.could_any_button_be_click();
 
                         let click = if clicked {
-                            let count = self.click_count(time, pos);
+                            let count = self.click_count(time, pos, button);
 
-                            self.last_last_click_time = self.last_click_time;
+                            // A click of another button starts a new click sequence:
+                            // it cannot be a triple click together with the last one.
+                            self.last_last_click_time = if self.last_click_button == Some(button) {
+                                self.last_click_time
+                            } else {
+                                f64::NEG_INFINITY
+                            };
                             self.last_click_time = time;
                             self.last_click_pos = Some(pos);
+                            self.last_click_button = Some(button);
 
                             Some(Click {
                                 pos,
@@ -1426,17 +1441,20 @@ impl PointerState {
         (self.time - self.last_click_time) as f32
     }
 
-    /// How many clicks (1, 2 or 3) a click at the given time and place would count as,
-    /// given the previous clicks.
+    /// How many clicks (1, 2 or 3) a click of the given button at the given time and place
+    /// would count as, given the previous clicks.
     ///
     /// Used both when a button is pressed (for [`Self::press_click_count`])
     /// and when it is released (for [`Click::count`]), so that the two always agree.
-    fn click_count(&self, time: f64, pos: Pos2) -> u32 {
+    fn click_count(&self, time: f64, pos: Pos2, button: PointerButton) -> u32 {
         let click_dist_sq = self
             .last_click_pos
             .map_or(0.0, |last_pos| last_pos.distance_sq(pos));
 
-        let double_click = (time - self.last_click_time) < self.options.max_double_click_delay
+        // Only a click of the same button continues a double- or triple-click:
+        // a quick left click followed by a right click is not a double right click.
+        let double_click = self.last_click_button == Some(button)
+            && (time - self.last_click_time) < self.options.max_double_click_delay
             && click_dist_sq < self.options.max_click_dist * self.options.max_click_dist;
         let triple_click = double_click
             && (self.last_click_time - self.last_last_click_time)
@@ -1769,6 +1787,7 @@ impl PointerState {
             started_decidedly_dragging,
             press_click_count,
             last_click_pos,
+            last_click_button,
             last_click_time,
             last_last_click_time,
             pointer_events,
@@ -1797,10 +1816,125 @@ impl PointerState {
         ));
         ui.label(format!("press_click_count: {press_click_count}"));
         ui.label(format!("last_click_pos: {last_click_pos:#?}"));
+        ui.label(format!("last_click_button: {last_click_button:#?}"));
         ui.label(format!("last_click_time: {last_click_time:#?}"));
         ui.label(format!("last_last_click_time: {last_last_click_time:#?}"));
         ui.label(format!("last_move_time: {last_move_time:#?}"));
         ui.label(format!("pointer_events: {pointer_events:?}"));
         ui.label(format!("press_modifiers: {press_modifiers:?}"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn button_event(pos: Pos2, button: PointerButton, pressed: bool) -> Event {
+        Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers: Modifiers::NONE,
+        }
+    }
+
+    fn pass(mut pointer: PointerState, time: f64, events: Vec<Event>) -> PointerState {
+        pointer = pointer.begin_pass(
+            time,
+            &RawInput {
+                time: Some(time),
+                events,
+                ..Default::default()
+            },
+            InputOptions::default(),
+        );
+        pointer
+    }
+
+    /// Press and release the given button at the origin, within one frame.
+    fn click(pointer: PointerState, time: f64, button: PointerButton) -> PointerState {
+        let pos = Pos2::ZERO;
+        pass(
+            pointer,
+            time,
+            vec![
+                button_event(pos, button, true),
+                button_event(pos, button, false),
+            ],
+        )
+    }
+
+    /// A quick click of another button starts a new click sequence:
+    /// it is neither a double click itself, nor part of a triple click.
+    #[test]
+    fn clicks_of_other_buttons_do_not_count_as_double_clicks() {
+        let pos = Pos2::ZERO;
+        let pointer = click(PointerState::default(), 0.0, PointerButton::Primary);
+
+        let pointer = pass(
+            pointer,
+            0.1,
+            vec![button_event(pos, PointerButton::Secondary, true)],
+        );
+        assert_eq!(
+            pointer.press_click_count(),
+            1,
+            "a right press after a left click is a single press"
+        );
+
+        let pointer = pass(
+            pointer,
+            0.2,
+            vec![button_event(pos, PointerButton::Secondary, false)],
+        );
+        assert!(
+            !pointer.button_double_clicked(PointerButton::Secondary),
+            "a right click after a left click is not a double right click"
+        );
+
+        // The right click before it must not count towards a triple click either:
+        let pointer = pass(
+            pointer,
+            0.3,
+            vec![button_event(pos, PointerButton::Secondary, true)],
+        );
+        assert_eq!(
+            pointer.press_click_count(),
+            2,
+            "two right clicks in a row are a double click"
+        );
+    }
+
+    /// Consecutive clicks of the same button still count up.
+    #[test]
+    fn consecutive_clicks_of_the_same_button_still_count_up() {
+        let pos = Pos2::ZERO;
+        let pointer = click(PointerState::default(), 0.0, PointerButton::Primary);
+
+        let pointer = pass(
+            pointer,
+            0.1,
+            vec![button_event(pos, PointerButton::Primary, true)],
+        );
+        assert_eq!(pointer.press_click_count(), 2);
+        let pointer = pass(
+            pointer,
+            0.15,
+            vec![button_event(pos, PointerButton::Primary, false)],
+        );
+        assert!(pointer.button_double_clicked(PointerButton::Primary));
+
+        let pointer = pass(
+            pointer,
+            0.2,
+            vec![button_event(pos, PointerButton::Primary, true)],
+        );
+        assert_eq!(pointer.press_click_count(), 3);
+        let pointer = pass(
+            pointer,
+            0.25,
+            vec![button_event(pos, PointerButton::Primary, false)],
+        );
+        assert!(pointer.button_triple_clicked(PointerButton::Primary));
     }
 }
