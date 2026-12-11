@@ -849,3 +849,33 @@ fn only_editable_text_edits_offer_text_actions() {
     assert!(!read_only.supports_action(Action::SetValue));
     assert!(!read_only.supports_action(Action::ReplaceSelectedText));
 }
+
+/// A range may run high-to-low (as it may for a `Slider`), but `aria-valuemin`
+/// must still be the smaller end, or a screen reader is given an impossible range.
+#[test]
+fn drag_value_reports_its_range_low_to_high() {
+    let mut value: f64 = 5.0;
+    let mut harness = Harness::new_ui(|ui| {
+        ui.add(egui::DragValue::new(&mut value).range(10.0..=0.0))
+            .on_hover_text("Value");
+    });
+    harness.run();
+
+    let node = harness.get_by_role(Role::SpinButton).accesskit_node();
+
+    let min = node.min_numeric_value().expect("aria-valuemin");
+    let max = node.max_numeric_value().expect("aria-valuemax");
+    assert!(
+        min <= max,
+        "aria-valuemin ({min}) must not exceed aria-valuemax ({max})"
+    );
+    assert_eq!(node.numeric_value(), Some(5.0), "aria-valuenow");
+    assert!(
+        node.data().supports_action(Action::Increment),
+        "the value can still be raised towards the high end"
+    );
+    assert!(
+        node.data().supports_action(Action::Decrement),
+        "the value can still be lowered towards the low end"
+    );
+}
