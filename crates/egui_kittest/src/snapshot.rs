@@ -1022,8 +1022,12 @@ impl SnapshotResults {
     }
 
     /// Convert this into a `Result<(), Self>`.
+    ///
+    /// The returned `SnapshotResults` is marked as handled,
+    /// so dropping it will not panic, even if it contains errors.
     #[expect(clippy::missing_errors_doc)]
-    pub fn into_result(self) -> Result<(), Self> {
+    pub fn into_result(mut self) -> Result<(), Self> {
+        self.handled = true;
         if self.has_errors() { Err(self) } else { Ok(()) }
     }
 
@@ -1053,8 +1057,9 @@ impl Drop for SnapshotResults {
         if std::thread::panicking() {
             return;
         }
+        // Errors handed to the caller (see `into_result`) are their responsibility now.
         #[expect(clippy::manual_assert)]
-        if self.has_errors() {
+        if self.has_errors() && !self.handled {
             panic!("{}", self);
         }
 
@@ -1083,6 +1088,37 @@ The SnapshotResult was constructed at {}
                     self.location
                 );
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn into_result_hands_the_errors_to_the_caller() {
+        let mut results = SnapshotResults::new();
+        results.add(Err(SnapshotError::RenderError {
+            err: "boom".to_owned(),
+        }));
+
+        let Err(errors) = results.into_result() else {
+            panic!("expected an error");
+        };
+        assert!(errors.has_errors());
+
+        // Dropping the returned errors must not panic:
+        // `into_result` is documented as a way to handle them without panicking.
+    }
+
+    #[test]
+    fn successful_into_result_counts_as_handled() {
+        // Two unhandled `SnapshotResults` in one thread panic when dropped.
+        for _ in 0..2 {
+            let mut results = SnapshotResults::new();
+            results.add(Ok(()));
+            results.into_result().unwrap();
         }
     }
 }
