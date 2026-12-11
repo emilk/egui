@@ -239,7 +239,11 @@ impl MenuState {
             state.arrow_focus = None;
             active && core::mem::take(&mut state.focus_first)
         });
-        if !active || (!focus_first && !direction.is_cardinal()) {
+        if !active {
+            return;
+        }
+        Self::close_on_activation(ui, menu_id);
+        if !focus_first && !direction.is_cardinal() {
             return;
         }
         let is_submenu = anchor_widget.is_some_and(|id| SubMenu::id_from_widget_id(id) == menu_id);
@@ -284,6 +288,46 @@ impl MenuState {
             }
         });
         ui.request_repaint();
+    }
+
+    /// Close this menu when one of its entries was activated with Enter/Space or an
+    /// accessibility click, just like a pointer click would.
+    fn close_on_activation(ui: &Ui, menu_id: Id) {
+        let Some(focused) = ui.memory(|mem| mem.focused()) else {
+            return;
+        };
+        // Enter in a text field edits the text; it is not a menu activation.
+        if ui.ctx().text_edit_focused() {
+            return;
+        }
+        let Some(entry) = ui.ctx().read_response(focused) else {
+            return;
+        };
+        if entry.layer_id != ui.layer_id() {
+            // The entry belongs to another menu; that menu handles it.
+            return;
+        }
+        if !(entry.clicked() && !entry.clicked_by(PointerButton::Primary)) {
+            return;
+        }
+        // Enter on a submenu button opens the submenu; it should not close the menu.
+        // Shown submenus register themselves as open popups for this pass.
+        let submenu_id = SubMenu::id_from_widget_id(focused);
+        let submenu_shown = ui.ctx().pass_state(|state| {
+            state
+                .layers
+                .values()
+                .any(|layer| layer.open_popups.contains(&submenu_id))
+        });
+        if submenu_shown {
+            return;
+        }
+        // The deepest menu handles the close behavior, like it does for pointer clicks.
+        if MenuConfig::find(ui).close_behavior == PopupCloseBehavior::CloseOnClick
+            && Self::is_deepest_open_sub_menu(ui.ctx(), menu_id)
+        {
+            ui.close();
+        }
     }
 
     /// Is the menu with this id the deepest sub menu? (-> no child sub menu is open)
