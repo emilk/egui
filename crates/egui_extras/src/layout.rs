@@ -398,13 +398,22 @@ impl<'l> StripLayout<'l> {
         child_ui_id_salt: IdSalt,
         add_cell_contents: impl FnOnce(&mut Ui),
     ) -> Ui {
-        let child_ui_id = self.ui.scope_id().with(child_ui_id_salt);
         let mut ui_builder = UiBuilder::new()
-            .scope_id(child_ui_id)
             .ui_stack_info(egui::UiStackInfo::new(egui::UiKind::TableCell))
             .max_rect(inner_rect)
             .layout(self.cell_layout)
             .sense(self.sense);
+
+        if flags.table_cell.is_some() {
+            // Table cells must keep their id across rows being added or removed,
+            // e.g. when scrolling a virtualized table:
+            let child_ui_id = self.ui.scope_id().with(child_ui_id_salt);
+            ui_builder = ui_builder.scope_id(child_ui_id);
+        } else {
+            // Several `Strip`s can live in the same `Ui`, so the cell salt alone
+            // is not enough to make the cell ids unique:
+            ui_builder = ui_builder.id_salt(child_ui_id_salt);
+        }
         if flags.sizing_pass {
             ui_builder = ui_builder.sizing_pass();
         }
