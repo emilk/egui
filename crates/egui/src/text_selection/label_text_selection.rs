@@ -217,6 +217,13 @@ impl LabelSelectionState {
         let state = plugin.states.entry(ui.ctx().viewport_id()).or_default();
         let new_vertex_indices = state.on_label(ui, response, galley_pos, &mut galley);
 
+        if !ui.is_rect_visible(response.rect) {
+            // The label is scrolled out of view (or otherwise clipped).
+            // `on_label` above still updated the selection state, so a selection
+            // spanning this label survives the scroll, but there is nothing to paint.
+            return;
+        }
+
         let shape_idx = ui.painter().add(
             epaint::TextShape::new(galley_pos, galley, fallback_color).with_underline(underline),
         );
@@ -269,9 +276,11 @@ impl ViewportLabelSelectionState {
         }
 
         if !self.has_reached_primary || !self.has_reached_secondary {
-            // We didn't see both cursors this frame,
-            // maybe because they are outside the visible area (scrolling),
-            // or one disappeared. In either case we will have horrible glitches, so let's just deselect.
+            // We didn't see both cursors this frame, so one of the widgets
+            // holding the selection must have disappeared. Deselect, and hide
+            // the painted selection from this frame to avoid glitches.
+            // (A widget that is merely scrolled out of view still reaches the
+            // plugin, so it doesn't end up here.)
 
             let prev_selection = self.selection.take();
             if let Some(selection) = prev_selection {
@@ -551,9 +560,9 @@ impl ViewportLabelSelectionState {
         let secondary = has_secondary.then_some(selection.secondary.ccursor);
 
         // The following code assumes we will encounter both ends of the cursor
-        // at some point (but in any order).
-        // If we don't (e.g. because one endpoint is outside the visible scroll areas),
-        // we will have annoying failure cases.
+        // at some point (but in any order). Labels that are scrolled out of
+        // view still reach the plugin (without painting), so a missing endpoint
+        // means its widget is gone, not just hidden.
 
         match (primary, secondary) {
             (Some(primary), Some(secondary)) => {
