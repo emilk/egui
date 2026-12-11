@@ -1,6 +1,6 @@
 use egui::{
     Align, Layout, Modifiers, PointerButton, Popup, PopupCloseBehavior, Pos2, Sense,
-    SetOpenCommand, Vec2, os::OperatingSystem,
+    SetOpenCommand, Vec2, accesskit::Role, os::OperatingSystem,
 };
 use egui_kittest::Harness;
 use kittest::Queryable as _;
@@ -177,6 +177,56 @@ fn test_interactive_tooltip() {
     harness.run();
 
     assert!(harness.state().link_clicked);
+}
+
+/// An interactive tooltip that follows the pointer can never be reached:
+/// moving towards it moves it away. Once open, it should stay in place.
+#[test]
+fn interactive_tooltip_at_pointer_stays_reachable() {
+    #[derive(Default)]
+    struct State {
+        clicks: usize,
+    }
+
+    let mut harness = Harness::builder().with_size((500.0, 300.0)).build_ui_state(
+        |ui, state: &mut State| {
+            ui.style_mut().interaction.tooltip_delay = 0.0;
+            ui.style_mut().interaction.show_tooltips_only_when_still = false;
+            ui.button("Hover me").on_hover_ui_at_pointer(|ui| {
+                if ui.button("Inner button").clicked() {
+                    state.clicks += 1;
+                }
+            });
+        },
+        State::default(),
+    );
+
+    harness.get_by_label("Hover me").hover();
+    harness.run();
+    harness.run();
+
+    let inner = harness
+        .get_by_role_and_label(Role::Button, "Inner button")
+        .rect();
+    harness.hover_at(inner.center());
+    harness.run();
+    let inner_after = harness
+        .get_by_role_and_label(Role::Button, "Inner button")
+        .rect();
+    assert_eq!(
+        inner, inner_after,
+        "the tooltip moved away from the pointer"
+    );
+
+    harness
+        .get_by_role_and_label(Role::Button, "Inner button")
+        .click();
+    harness.run();
+    assert_eq!(
+        harness.state().clicks,
+        1,
+        "the button in the tooltip was not clickable"
+    );
 }
 
 fn pointer_button(
