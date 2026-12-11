@@ -80,11 +80,6 @@ impl CollapsingState {
     }
 
     /// Will toggle when clicked, etc.
-    fn show_default_button_indented(&mut self, ui: &mut Ui) -> Response {
-        self.show_button_indented(ui, paint_default_icon)
-    }
-
-    /// Will toggle when clicked, etc.
     fn show_button_indented(
         &mut self,
         ui: &mut Ui,
@@ -92,6 +87,16 @@ impl CollapsingState {
     ) -> Response {
         let size = vec2(ui.spacing().indent, ui.spacing().icon_width);
         let (_id, rect) = ui.allocate_space(size);
+        self.show_button_at(ui, rect, icon_fn)
+    }
+
+    /// Show the toggle button in the given rect, toggling when clicked.
+    fn show_button_at(
+        &mut self,
+        ui: &mut Ui,
+        rect: Rect,
+        icon_fn: impl FnOnce(&mut Ui, f32, &Response) + 'static,
+    ) -> Response {
         let response = ui.interact(rect, self.id, Sense::click());
         if response.clicked() {
             self.toggle(ui);
@@ -131,21 +136,30 @@ impl CollapsingState {
         ui: &mut Ui,
         add_header: impl FnOnce(&mut Ui) -> HeaderRet,
     ) -> HeaderResponse<'_, HeaderRet> {
+        let mut toggle_rect = Rect::NOTHING;
         let header_response = ui.horizontal(|ui| {
             let prev_item_spacing = ui.spacing_mut().item_spacing;
             ui.spacing_mut().item_spacing.x = 0.0; // the toggler button uses the full indent width
-            let collapser = self.show_default_button_indented(ui);
+            let (_id, rect) = ui.allocate_space(vec2(ui.spacing().indent, ui.spacing().icon_width));
+            toggle_rect = rect;
             ui.spacing_mut().item_spacing = prev_item_spacing;
-            (collapser, add_header(ui))
+            add_header(ui)
         });
+
+        // The header contents can be much taller than the arrow itself
+        // (e.g. a custom header with several rows of widgets),
+        // so let the toggle button span the full height of the header:
+        let toggle_rect = Rect::from_x_y_ranges(
+            toggle_rect.x_range(),
+            header_response.response.rect.y_range(),
+        );
+        let toggle_button_response = self.show_button_at(ui, toggle_rect, paint_default_icon);
+
         HeaderResponse {
             state: self,
             ui,
-            toggle_button_response: header_response.inner.0,
-            header_response: InnerResponse {
-                response: header_response.response,
-                inner: header_response.inner.1,
-            },
+            toggle_button_response,
+            header_response,
         }
     }
 
