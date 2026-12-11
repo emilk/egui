@@ -347,6 +347,9 @@ pub struct WgpuConfiguration {
     ///
     /// Requires the `windows-present-above-child-windows` feature, which is on by default.
     /// Does nothing on other platforms. Off by default.
+    //
+    // TODO(gfx-rs/wgpu#11392): Revert this commit once we are on a wgpu with
+    // `Dx12SwapchainKind::DxgiFromTopmostVisual`, which does the same thing.
     pub present_above_child_windows: bool,
 
     /// Callback for surface status changes.
