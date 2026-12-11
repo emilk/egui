@@ -20,7 +20,7 @@ Changes since the last release can be found at <https://github.com/emilk/egui/co
 
 #### `egui::EmbeddedView` and [egui_webview](https://github.com/rerun-io/egui_crates/tree/main/crates/egui_webview)
 
-`EmbeddedWidget` is a new utility widget that can be used to embed native ui inside an egui app. Examples for this could
+`EmbeddedView` is a new utility widget that can be used to embed native ui inside an egui app. Examples for this could
 be video players, a map view or webviews.
 
 We are working on a `WebView` widget for egui over on our [egui_crates repo](https://github.com/rerun-io/egui_crates/tree/main/crates/egui_webview).
