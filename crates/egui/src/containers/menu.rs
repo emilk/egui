@@ -367,6 +367,7 @@ impl MenuBar {
             ui.scope_builder(
                 UiBuilder::new()
                     .layout(Layout::left_to_right(Align::Center))
+                    .accessibility_role(crate::accesskit::Role::MenuBar)
                     .ui_stack_info(
                         UiStackInfo::new(UiKind::Menu)
                             .with_tag_value(MenuConfig::MENU_CONFIG_TAG, config),
@@ -466,6 +467,18 @@ impl<'a> MenuButton<'a> {
             ui.data_mut(|d| d.insert_temp(bar_open_menu_id, popup_id));
         }
 
+        // An entry of a menu bar is a menu item, but a standalone menu button stays a button.
+        let role = if bar_open_menu_id.is_some() {
+            crate::accesskit::Role::MenuItem
+        } else {
+            crate::accesskit::Role::Button
+        };
+        response.ctx.accesskit_node_builder(response.id, |node| {
+            node.set_role(role);
+            node.set_has_popup(crate::accesskit::HasPopup::Menu);
+            node.set_expanded(inner.is_some());
+        });
+
         (response, inner)
     }
 }
@@ -550,6 +563,12 @@ impl<'a> SubMenuButton<'a> {
         ui.style_mut().visuals.widgets.inactive = inactive;
 
         let popup_response = self.sub_menu.show(ui, &response, content);
+
+        ui.ctx().accesskit_node_builder(response.id, |node| {
+            node.set_role(crate::accesskit::Role::MenuItem);
+            node.set_has_popup(crate::accesskit::HasPopup::Menu);
+            node.set_expanded(popup_response.is_some());
+        });
 
         (response, popup_response)
     }
