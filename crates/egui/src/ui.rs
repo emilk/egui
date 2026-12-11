@@ -2802,7 +2802,14 @@ impl Ui {
         let spacing = self.spacing().item_spacing.x;
         let total_spacing = spacing * (num_columns as f32 - 1.0);
         let column_width = (self.available_width() - total_spacing) / (num_columns as f32);
-        let top_left = self.cursor().min;
+        // The cursor is infinite along the main axis of the parent layout
+        // (e.g. in a right-to-left or bottom-up layout), so clamp it to the layout rect.
+        let cursor_min = self.cursor().min;
+        let max_rect_min = self.max_rect().min;
+        let top_left = pos2(
+            cursor_min.x.max(max_rect_min.x),
+            cursor_min.y.max(max_rect_min.y),
+        );
 
         let mut columns: Vec<Self> = (0..num_columns)
             .map(|col_idx| {
@@ -2860,7 +2867,14 @@ impl Ui {
         let spacing = self.spacing().item_spacing.x;
         let total_spacing = spacing * (NUM_COL as f32 - 1.0);
         let column_width = (self.available_width() - total_spacing) / (NUM_COL as f32);
-        let top_left = self.cursor().min;
+        // The cursor is infinite along the main axis of the parent layout
+        // (e.g. in a right-to-left or bottom-up layout), so clamp it to the layout rect.
+        let cursor_min = self.cursor().min;
+        let max_rect_min = self.max_rect().min;
+        let top_left = pos2(
+            cursor_min.x.max(max_rect_min.x),
+            cursor_min.y.max(max_rect_min.y),
+        );
 
         let mut columns = core::array::from_fn(|col_idx| {
             let pos = top_left + vec2((col_idx as f32) * (column_width + spacing), 0.0);
