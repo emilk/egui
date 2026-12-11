@@ -566,7 +566,7 @@ impl CollapsingHeader<'_> {
         let mut margin = Margin::from(spacing.button_padding);
         margin.left = 0;
         let mut min_size = spacing.interact_size;
-        if ui.visuals().collapsing_header_frame {
+        if ui.visuals().collapsing_header_frame || show_background {
             min_size.x = min_size.x.max(ui.available_rect_before_wrap().width()); // fill full width
         }
 
