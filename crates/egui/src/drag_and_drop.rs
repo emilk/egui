@@ -55,7 +55,11 @@ impl Plugin for DragAndDrop {
         let has_any_payload = self.payload.is_some();
 
         if has_any_payload {
-            let abort_dnd_due_to_mouse_release = ui.input_mut(|i| i.pointer.any_released());
+            // Only end the drag once no pointer button is down anymore: releasing an
+            // additional button (e.g. right-click while dragging with the left button)
+            // must not abort an ongoing drag.
+            let abort_dnd_due_to_mouse_release =
+                ui.input_mut(|i| i.pointer.any_released() && !i.pointer.any_down());
 
             if abort_dnd_due_to_mouse_release {
                 self.payload = None;
