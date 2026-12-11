@@ -190,6 +190,7 @@ impl GridLayout {
             } else {
                 // The space left includes the margins of the last column:
                 (self.initial_available.right() - region.cursor.left() - margin.sum().x)
+                    .at_least(self.min_cell_size.x)
                     .at_most(self.max_cell_size.x)
             }
         } else if self.max_cell_size.x.is_finite() {
@@ -592,4 +593,47 @@ fn striped_row_color(row: usize, style: &Style) -> Option<Color32> {
         return Some(style.visuals.grid_stripe_fill());
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{FontDefinitions, RawInput};
+
+    /// The available width of the last cell of a two-column grid.
+    fn last_cell_width(ui_width: f32, min_col_width: f32, max_col_width: f32) -> f32 {
+        let ctx = Context::default();
+        ctx.set_fonts(FontDefinitions::empty());
+        let mut width = 0.0;
+        // Run two frames: the first frame is a sizing pass.
+        for _ in 0..2 {
+            let output = ctx.run_ui(RawInput::default(), |ui| {
+                ui.set_max_width(ui_width);
+                Grid::new("grid")
+                    .num_columns(2)
+                    .spacing(vec2(0.0, 0.0))
+                    .min_col_width(min_col_width)
+                    .max_col_width(max_col_width)
+                    .show(ui, |ui| {
+                        ui.allocate_space(vec2(100.0, 10.0));
+                        width = ui.available_width();
+                        ui.end_row();
+                    });
+            });
+            output.drop_without_applying_deltas();
+        }
+        width
+    }
+
+    #[test]
+    fn last_column_respects_min_and_max_col_width() {
+        // The last column is stretched to the remaining width, but never below the minimum:
+        assert_eq!(last_cell_width(120.0, 100.0, f32::INFINITY), 100.0);
+
+        // ... nor above the maximum:
+        assert_eq!(last_cell_width(300.0, 40.0, 50.0), 50.0);
+
+        // ... and in between it just takes the remaining width:
+        assert_eq!(last_cell_width(140.0, 20.0, 50.0), 40.0);
+    }
 }
