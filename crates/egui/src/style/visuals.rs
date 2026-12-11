@@ -784,10 +784,10 @@ impl HandleShape {
         ui.horizontal(|ui| {
             ui.label("Slider handle");
             ui.radio_value(self, Self::Circle, "Circle");
-            if ui
-                .radio(matches!(self, Self::Rect { .. }), "Rectangle")
-                .clicked()
-            {
+            // Only initialize the aspect ratio when switching to a rectangle;
+            // clicking the already-selected radio should not discard the user choice.
+            let is_rect = matches!(self, Self::Rect { .. });
+            if ui.radio(is_rect, "Rectangle").clicked() && !is_rect {
                 *self = Self::Rect { aspect_ratio: 0.5 };
             }
             if let Self::Rect { aspect_ratio } = self {
@@ -836,5 +836,73 @@ impl core::fmt::Display for NumericColorSpace {
             Self::GammaByte => write!(f, "U8"),
             Self::Linear => write!(f, "F"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        Context, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, epaint::Shape, pos2, vec2,
+    };
+
+    fn run(ctx: &Context, shape: &mut HandleShape, events: Vec<Event>) -> Vec<Shape> {
+        let output = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))),
+                events,
+                ..Default::default()
+            },
+            |ui| shape.ui(ui),
+        );
+        let shapes = output.shapes.iter().map(|s| s.shape.clone()).collect();
+        output.drop_without_applying_deltas();
+        shapes
+    }
+
+    fn circle_centers(shapes: &[Shape]) -> Vec<Pos2> {
+        fn walk(shape: &Shape, out: &mut Vec<Pos2>) {
+            match shape {
+                Shape::Circle(circle) => out.push(circle.center),
+                Shape::Vec(shapes) => {
+                    for shape in shapes {
+                        walk(shape, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let mut centers = Vec::new();
+        for shape in shapes {
+            walk(shape, &mut centers);
+        }
+        centers
+    }
+
+    fn click(ctx: &Context, shape: &mut HandleShape, pos: Pos2) {
+        let button = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        run(ctx, shape, vec![Event::PointerMoved(pos), button(true)]);
+        run(ctx, shape, vec![button(false)]);
+        run(ctx, shape, vec![]);
+    }
+
+    /// Clicking the already-selected "Rectangle" radio must not discard the aspect ratio.
+    #[test]
+    fn clicking_selected_rectangle_keeps_aspect_ratio() {
+        let ctx = Context::default();
+        let mut shape = HandleShape::Rect { aspect_ratio: 2.0 };
+
+        let centers = circle_centers(&run(&ctx, &mut shape, vec![]));
+        // The radios are painted left-to-right: "Circle", then "Rectangle".
+        assert!(centers.len() >= 2, "Expected at least two radio buttons");
+        click(&ctx, &mut shape, centers[1]);
+
+        assert_eq!(shape, HandleShape::Rect { aspect_ratio: 2.0 });
     }
 }
