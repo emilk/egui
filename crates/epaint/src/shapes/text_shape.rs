@@ -61,8 +61,13 @@ impl TextShape {
     /// The visual bounding rectangle
     #[inline]
     pub fn visual_bounding_rect(&self) -> Rect {
-        self.galley
-            .mesh_bounds
+        let mut bounds = self.galley.mesh_bounds;
+        if !self.underline.is_empty() {
+            // The underline is painted along the bottom edge of each row,
+            // centered on it, so half of its width reaches outside the glyph mesh.
+            bounds = bounds.expand(0.5 * self.underline.width);
+        }
+        bounds
             .rotate_bb(emath::Rot2::from_angle(self.angle))
             .translate(self.pos.to_vec2())
     }
@@ -209,5 +214,37 @@ mod tests {
         // make sure the box is actually rotated
         assert!(almost_equal(size_orig.x, size_rot.y, 1e-4));
         assert!(almost_equal(size_orig.y, size_rot.x, 1e-4));
+    }
+
+    #[test]
+    fn visual_bounds_include_the_underline() {
+        use crate::text::{FontId, Fonts, LayoutJob, TextOptions};
+
+        let mut fonts = Fonts::new(TextOptions::default(), FontDefinitions::default());
+        let mut fonts = fonts.with_pixels_per_point(1.0);
+        let galley = fonts.layout_job(LayoutJob::simple(
+            "hello".to_owned(),
+            FontId::proportional(14.0),
+            Color32::BLACK,
+            200.0,
+        ));
+
+        let text = TextShape::new(Pos2::new(10.0, 20.0), galley, Color32::BLACK)
+            .with_underline(Stroke::new(4.0, Color32::RED));
+
+        let options = crate::TessellationOptions {
+            feathering: false,
+            ..Default::default()
+        };
+        let mut mesh = crate::Mesh::default();
+        crate::Tessellator::new(1.0, options, [1, 1], vec![])
+            .tessellate_shape(text.clone().into(), &mut mesh);
+
+        let painted = mesh.calc_bounds();
+        let bounds = text.visual_bounding_rect();
+        assert!(
+            bounds.expand(0.01).contains(painted.min) && bounds.expand(0.01).contains(painted.max),
+            "painted {painted:?} must be inside the visual bounds {bounds:?}"
+        );
     }
 }
