@@ -1129,7 +1129,17 @@ impl Memory {
     }
 
     pub(crate) fn should_interrupt_ime(&self) -> bool {
+        // An IME composition belongs to the widget that owns the focus. If the focus
+        // moved during this pass (Tab, arrow keys, Escape, a deferred focus request,
+        // …), the composition must not follow it to another widget.
+        //
+        // `id_previous_frame` is the focus at the start of this pass, so comparing
+        // against it catches every focus change made during the pass, wherever it
+        // happened (also changes done directly by `surrender_focus` etc).
         self.requested_interrupt_ime
+            || self
+                .focus()
+                .is_some_and(|focus| focus.focused() != focus.id_previous_frame)
     }
 }
 
