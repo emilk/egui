@@ -594,7 +594,9 @@ impl Layout {
             || self.horizontal_justify()
         {
             // For wrapping layouts, fill the current column width, not the entire layout width.
-            let width = if self.main_wrap {
+            // Only the _cross_ axis of a wrapping layout is bounded by the cursor;
+            // along the main axis the cursor extends to infinity.
+            let width = if self.main_wrap && self.is_vertical() {
                 region.cursor.width()
             } else {
                 available_rect.width()
@@ -605,7 +607,7 @@ impl Layout {
             || self.vertical_justify()
         {
             // For wrapping layouts, fill the current row height, not the entire layout height.
-            let height = if self.main_wrap {
+            let height = if self.main_wrap && self.is_horizontal() {
                 region.cursor.height()
             } else {
                 available_rect.height()
