@@ -989,8 +989,16 @@ impl ScrollArea {
                 ui.input(|i| i.scroll_source()) == Some(MouseWheelSource::Trackpad);
             let hold_overscroll = fingers_on_trackpad && ui.rect_contains_pointer(inner_rect);
 
+            let offset_was_set = [offset_x.is_some(), offset_y.is_some()];
+
             for d in 0..2 {
-                let physics = &axis_physics[d];
+                let mut physics = axis_physics[d];
+                if offset_was_set[d] {
+                    // The offset may be meant for content that has grown since last frame,
+                    // which is where our bounds are from. So don't spring it back:
+                    // it is clamped once we know this frame's bounds.
+                    physics.style.rubber_band = false;
+                }
                 if physics.step(&mut state.offset[d], &mut state.vel[d], dt, hold_overscroll) {
                     ctx.request_repaint();
                 }
@@ -1808,5 +1816,40 @@ mod tests {
         };
         assert_eq!(state.clamped_offset(), Vec2::new(0.0, 100.0));
         assert_eq!(state.overscroll(), Vec2::new(-10.0, 50.0));
+    }
+
+    /// Shows a scroll area with content of the given height, and returns its offset.
+    fn show_content(ctx: &Context, content_height: f32, offset: Option<f32>) -> f32 {
+        let raw_input = crate::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::splat(200.0))),
+            ..Default::default()
+        };
+        let mut offset_after = 0.0;
+        ctx.run_ui(raw_input, |ui| {
+            let mut scroll_area = ScrollArea::vertical();
+            if let Some(offset) = offset {
+                scroll_area = scroll_area.vertical_scroll_offset(offset);
+            }
+            let output = scroll_area.show(ui, |ui| {
+                ui.allocate_space(Vec2::new(100.0, content_height));
+            });
+            offset_after = output.state.offset.y;
+        })
+        .drop_without_applying_deltas();
+        offset_after
+    }
+
+    #[test]
+    fn set_offset_on_the_frame_the_content_grows() {
+        let ctx = Context::default();
+        show_content(&ctx, 1_000.0, None);
+
+        // Past the end of the old content, but well within the new:
+        assert_eq!(show_content(&ctx, 3_000.0, Some(1_500.0)), 1_500.0);
+        assert_eq!(
+            show_content(&ctx, 3_000.0, None),
+            1_500.0,
+            "Should stay where it was put"
+        );
     }
 }
