@@ -1451,10 +1451,14 @@ fn title_ui(
         // drag-to-move (in title-bar-drag mode). The move itself is applied in
         // `Window::show_dyn` _before_ `Area::begin` next frame, since
         // `Area::end` overwrites any in-frame mutation of `AreaState`.
+        //
+        // Nothing acts on a keyboard click here, and the title bar paints no
+        // focus indication, so keep it out of the tab order (`Sense::CLICK`
+        // instead of `Sense::click()`), as for the resize handles.
         let sense = if drag_to_move {
-            Sense::click_and_drag()
+            Sense::CLICK | Sense::DRAG
         } else {
-            Sense::click()
+            Sense::CLICK
         };
         let response = child_ui.interact(title_click_rect, area_id.with("__title_click"), sense);
 
