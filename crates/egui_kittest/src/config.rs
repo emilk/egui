@@ -42,6 +42,7 @@ pub struct Config {
     check_painted_vertical_alignment: bool,
 
     windows: OsConfig,
+    #[serde(alias = "macos")]
     mac: OsConfig,
     linux: OsConfig,
 }
@@ -98,7 +99,7 @@ fn warn_about_deprecated_keys(config_str: &str) {
     };
 
     let mut sections = vec![("", &config)];
-    for name in ["windows", "mac", "linux"] {
+    for name in ["windows", "mac", "macos", "linux"] {
         if let Some(table) = config.get(name).and_then(toml::Value::as_table) {
             sections.push((name, table));
         }
@@ -246,5 +247,20 @@ mod tests {
         assert_eq!(config.windows.max_failed_pixels, Some(2));
         assert_eq!(config.mac.max_failed_pixels, Some(3));
         assert_eq!(config.linux.max_failed_pixels, Some(4));
+    }
+
+    #[test]
+    fn documented_macos_section_is_accepted() {
+        let config: Config = toml::from_str(
+            r"
+                [macos]
+                threshold = 0.1
+                max_failed_pixels = 7
+            ",
+        )
+        .unwrap_or_else(|err| panic!("Failed to parse config: {err}"));
+
+        assert_eq!(config.mac.threshold, Some(0.1));
+        assert_eq!(config.mac.max_failed_pixels, Some(7));
     }
 }
