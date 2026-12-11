@@ -307,7 +307,7 @@ impl MenuState {
             // The entry belongs to another menu; that menu handles it.
             return;
         }
-        if !(entry.clicked() && !entry.clicked_by(PointerButton::Primary)) {
+        if !entry.clicked() || entry.clicked_by(PointerButton::Primary) {
             return;
         }
         // Enter on a submenu button opens the submenu; it should not close the menu.
