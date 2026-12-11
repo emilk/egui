@@ -54,6 +54,41 @@ impl SurfaceState {
     }
 }
 
+/// Waits for screenshot readbacks on its own thread, so painting never blocks on the GPU.
+///
+/// wgpu only runs a readback callback when something polls the device.
+/// Without this thread, that only happens on the next frame's submit.
+/// A hidden window may never paint that frame, so its screenshot would never arrive.
+struct ReadbackWaiter {
+    submissions: std::sync::mpsc::Sender<wgpu::SubmissionIndex>,
+}
+
+impl ReadbackWaiter {
+    fn new(device: wgpu::Device) -> std::io::Result<Self> {
+        let (submissions, rx) = std::sync::mpsc::channel::<wgpu::SubmissionIndex>();
+        std::thread::Builder::new()
+            .name("egui_wgpu_readback".to_owned())
+            .spawn(move || {
+                // The thread ends when the painter, and with it the sender, is dropped.
+                while let Ok(submission) = rx.recv() {
+                    wait_for_readback(&device, submission);
+                }
+            })?;
+        Ok(Self { submissions })
+    }
+}
+
+/// Blocks until the GPU is done with `submission`, and runs its readback callbacks.
+fn wait_for_readback(device: &wgpu::Device, submission: wgpu::SubmissionIndex) {
+    profiling::function_scope!();
+    if let Err(err) = device.poll(wgpu::PollType::Wait {
+        submission_index: Some(submission),
+        timeout: None,
+    }) {
+        log::warn!("Failed to wait for the screenshot readback: {err}");
+    }
+}
+
 /// Everything you need to paint egui with [`wgpu`] on [`winit`].
 ///
 /// Alternatively you can use [`crate::Renderer`] directly.
@@ -65,6 +100,9 @@ pub struct Painter {
     options: RendererOptions,
     support_transparent_backbuffer: bool,
     screen_capture_state: Option<CaptureState>,
+
+    /// Started on the first screenshot.
+    readback_waiter: Option<ReadbackWaiter>,
 
     instance: wgpu::Instance,
     render_state: Option<RenderState>,
@@ -102,6 +140,7 @@ impl Painter {
             options,
             support_transparent_backbuffer,
             screen_capture_state: None,
+            readback_waiter: None,
 
             instance,
             render_state: None,
@@ -592,6 +631,7 @@ impl Painter {
     /// and the captures captured screenshot if it was requested.
     ///
     /// If `capture_data` isn't empty, a screenshot will be captured.
+    /// Its callbacks run once the GPU is done with the frame, usually on a background thread.
     #[expect(clippy::too_many_arguments)]
     pub fn paint_and_update_textures(
         &mut self,
@@ -859,14 +899,15 @@ impl Painter {
         };
 
         // Submit the commands: both the main buffer and user-defined ones.
-        {
+        let submission = {
             profiling::scope!("Queue::submit");
             // wgpu doesn't document where vsync can happen. Maybe here?
             let start = web_time::Instant::now();
-            render_state
+            let submission = render_state
                 .queue
                 .submit(core::iter::chain(user_cmd_bufs, [encoded]));
             vsync_sec += start.elapsed().as_secs_f32();
+            submission
         };
 
         // Ensure that the queue guard does not do unnecessary work when dropped
@@ -883,11 +924,14 @@ impl Painter {
             }
         }
 
-        if let Some(capture_buffer) = capture_buffer
+        let reads_back_capture = if let Some(capture_buffer) = capture_buffer
             && let Some(screen_capture_state) = &mut self.screen_capture_state
         {
             screen_capture_state.read_screen_rgba(capture_buffer, capture_data);
-        }
+            true
+        } else {
+            false
+        };
 
         if let Some(output_frame) = output_frame {
             window.pre_present_notify();
@@ -897,6 +941,23 @@ impl Painter {
             let start = web_time::Instant::now();
             render_state.queue.present(output_frame);
             vsync_sec += start.elapsed().as_secs_f32();
+        }
+
+        if reads_back_capture {
+            if self.readback_waiter.is_none() {
+                match ReadbackWaiter::new(render_state.device.clone()) {
+                    Ok(waiter) => self.readback_waiter = Some(waiter),
+                    Err(err) => log::warn!("Failed to start the screenshot readback thread: {err}"),
+                }
+            }
+            let sent = self
+                .readback_waiter
+                .as_ref()
+                .is_some_and(|waiter| waiter.submissions.send(submission.clone()).is_ok());
+            if !sent {
+                // Without the thread, wait here. That blocks painting, but the screenshot still arrives.
+                wait_for_readback(&render_state.device, submission);
+            }
         }
 
         vsync_sec
