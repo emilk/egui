@@ -1138,7 +1138,7 @@ fn rgba_image_to_color_image(image: &image::RgbaImage) -> egui::ColorImage {
     let size = [image.width() as usize, image.height() as usize];
     let pixels = image
         .pixels()
-        .map(|p| Color32::from_rgba_unmultiplied(p[0], p[1], p[2], p[3]))
+        .map(|p| Color32::from_rgba_premultiplied(p[0], p[1], p[2], p[3]))
         .collect();
     egui::ColorImage::new(size, pixels)
 }
@@ -1149,5 +1149,22 @@ where
 {
     fn queryable_node(&'node self) -> Node<'tree> {
         self.root()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(any(feature = "wgpu", feature = "snapshot"))]
+    #[test]
+    fn screenshot_pixels_keep_their_premultiplied_alpha() {
+        // The renderer outputs premultiplied alpha (see the blend state in `egui-wgpu`).
+        let image = image::RgbaImage::from_pixel(1, 1, image::Rgba([128, 64, 32, 128]));
+
+        let color_image = super::rgba_image_to_color_image(&image);
+
+        assert_eq!(
+            color_image.pixels(),
+            vec![egui::Color32::from_rgba_premultiplied(128, 64, 32, 128)]
+        );
     }
 }
