@@ -576,11 +576,19 @@ impl ViewportLabelSelectionState {
                     // Select everything from the cursor onward:
                     galley.end()
                 };
-                TextCursorState::from(CCursorRange {
-                    primary,
-                    secondary,
-                    h_pos: None,
-                })
+                if primary == secondary {
+                    // The selection boundary sits exactly at the edge of this label,
+                    // so nothing in it is selected.
+                    // Returning an empty range here would make copying select the whole
+                    // label (see `selected_text`), even though nothing is highlighted.
+                    TextCursorState::default()
+                } else {
+                    TextCursorState::from(CCursorRange {
+                        primary,
+                        secondary,
+                        h_pos: None,
+                    })
+                }
             }
 
             (None, Some(secondary)) => {
@@ -594,11 +602,16 @@ impl ViewportLabelSelectionState {
                     // Select everything from the cursor onward:
                     galley.end()
                 };
-                TextCursorState::from(CCursorRange {
-                    primary,
-                    secondary,
-                    h_pos: None,
-                })
+                if primary == secondary {
+                    // See the comment in the branch above.
+                    TextCursorState::default()
+                } else {
+                    TextCursorState::from(CCursorRange {
+                        primary,
+                        secondary,
+                        h_pos: None,
+                    })
+                }
             }
 
             (None, None) => {
