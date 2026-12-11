@@ -187,9 +187,16 @@ fn color_button(ui: &mut Ui, srgba: [u8; 4], open: bool) -> Response {
     response
 }
 
-fn color_slider_1d(ui: &mut Ui, value: &mut f32, color_at: impl Fn(f32) -> Color32) -> Response {
+fn color_slider_1d(
+    ui: &mut Ui,
+    value: &mut f32,
+    name: &str,
+    color_at: impl Fn(f32) -> Color32,
+) -> Response {
     let desired_size = vec2(ui.spacing().slider_width, ui.spacing().interact_size.y);
     let (rect, response) = ui.allocate_at_least(desired_size, Sense::click_and_drag());
+
+    response.widget_info(|| WidgetInfo::slider(ui.is_enabled(), f64::from(*value), name));
 
     if let Some(mpos) = response.interact_pointer_pos() {
         *value = remap_clamp(mpos.x, rect.left()..=rect.right(), 0.0..=1.0);
@@ -253,6 +260,17 @@ fn color_slider_2d(
 ) -> Response {
     let desired_size = Vec2::splat(ui.spacing().slider_width);
     let (rect, response) = ui.allocate_at_least(desired_size, Sense::click_and_drag());
+
+    response.widget_info(|| {
+        let mut info =
+            WidgetInfo::slider(ui.is_enabled(), f64::from(*x_value), "Saturation and value");
+        info.current_text_value = Some(format!(
+            "saturation {:.0}%, value {:.0}%",
+            100.0 * *x_value,
+            100.0 * *y_value
+        ));
+        info
+    });
 
     if let Some(mpos) = response.interact_pointer_pos() {
         *x_value = remap_clamp(mpos.x, rect.left()..=rect.right(), 0.0..=1.0);
@@ -397,16 +415,18 @@ fn color_picker_hsvag_2d(ui: &mut Ui, hsvag: &mut HsvaGamma, alpha: Alpha) {
     let HsvaGamma { h, s, v, a: _ } = hsvag;
 
     if false {
-        color_slider_1d(ui, s, |s| HsvaGamma { s, ..opaque }.into()).on_hover_text("Saturation");
+        color_slider_1d(ui, s, "Saturation", |s| HsvaGamma { s, ..opaque }.into())
+            .on_hover_text("Saturation");
     }
 
     if false {
-        color_slider_1d(ui, v, |v| HsvaGamma { v, ..opaque }.into()).on_hover_text("Value");
+        color_slider_1d(ui, v, "Value", |v| HsvaGamma { v, ..opaque }.into())
+            .on_hover_text("Value");
     }
 
     color_slider_2d(ui, s, v, |s, v| HsvaGamma { s, v, ..opaque }.into());
 
-    color_slider_1d(ui, h, |h| {
+    color_slider_1d(ui, h, "Hue", |h| {
         HsvaGamma {
             h,
             s: 1.0,
@@ -428,9 +448,11 @@ fn color_picker_hsvag_2d(ui: &mut Ui, hsvag: &mut HsvaGamma, alpha: Alpha) {
             if is_additive_alpha(*a) {
                 *a = 0.5; // was additive, but isn't allowed to be
             }
-            color_slider_1d(ui, a, |a| HsvaGamma { a, ..opaque }.into()).on_hover_text("Alpha");
+            color_slider_1d(ui, a, "Alpha", |a| HsvaGamma { a, ..opaque }.into())
+                .on_hover_text("Alpha");
         } else if !additive {
-            color_slider_1d(ui, a, |a| HsvaGamma { a, ..opaque }.into()).on_hover_text("Alpha");
+            color_slider_1d(ui, a, "Alpha", |a| HsvaGamma { a, ..opaque }.into())
+                .on_hover_text("Alpha");
         }
     }
 }
@@ -633,4 +655,60 @@ fn color_cache_set(ctx: &Context, rgba: impl Into<Rgba>, hsva: Hsva) {
 // To ensure we keep hue slider when `srgba` is gray we store the full [`Hsva`] in a cache:
 fn use_color_cache<R>(ctx: &Context, f: impl FnOnce(&mut FixedCache<Rgba, Hsva>) -> R) -> R {
     ctx.data_mut(|d| f(d.get_temp_mut_or_default(Id::NULL)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::RawInput;
+
+    /// Run the picker and return `(label, value)` for every accesskit slider node.
+    fn accesskit_sliders(hsva: &mut Hsva) -> Vec<(String, Option<f64>)> {
+        let ctx = Context::default();
+        ctx.enable_accesskit();
+        let output = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 800.0))),
+                ..Default::default()
+            },
+            |ui| {
+                ui.spacing_mut().slider_width = 200.0;
+                let _ = color_picker_hsva_2d(ui, hsva, Alpha::OnlyBlend);
+            },
+        );
+        let update = output.platform_output.accesskit_update.clone();
+        output.drop_without_applying_deltas();
+
+        update
+            .expect("accesskit tree update")
+            .nodes
+            .iter()
+            .filter(|(_id, node)| node.role() == crate::accesskit::Role::Slider)
+            .map(|(_id, node)| {
+                (
+                    node.label().unwrap_or_default().to_owned(),
+                    node.numeric_value(),
+                )
+            })
+            .collect()
+    }
+
+    /// The sliders are custom-painted, so they must describe themselves to
+    /// assistive technology. They used to be `Role::Unknown` with no value,
+    /// and the 2D area had no name at all.
+    #[test]
+    fn sliders_are_exposed_to_accesskit() {
+        let mut hsva = Hsva::new(0.5, 0.25, 0.75, 0.5);
+        let mut sliders = accesskit_sliders(&mut hsva);
+        sliders.sort_by(|a, b| a.0.cmp(&b.0));
+
+        assert_eq!(
+            sliders,
+            vec![
+                ("Alpha".to_owned(), Some(0.5)),
+                ("Hue".to_owned(), Some(0.5)),
+                ("Saturation and value".to_owned(), Some(0.25)),
+            ]
+        );
+    }
 }
