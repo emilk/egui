@@ -179,7 +179,10 @@ fn to_sizing(columns: &[Column]) -> crate::sizing::Sizing {
     let mut sizing = crate::sizing::Sizing::default();
     for column in columns {
         let size = match column.initial_width {
-            InitialColumnSize::Absolute(width) => Size::exact(width),
+            // Clamp already here: this width decides how much space is left for
+            // the other columns (e.g. the remainder ones), so an unclamped width
+            // would take space that this column can never use.
+            InitialColumnSize::Absolute(width) => Size::exact(column.width_range.clamp(width)),
             InitialColumnSize::Automatic(suggested_width) => Size::initial(suggested_width),
             InitialColumnSize::Remainder => Size::remainder(),
         }
