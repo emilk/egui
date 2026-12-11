@@ -29,6 +29,7 @@ pub struct Label {
     selectable: Option<bool>,
     halign: Option<Align>,
     show_tooltip_when_elided: bool,
+    accessibility_role: Option<Role>,
 }
 
 impl Label {
@@ -40,6 +41,7 @@ impl Label {
             selectable: None,
             halign: None,
             show_tooltip_when_elided: true,
+            accessibility_role: None,
         }
     }
 
@@ -94,6 +96,16 @@ impl Label {
     #[inline]
     pub fn selectable(mut self, selectable: bool) -> Self {
         self.selectable = Some(selectable);
+        self
+    }
+
+    /// Override the role of this label in the accessibility tree.
+    ///
+    /// The default is [`Role::Label`]. Use [`Role::Heading`] to mark text as a heading,
+    /// which screen readers can navigate to.
+    #[inline]
+    pub fn accessibility_role(mut self, role: Role) -> Self {
+        self.accessibility_role = Some(role);
         self
     }
 
@@ -277,8 +289,9 @@ impl Widget for Label {
         let selectable = self.selectable;
         let show_tooltip_when_elided = self.show_tooltip_when_elided;
 
+        let role = self.accessibility_role.unwrap_or(Role::Label);
         let (galley_pos, galley, mut response) = self.layout_in_ui(ui);
-        response.widget_info(|| WidgetInfo::labeled(Role::Label, ui.is_enabled(), galley.text()));
+        response.widget_info(|| WidgetInfo::labeled(role, ui.is_enabled(), galley.text()));
 
         if ui.is_rect_visible(response.rect) {
             if show_tooltip_when_elided && galley.elided {
