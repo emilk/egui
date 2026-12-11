@@ -601,7 +601,12 @@ impl<'t> TextEdit<'t> {
             ui.fonts_mut(|f| f.layout_job(layout_job))
         };
 
-        let layouter = layouter.unwrap_or(&mut default_layouter);
+        // A password must never be shown, not even by a custom layouter:
+        let layouter: LayouterFn<'_> = if password {
+            &mut default_layouter
+        } else {
+            layouter.unwrap_or(&mut default_layouter)
+        };
 
         let min_inner_height = (desired_height_rows.at_least(1) as f32) * line_height;
 
