@@ -1,7 +1,7 @@
 use super::popup::DatePickerPopup;
 use core::ops::RangeInclusive;
 use egui::{Area, Button, Frame, InnerResponse, Key, Order, RichText, Ui, Widget};
-use jiff::civil::Date;
+use jiff::civil::{Date, Weekday};
 
 #[derive(Default, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Deserialize, serde::Serialize))]
@@ -20,6 +20,7 @@ pub struct DatePickerButton<'a> {
     show_icon: bool,
     format: String,
     highlight_weekends: bool,
+    first_weekday: Weekday,
     start_end_years: Option<RangeInclusive<i16>>,
     reverse_years: bool,
     year_scroll_to: Option<i16>,
@@ -37,6 +38,7 @@ impl<'a> DatePickerButton<'a> {
             show_icon: true,
             format: "%Y-%m-%d".to_owned(),
             highlight_weekends: true,
+            first_weekday: Weekday::Monday,
             start_end_years: None,
             reverse_years: false,
             year_scroll_to: None,
@@ -98,6 +100,13 @@ impl<'a> DatePickerButton<'a> {
     #[inline]
     pub fn highlight_weekends(mut self, highlight_weekends: bool) -> Self {
         self.highlight_weekends = highlight_weekends;
+        self
+    }
+
+    /// Set the first day of the week in the calendar grid. (Default: [`Weekday::Monday`])
+    #[inline]
+    pub fn first_weekday(mut self, first_weekday: Weekday) -> Self {
+        self.first_weekday = first_weekday;
         self
     }
 
@@ -191,6 +200,7 @@ impl Widget for DatePickerButton<'_> {
                                 calendar: self.calendar,
                                 calendar_week: self.calendar_week,
                                 highlight_weekends: self.highlight_weekends,
+                                first_weekday: self.first_weekday,
                                 start_end_years: self.start_end_years,
                                 reverse_years: self.reverse_years,
                                 year_scroll_to: self.year_scroll_to,
@@ -217,5 +227,29 @@ impl Widget for DatePickerButton<'_> {
         }
 
         button_response
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DatePickerButton;
+    use jiff::civil::{Weekday, date};
+
+    #[test]
+    fn first_weekday_defaults_to_monday_and_can_be_configured() {
+        let mut selection = date(2026, 12, 1);
+        let default_button = DatePickerButton::new(&mut selection);
+        assert_eq!(
+            default_button.first_weekday,
+            Weekday::Monday,
+            "DatePickerButton should default first_weekday to Monday"
+        );
+
+        let sunday_button = DatePickerButton::new(&mut selection).first_weekday(Weekday::Sunday);
+        assert_eq!(
+            sunday_button.first_weekday,
+            Weekday::Sunday,
+            "DatePickerButton::first_weekday should update first_weekday"
+        );
     }
 }
