@@ -638,7 +638,7 @@ impl WgpuWinitRunning<'_> {
         let mut frame_timer = crate::stopwatch::Stopwatch::new();
         frame_timer.start();
 
-        let (viewport_ui_cb, raw_input, is_visible, show_ui) = {
+        let (viewport_ui_cb, raw_input, should_paint, show_ui) = {
             profiling::scope!("Prepare");
             let mut shared_lock = shared.borrow_mut();
 
@@ -683,12 +683,16 @@ impl WgpuWinitRunning<'_> {
             egui_winit::update_viewport_info(info, &integration.egui_ctx, window, false);
 
             // A hidden window is not painted, since nothing would be shown — unless someone
-            // wants the pixels anyway, e.g. to screenshot an app that is in the background:
-            let is_visible = viewport.info.visible().unwrap_or(true)
-                || viewport
-                    .actions_requested
-                    .iter()
-                    .any(egui_winit::ActionRequested::wants_paint);
+            // wants the pixels anyway, e.g. to screenshot an app that is in the background.
+            // In `PassMode::LogicOnly`, the windowing system hasn't delivered a redraw yet
+            // (e.g. Wayland withholding frame callbacks for an occluded window), so we must
+            // not acquire/present a surface either.
+            let should_paint = mode == PassMode::Full
+                && (viewport.info.visible().unwrap_or(true)
+                    || viewport
+                        .actions_requested
+                        .iter()
+                        .any(egui_winit::ActionRequested::wants_paint));
 
             {
                 profiling::scope!("set_window");
@@ -700,8 +704,7 @@ impl WgpuWinitRunning<'_> {
             };
             let mut raw_input = egui_winit.take_egui_input(window);
 
-            let show_ui = mode == PassMode::Full
-                && (is_visible || is_viewport_or_descendant_visible(viewports, viewport_id));
+            let show_ui = should_paint || has_visible_descendant(viewports, viewport_id);
 
             integration.pre_update();
 
@@ -711,7 +714,7 @@ impl WgpuWinitRunning<'_> {
                 .map(|(id, viewport)| (*id, viewport.info.clone()))
                 .collect();
 
-            (viewport_ui_cb, raw_input, is_visible, show_ui)
+            (viewport_ui_cb, raw_input, should_paint, show_ui)
         };
 
         if !show_ui {
@@ -832,7 +835,7 @@ impl WgpuWinitRunning<'_> {
 
         egui_winit.handle_platform_output_with_event_loop(window, event_loop, platform_output);
 
-        let vsync_secs = if is_visible {
+        let vsync_secs = if should_paint {
             let clipped_primitives = egui_ctx.tessellate(shapes, pixels_per_point);
 
             let mut screenshot_commands = vec![];
@@ -1197,23 +1200,28 @@ fn create_window(
     Ok((window, viewport_builder))
 }
 
-/// Is this viewport, or any of its (transitive) descendant viewports, visible?
+/// Does this viewport have any (transitive) descendant viewport that is visible?
 ///
-/// Immediate viewports are rendered inline while their parent's UI runs, so even
-/// if this viewport's window is occluded or minimized we must still run its UI to
-/// give any visible descendant a chance to be painted.
-fn is_viewport_or_descendant_visible(viewports: &Viewports, viewport_id: ViewportId) -> bool {
-    let Some(viewport) = viewports.get(&viewport_id) else {
-        return false;
-    };
-    if viewport.info.visible().unwrap_or(true) {
-        return true;
-    }
+/// Child viewports are created, updated, and pruned while their parent's UI runs
+/// (immediate viewports are rendered inline, and deferred viewports are only removed
+/// when their parent completes a UI pass without requesting them). Even if this
+/// viewport's window is occluded or minimized (including in [`PassMode::LogicOnly`]
+/// when a Wayland compositor withholds frame callbacks), we must still run its UI
+/// without painting so visible descendants can be updated or closed.
+fn has_visible_descendant(viewports: &Viewports, viewport_id: ViewportId) -> bool {
     viewports.values().any(|child| {
         child.ids.parent == viewport_id
             && child.ids.this != viewport_id
             && is_viewport_or_descendant_visible(viewports, child.ids.this)
     })
+}
+
+/// Is this viewport, or any of its (transitive) descendant viewports, visible?
+fn is_viewport_or_descendant_visible(viewports: &Viewports, viewport_id: ViewportId) -> bool {
+    let Some(viewport) = viewports.get(&viewport_id) else {
+        return false;
+    };
+    viewport.info.visible().unwrap_or(true) || has_visible_descendant(viewports, viewport_id)
 }
 
 fn render_immediate_viewport(
@@ -1491,5 +1499,69 @@ fn initialize_or_update_viewport<'a>(
 
             entry.into_mut()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_viewport(this: ViewportId, parent: ViewportId, visible: Option<bool>) -> Viewport {
+        let info = ViewportInfo {
+            minimized: visible.map(|v| !v),
+            ..Default::default()
+        };
+        Viewport {
+            ids: ViewportIdPair::from_self_and_parent(this, parent),
+            class: ViewportClass::Deferred,
+            builder: ViewportBuilder::default(),
+            deferred_commands: Vec::new(),
+            info,
+            actions_requested: Vec::new(),
+            pending_delta: TexturesDelta::default(),
+            viewport_ui_cb: None,
+            window: None,
+            egui_winit: None,
+        }
+    }
+
+    #[test]
+    fn has_visible_descendant_handles_wayland_unknown_visibility_and_nesting() {
+        let child_id = ViewportId::from_hash_of("child");
+        let grandchild_id = ViewportId::from_hash_of("grandchild");
+
+        // Single-window Wayland app (visible() == None): root must NOT count as its own descendant,
+        // so PassMode::LogicOnly stays logic-only when there are no child viewports.
+        let mut viewports = Viewports::default();
+        viewports.insert(
+            ViewportId::ROOT,
+            test_viewport(ViewportId::ROOT, ViewportId::ROOT, None),
+        );
+        assert!(!has_visible_descendant(&viewports, ViewportId::ROOT));
+        assert!(is_viewport_or_descendant_visible(
+            &viewports,
+            ViewportId::ROOT
+        ));
+
+        // Adding a deferred child with unknown visibility (Wayland) makes has_visible_descendant true,
+        // allowing an occluded root in PassMode::LogicOnly to run App::ui without painting and prune it.
+        viewports.insert(child_id, test_viewport(child_id, ViewportId::ROOT, None));
+        assert!(has_visible_descendant(&viewports, ViewportId::ROOT));
+        assert!(!has_visible_descendant(&viewports, child_id));
+
+        // Explicitly hidden child with no visible grandchildren does not force root UI passes.
+        viewports.insert(
+            child_id,
+            test_viewport(child_id, ViewportId::ROOT, Some(false)),
+        );
+        assert!(!has_visible_descendant(&viewports, ViewportId::ROOT));
+
+        // Visible grandchild under a hidden child propagates up to root.
+        viewports.insert(
+            grandchild_id,
+            test_viewport(grandchild_id, child_id, Some(true)),
+        );
+        assert!(has_visible_descendant(&viewports, ViewportId::ROOT));
+        assert!(has_visible_descendant(&viewports, child_id));
     }
 }

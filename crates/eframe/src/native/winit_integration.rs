@@ -45,10 +45,12 @@ pub enum PassMode {
     /// Run [`crate::App::logic`], plus the ui and painting if the viewport is visible.
     Full,
 
-    /// Run only [`crate::App::logic`]: no egui pass and no painting.
+    /// Run [`crate::App::logic`] without painting this viewport.
     ///
     /// Used when the window was asked to redraw, but the windowing system hasn't let it
-    /// (e.g. a Wayland compositor withholding frame callbacks from a hidden window).
+    /// (e.g. a Wayland compositor withholding frame callbacks from an occluded window).
+    /// If the viewport has visible descendant viewports, its UI still runs without painting
+    /// so those descendants can be updated or closed.
     LogicOnly,
 }
 
