@@ -671,7 +671,7 @@ impl GlowWinitRunning<'_> {
             }
         }
 
-        let (raw_input, viewport_ui_cb, is_visible, show_ui) = {
+        let (raw_input, viewport_ui_cb, should_paint, show_ui) = {
             let mut glutin = self.glutin.borrow_mut();
             let egui_ctx = glutin.egui_ctx.clone();
             let Some(viewport) = glutin.viewports.get_mut(&viewport_id) else {
@@ -683,12 +683,16 @@ impl GlowWinitRunning<'_> {
             egui_winit::update_viewport_info(&mut viewport.info, &egui_ctx, window, false);
 
             // A hidden window is not painted, since nothing would be shown — unless someone
-            // wants the pixels anyway, e.g. to screenshot an app that is in the background:
-            let is_visible = viewport.info.visible().unwrap_or(true)
-                || viewport
-                    .actions_requested
-                    .iter()
-                    .any(egui_winit::ActionRequested::wants_paint);
+            // wants the pixels anyway, e.g. to screenshot an app that is in the background.
+            // In `PassMode::LogicOnly`, the windowing system hasn't delivered a redraw yet
+            // (e.g. Wayland withholding frame callbacks for an occluded window), so we must
+            // not clear or swap buffers either.
+            let should_paint = mode == PassMode::Full
+                && (viewport.info.visible().unwrap_or(true)
+                    || viewport
+                        .actions_requested
+                        .iter()
+                        .any(egui_winit::ActionRequested::wants_paint));
 
             let Some(egui_winit) = viewport.egui_winit.as_mut() else {
                 return Ok(EventResult::Wait);
@@ -696,9 +700,7 @@ impl GlowWinitRunning<'_> {
             let mut raw_input = egui_winit.take_egui_input(window);
             let viewport_ui_cb = viewport.viewport_ui_cb.clone();
 
-            let show_ui = mode == PassMode::Full
-                && (is_visible
-                    || is_viewport_or_descendant_visible(&glutin.viewports, viewport_id));
+            let show_ui = should_paint || has_visible_descendant(&glutin.viewports, viewport_id);
 
             self.integration.pre_update();
 
@@ -709,7 +711,7 @@ impl GlowWinitRunning<'_> {
                 .map(|(id, viewport)| (*id, viewport.info.clone()))
                 .collect();
 
-            (raw_input, viewport_ui_cb, is_visible, show_ui)
+            (raw_input, viewport_ui_cb, should_paint, show_ui)
         };
 
         if !show_ui {
@@ -774,7 +776,7 @@ impl GlowWinitRunning<'_> {
         let has_many_viewports = self.glutin.borrow().viewports.len() > 1;
         let clear_before_update = !has_many_viewports; // HACK: for some reason, an early clear doesn't "take" on Mac with multiple viewports.
 
-        if is_visible && clear_before_update {
+        if should_paint && clear_before_update {
             // clear before we call update, so users can paint between clear-color and egui windows:
 
             let mut glutin = self.glutin.borrow_mut();
@@ -876,7 +878,7 @@ impl GlowWinitRunning<'_> {
 
         egui_winit.handle_platform_output_with_event_loop(&window, event_loop, platform_output);
 
-        if is_visible {
+        if should_paint {
             let clipped_primitives = integration.egui_ctx.tessellate(shapes, pixels_per_point);
 
             {
@@ -1700,11 +1702,26 @@ fn initialize_or_update_viewport<'a>(
     }
 }
 
-/// Is this viewport, or any of its (transitive) descendant viewports, visible?
+/// Does this viewport have any (transitive) descendant viewport that is visible?
 ///
-/// Immediate viewports are rendered inline while their parent's UI runs, so even
-/// if this viewport's window is occluded or minimized we must still run its UI to
-/// give any visible descendant a chance to be painted.
+/// Child viewports are created, updated, and pruned while their parent's UI runs
+/// (immediate viewports are rendered inline, and deferred viewports are only removed
+/// when their parent completes a UI pass without requesting them). Even if this
+/// viewport's window is occluded or minimized (including in [`PassMode::LogicOnly`]
+/// when a Wayland compositor withholds frame callbacks), we must still run its UI
+/// without painting so visible descendants can be updated or closed.
+fn has_visible_descendant(
+    viewports: &OrderedViewportIdMap<Viewport>,
+    viewport_id: ViewportId,
+) -> bool {
+    viewports.values().any(|child| {
+        child.ids.parent == viewport_id
+            && child.ids.this != viewport_id // ROOT is its own parent; avoid self-recursion.
+            && is_viewport_or_descendant_visible(viewports, child.ids.this)
+    })
+}
+
+/// Is this viewport, or any of its (transitive) descendant viewports, visible?
 fn is_viewport_or_descendant_visible(
     viewports: &OrderedViewportIdMap<Viewport>,
     viewport_id: ViewportId,
@@ -1712,14 +1729,7 @@ fn is_viewport_or_descendant_visible(
     let Some(viewport) = viewports.get(&viewport_id) else {
         return false;
     };
-    if viewport.info.visible().unwrap_or(true) {
-        return true;
-    }
-    viewports.values().any(|child| {
-        child.ids.parent == viewport_id
-            && child.ids.this != viewport_id // ROOT is its own parent; avoid self-recursion.
-            && is_viewport_or_descendant_visible(viewports, child.ids.this)
-    })
+    viewport.info.visible().unwrap_or(true) || has_visible_descendant(viewports, viewport_id)
 }
 
 /// This is called (via a callback) by user code to render immediate viewports,
