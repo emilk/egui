@@ -7,6 +7,7 @@ pub struct TextLayoutDemo {
     overflow_character: Option<char>,
     extra_letter_spacing: f32,
     line_height_pixels: u32,
+    wrap_indent: f32,
     halign: egui::Align,
     justify: bool,
     lorem_ipsum: bool,
@@ -20,6 +21,7 @@ impl Default for TextLayoutDemo {
             overflow_character: Some('…'),
             extra_letter_spacing: 0.0,
             line_height_pixels: 0,
+            wrap_indent: 0.0,
             halign: egui::Align::LEFT,
             justify: false,
             lorem_ipsum: true,
@@ -52,6 +54,7 @@ impl crate::View for TextLayoutDemo {
             overflow_character,
             extra_letter_spacing,
             line_height_pixels,
+            wrap_indent,
             halign,
             justify,
             lorem_ipsum,
@@ -116,6 +119,15 @@ impl crate::View for TextLayoutDemo {
                 });
                 ui.end_row();
 
+                let label = ui.label("Wrap indent:");
+                ui.add(
+                    egui::DragValue::new(wrap_indent)
+                        .speed(0.1)
+                        .range(0.0..=100.0),
+                )
+                .labelled_by(label.id);
+                ui.end_row();
+
                 ui.label("Horizontal align:");
                 ui.horizontal(|ui| {
                     ui.selectable_value(halign, egui::Align::LEFT, "Left");
@@ -157,6 +169,7 @@ impl crate::View for TextLayoutDemo {
                         ..Default::default()
                     },
                 );
+                job.sections[0].wrap_indent = *wrap_indent;
                 job.wrap = egui::text::TextWrapping {
                     max_rows: *max_rows,
                     break_anywhere: *break_anywhere,
