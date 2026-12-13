@@ -723,7 +723,17 @@ impl ViewportLabelSelectionState {
             }
 
             if got_copy_event(ui.ctx()) || self.report_selection {
-                self.copy_text(galley_rect, galley, &cursor_range);
+                // In a multi-widget selection, an endpoint sitting at the edge of a widget
+                // produces an empty range there. Skip it instead of passing it to `copy_text`,
+                // which treats an empty range as "copy the whole label".
+                let is_multi_widget_endpoint = self.selection.is_some_and(|selection| {
+                    selection.primary.widget_id != selection.secondary.widget_id
+                        && (selection.primary.widget_id == response.id
+                            || selection.secondary.widget_id == response.id)
+                });
+                if !is_multi_widget_endpoint || !cursor_range.is_empty() {
+                    self.copy_text(galley_rect, galley, &cursor_range);
+                }
             }
 
             cursor_state.set_char_range(Some(cursor_range));
@@ -940,5 +950,195 @@ mod tests {
             "the selection must be cleared when its labels disappear from the same viewport"
         );
         output.drop_without_applying_deltas();
+    }
+
+    fn run_adjacent_labels_pass(
+        ctx: &Context,
+        events: Vec<Event>,
+        rects: &mut [Rect; 2],
+    ) -> crate::FullOutput {
+        let mut output = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, crate::vec2(400.0, 100.0))),
+                events,
+                focused: true,
+                ..Default::default()
+            },
+            |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    rects[0] = ui.label(crate::RichText::new("b37cc68").monospace()).rect;
+                    rects[1] = ui.label(crate::RichText::new(" neighbor").monospace()).rect;
+                });
+            },
+        );
+        output.textures_delta.clear();
+        output
+    }
+
+    fn pointer_button(pos: Pos2, pressed: bool) -> Event {
+        Event::PointerButton {
+            pos,
+            button: crate::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        }
+    }
+
+    fn copied_text(output: &crate::FullOutput) -> Option<String> {
+        output
+            .platform_output
+            .commands
+            .iter()
+            .find_map(|cmd| match cmd {
+                crate::OutputCommand::CopyText(text) => Some(text.clone()),
+                _ => None,
+            })
+    }
+
+    fn settled_selection(output: &crate::FullOutput) -> Option<String> {
+        output
+            .platform_output
+            .commands
+            .iter()
+            .find_map(|cmd| match cmd {
+                crate::OutputCommand::TextSelectionSettled(text) => Some(text.clone()),
+                _ => None,
+            })
+    }
+
+    /// Regression test for <https://github.com/emilk/egui/issues/9184>:
+    /// releasing a multi-widget drag a couple of pixels past a label's right edge
+    /// lands at cursor 0 of the neighbouring label, which has an empty range and
+    /// must not copy the entire neighbouring label.
+    #[test]
+    fn multi_widget_drag_released_past_edge_does_not_copy_neighbour() {
+        let ctx = Context::default();
+        let mut rects = [Rect::NOTHING; 2];
+
+        run_adjacent_labels_pass(&ctx, vec![], &mut rects);
+
+        let from = crate::pos2(rects[0].center().x, rects[0].center().y);
+        // 2 px past the right edge of label 0 -> inside the left edge of label 1 (cursor 0).
+        let to = crate::pos2(rects[0].right() + 2.0, rects[0].center().y);
+        assert!(rects[1].contains(to));
+
+        run_adjacent_labels_pass(
+            &ctx,
+            vec![Event::PointerMoved(from), pointer_button(from, true)],
+            &mut rects,
+        );
+        run_adjacent_labels_pass(&ctx, vec![Event::PointerMoved(to)], &mut rects);
+        let release_output =
+            run_adjacent_labels_pass(&ctx, vec![pointer_button(to, false)], &mut rects);
+
+        let settled = settled_selection(&release_output).expect("expected settled selection");
+        assert!(
+            "b37cc68".ends_with(&settled) && !settled.is_empty(),
+            "settled selection should only contain text from the first label, got {settled:?}"
+        );
+
+        let copy_output = run_adjacent_labels_pass(&ctx, vec![Event::Copy], &mut rects);
+        assert_eq!(copied_text(&copy_output).as_deref(), Some(settled.as_str()));
+
+        // Extending the selection with Shift+ArrowRight from the boundary into the neighbour
+        // still works because the endpoint cursor remains in the neighbouring label:
+        let shift_right = Event::Key {
+            key: crate::Key::ArrowRight,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: crate::Modifiers::SHIFT,
+        };
+        run_adjacent_labels_pass(&ctx, vec![shift_right.clone()], &mut rects);
+        run_adjacent_labels_pass(&ctx, vec![shift_right], &mut rects);
+        let extended_copy = run_adjacent_labels_pass(&ctx, vec![Event::Copy], &mut rects);
+        assert_eq!(
+            copied_text(&extended_copy).as_deref(),
+            Some(format!("{settled} n").as_str())
+        );
+    }
+
+    /// Reverse direction of #9184: dragging left from the second label and releasing
+    /// just past its left edge (at the end of the first label) must not copy the first label.
+    #[test]
+    fn multi_widget_reverse_drag_released_past_edge_does_not_copy_neighbour() {
+        let ctx = Context::default();
+        let mut rects = [Rect::NOTHING; 2];
+
+        run_adjacent_labels_pass(&ctx, vec![], &mut rects);
+
+        let from = crate::pos2(rects[1].center().x, rects[1].center().y);
+        // 1 px left of label 1 -> inside the right edge of label 0 (at galley.end()).
+        let to = crate::pos2(rects[1].left() - 1.0, rects[1].center().y);
+        assert!(rects[0].contains(to));
+
+        run_adjacent_labels_pass(
+            &ctx,
+            vec![Event::PointerMoved(from), pointer_button(from, true)],
+            &mut rects,
+        );
+        run_adjacent_labels_pass(&ctx, vec![Event::PointerMoved(to)], &mut rects);
+        let release_output =
+            run_adjacent_labels_pass(&ctx, vec![pointer_button(to, false)], &mut rects);
+
+        let settled = settled_selection(&release_output).expect("expected settled selection");
+        assert!(
+            " neighbor".starts_with(&settled) && !settled.is_empty(),
+            "settled selection should only contain text from the second label, got {settled:?}"
+        );
+
+        let copy_output = run_adjacent_labels_pass(&ctx, vec![Event::Copy], &mut rects);
+        assert_eq!(copied_text(&copy_output).as_deref(), Some(settled.as_str()));
+    }
+
+    /// Starting a drag at the trailing edge of the first label and dragging into the second
+    /// must not copy the first label.
+    #[test]
+    fn multi_widget_drag_starting_at_edge_does_not_copy_starting_label() {
+        let ctx = Context::default();
+        let mut rects = [Rect::NOTHING; 2];
+
+        run_adjacent_labels_pass(&ctx, vec![], &mut rects);
+
+        let from = crate::pos2(rects[0].right() - 1.0, rects[0].center().y);
+        let to = crate::pos2(rects[1].center().x, rects[1].center().y);
+        assert!(rects[0].contains(from));
+
+        run_adjacent_labels_pass(
+            &ctx,
+            vec![Event::PointerMoved(from), pointer_button(from, true)],
+            &mut rects,
+        );
+        run_adjacent_labels_pass(&ctx, vec![Event::PointerMoved(to)], &mut rects);
+        run_adjacent_labels_pass(&ctx, vec![pointer_button(to, false)], &mut rects);
+
+        let copy_output = run_adjacent_labels_pass(&ctx, vec![Event::Copy], &mut rects);
+        let copied = copied_text(&copy_output).expect("expected copied text");
+        assert!(
+            " neighbor".starts_with(&copied) && !copied.is_empty(),
+            "copied text should only come from the second label, got {copied:?}"
+        );
+    }
+
+    /// Single-clicking one label (collapsed selection inside a single widget) still copies
+    /// the whole label on Ctrl+C.
+    #[test]
+    fn single_label_click_still_copies_entire_label() {
+        let ctx = Context::default();
+        let mut rects = [Rect::NOTHING; 2];
+
+        run_adjacent_labels_pass(&ctx, vec![], &mut rects);
+
+        let pos = rects[0].center();
+        run_adjacent_labels_pass(
+            &ctx,
+            vec![Event::PointerMoved(pos), pointer_button(pos, true)],
+            &mut rects,
+        );
+        run_adjacent_labels_pass(&ctx, vec![pointer_button(pos, false)], &mut rects);
+
+        let copy_output = run_adjacent_labels_pass(&ctx, vec![Event::Copy], &mut rects);
+        assert_eq!(copied_text(&copy_output).as_deref(), Some("b37cc68"));
     }
 }
