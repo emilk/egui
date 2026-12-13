@@ -499,7 +499,7 @@ impl fmt::Debug for Vec2 {
         if let Some(precision) = f.precision() {
             write!(f, "[{1:.0$} {2:.0$}]", precision, self.x, self.y)
         } else {
-            write!(f, "[{:.1} {:.1}]", self.x, self.y)
+            write!(f, "[{:?} {:?}]", self.x, self.y)
         }
     }
 }
@@ -579,5 +579,13 @@ mod test {
             almost_eq!(vn.length(), 1.0);
             assert!(vn.is_normalized());
         }
+    }
+
+    #[test]
+    fn test_vec2_debug() {
+        assert_eq!(format!("{:?}", vec2(0.01, -0.01)), "[0.01 -0.01]");
+        assert_eq!(format!("{:?}", vec2(1.0, 2.5)), "[1.0 2.5]");
+        assert_eq!(format!("{:.2?}", vec2(0.01, -0.01)), "[0.01 -0.01]");
+        assert_eq!(format!("{:.0?}", vec2(0.6, 1.4)), "[1 1]");
     }
 }
