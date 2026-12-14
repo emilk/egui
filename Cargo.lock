@@ -1302,6 +1302,7 @@ dependencies = [
  "type-map",
  "web-time",
  "wgpu",
+ "windows",
  "winit",
 ]
 
