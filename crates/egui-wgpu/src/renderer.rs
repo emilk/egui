@@ -437,7 +437,7 @@ impl Renderer {
 
                 fragment: Some(wgpu::FragmentState {
                     module: &module,
-                    entry_point: Some(if output_color_format.is_srgb() {
+                    entry_point: Some(if output_color_format.remove_srgb_suffix() != output_color_format {
                         log::warn!("Detected a linear (sRGBA aware) framebuffer {output_color_format:?}. egui prefers Rgba8Unorm or Bgra8Unorm");
                         "fs_main_linear_framebuffer"
                     } else {
@@ -790,6 +790,7 @@ impl Renderer {
                     format: wgpu::TextureFormat::Rgba8Unorm,
                     usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                     view_formats: &[wgpu::TextureFormat::Rgba8Unorm],
+                    texture_binding_view_dimension: None,
                 })
             };
             let origin = wgpu::Origin3d::ZERO;
