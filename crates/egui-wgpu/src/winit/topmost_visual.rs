@@ -2,6 +2,8 @@
 
 use core::ffi::c_void;
 
+use epaint::mutex::Mutex;
+
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::DirectComposition::{IDCompositionDevice, IDCompositionTarget};
 use windows::core::Interface as _;
@@ -37,12 +39,20 @@ pub enum TopmostVisualError {
 /// through where egui clears its surface.
 ///
 /// wgpu's own `Dx12SwapchainKind::DxgiFromVisual` puts its visual below the child windows.
-pub struct TopmostVisual {
+pub struct TopmostVisual(Mutex<Inner>);
+
+struct Inner {
     device: IDCompositionDevice,
 
     /// Holds the visual in the window, as its root.
     _target: IDCompositionTarget,
 }
+
+// SAFETY: windows-rs doesn't mark these interfaces as `Send`, because they aren't agile.
+// But they aren't tied to a COM apartment, since we don't create them through COM.
+// wgpu-hal moves its own DirectComposition objects between threads the same way.
+// The mutex makes sure only one thread uses them at a time.
+unsafe impl Send for Inner {}
 
 impl TopmostVisual {
     /// Creates a surface for `window` that presents into a new [`TopmostVisual`].
@@ -80,10 +90,10 @@ impl TopmostVisual {
             return Err(TopmostVisualError::UnsupportedAdapter);
         }
 
-        let topmost_visual = Self {
+        let topmost_visual = Self(Mutex::new(Inner {
             device,
             _target: target,
-        };
+        }));
         Ok((surface, topmost_visual))
     }
 
@@ -91,7 +101,7 @@ impl TopmostVisual {
     /// surface.
     pub fn commit(&self) -> windows::core::Result<()> {
         // SAFETY: A COM call without arguments on a live device.
-        unsafe { self.device.Commit() }
+        unsafe { self.0.lock().device.Commit() }
     }
 }
 
