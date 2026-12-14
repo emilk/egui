@@ -453,7 +453,7 @@ impl Painter {
                 }
             }
             _ => {
-                _ = window;
+                _ = (self, window);
                 None
             }
         }
