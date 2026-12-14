@@ -7,7 +7,7 @@
 /// ⚠ This will do nothing and you won't see any images unless you also enable some feature flags on `egui_extras`:
 ///
 /// - `file` feature: `file://` loader on non-Wasm targets
-/// - `http` feature: `http(s)://` loader
+/// - `ehttp` feature: `http(s)://` loader using [`ehttp`](https://docs.rs/ehttp)
 /// - `image` feature: Loader of png, jpeg etc using the [`image`] crate
 /// - `svg` feature: `.svg` loader
 ///
@@ -41,8 +41,11 @@
 /// If no file exists at that path, and the path contains percent-escapes (like `%20`),
 /// the loader will also try the percent-decoded path (e.g. `file:///tmp/a%20b.png` → `/tmp/a b.png`).
 ///
-/// The `http` loader is a [`BytesLoader`][`egui::load::BytesLoader`].
+/// The `http` loader ([`http_loader::HttpLoader`]) is a [`BytesLoader`][`egui::load::BytesLoader`].
 /// It will attempt to load `http://` and `https://` URIs, and infer the content type from the `Content-Type` header.
+/// With the `ehttp` feature it downloads using `http_loader::EhttpHttpFetcher`.
+/// To use your own HTTP client, implement [`http_loader::HttpFetcher`] and install a
+/// [`http_loader::HttpLoader`] before calling this function.
 ///
 /// The `image` loader is an [`ImageLoader`][`egui::load::ImageLoader`].
 /// It will attempt to load `file://` URIs whose extension is one of the enabled image formats of the
@@ -73,12 +76,12 @@ pub fn install_image_loaders(ctx: &egui::Context) {
         log::trace!("installed FileLoader");
     }
 
-    #[cfg(feature = "http")]
-    if !ctx.is_loader_installed(self::http_loader::EhttpLoader::ID) {
-        ctx.add_bytes_loader(alloc::sync::Arc::new(
-            self::http_loader::EhttpLoader::default(),
-        ));
-        log::trace!("installed EhttpLoader");
+    #[cfg(feature = "ehttp")]
+    if !ctx.is_loader_installed(self::http_loader::HttpLoader::ID) {
+        ctx.add_bytes_loader(alloc::sync::Arc::new(self::http_loader::HttpLoader::new(
+            self::http_loader::EhttpHttpFetcher::default(),
+        )));
+        log::trace!("installed HttpLoader with EhttpHttpFetcher");
     }
 
     #[cfg(feature = "image")]
@@ -111,7 +114,7 @@ pub fn install_image_loaders(ctx: &egui::Context) {
 
     #[cfg(all(
         any(target_arch = "wasm32", not(feature = "file")),
-        not(feature = "http"),
+        not(feature = "ehttp"),
         not(feature = "image"),
         not(feature = "svg")
     ))]
@@ -123,7 +126,6 @@ pub fn install_image_loaders(ctx: &egui::Context) {
 #[cfg(not(target_arch = "wasm32"))]
 pub mod file_loader;
 
-#[cfg(feature = "http")]
 pub mod http_loader;
 
 #[cfg(feature = "image")]
