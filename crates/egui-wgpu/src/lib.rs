@@ -394,7 +394,8 @@ impl core::fmt::Debug for WgpuConfiguration {
             on_surface_status: _,
         } = self;
         let mut f = f.debug_struct("WgpuConfiguration");
-        f.field("surface", &surface).field("wgpu_setup", &wgpu_setup);
+        f.field("surface", &surface)
+            .field("wgpu_setup", &wgpu_setup);
         #[cfg(feature = "windows-present-above-child-windows")]
         f.field("present_above_child_windows", &present_above_child_windows);
         f.finish_non_exhaustive()
