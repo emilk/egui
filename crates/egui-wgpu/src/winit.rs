@@ -23,7 +23,7 @@ struct SurfaceState {
     surface: wgpu::Surface<'static>,
 
     /// The visual that [`Self::surface`] presents into, with
-    /// [`WgpuConfiguration::present_above_child_windows`].
+    /// `WgpuConfiguration::present_above_child_windows`.
     ///
     /// Declared after [`Self::surface`], so that it is dropped after it.
     topmost_visual: Option<TopmostVisual>,
@@ -233,7 +233,7 @@ impl Painter {
     ///
     /// Each surface starts out with the `support_transparent_backbuffer` passed to [`Self::new`].
     /// A surface that presents above the child windows always keeps its alpha, see
-    /// [`WgpuConfiguration::present_above_child_windows`].
+    /// `WgpuConfiguration::present_above_child_windows`.
     /// Call this after [`Self::set_window`] for the viewport, since it does nothing for a
     /// viewport that has no surface yet.
     ///
@@ -421,7 +421,7 @@ impl Painter {
     }
 
     /// Creates a surface of `window` that presents above the child windows of the window, if
-    /// [`WgpuConfiguration::present_above_child_windows`] asks for it.
+    /// `WgpuConfiguration::present_above_child_windows` asks for it.
     ///
     /// Returns `None` if it doesn't, or if egui can't present that way. Then the caller creates
     /// a normal surface.
@@ -429,11 +429,11 @@ impl Painter {
         &self,
         window: &winit::window::Window,
     ) -> Option<(wgpu::Surface<'static>, TopmostVisual)> {
-        if !self.config.present_above_child_windows {
-            return None;
-        }
         cfg_select! {
             all(target_os = "windows", feature = "windows-present-above-child-windows") => {
+                if !self.config.present_above_child_windows {
+                    return None;
+                }
                 // With `WgpuSetup::CreateNew`, the first surface decides the adapter, which then
                 // supports it.
                 let adapter = match (&self.render_state, &self.config.wgpu_setup) {
@@ -451,14 +451,6 @@ impl Painter {
                         None
                     }
                 }
-            }
-            target_os = "windows" => {
-                _ = window;
-                log::warn!(
-                    "`WgpuConfiguration::present_above_child_windows` needs the \
-                     `windows-present-above-child-windows` feature of egui-wgpu"
-                );
-                None
             }
             _ => {
                 _ = window;

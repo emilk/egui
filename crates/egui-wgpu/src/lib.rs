@@ -345,11 +345,16 @@ pub struct WgpuConfiguration {
     /// DX12 adapter. If egui can't present above the child windows, it logs a warning and
     /// presents as usual.
     ///
-    /// Requires the `windows-present-above-child-windows` feature, which is on by default.
+    /// Only exists with the `windows-present-above-child-windows` feature.
     /// Does nothing on other platforms. Off by default.
+    ///
+    /// This will be removed once egui updates to a wgpu release including
+    /// https://github.com/gfx-rs/wgpu/pull/11392.
     //
     // TODO(gfx-rs/wgpu#11392): Revert this commit once we are on a wgpu with
     // `Dx12SwapchainKind::DxgiFromTopmostVisual`, which does the same thing.
+    #[doc(hidden)]
+    #[cfg(feature = "windows-present-above-child-windows")]
     pub present_above_child_windows: bool,
 
     /// Callback for surface status changes.
@@ -384,14 +389,15 @@ impl core::fmt::Debug for WgpuConfiguration {
         let Self {
             surface,
             wgpu_setup,
+            #[cfg(feature = "windows-present-above-child-windows")]
             present_above_child_windows,
             on_surface_status: _,
         } = self;
-        f.debug_struct("WgpuConfiguration")
-            .field("surface", &surface)
-            .field("wgpu_setup", &wgpu_setup)
-            .field("present_above_child_windows", &present_above_child_windows)
-            .finish_non_exhaustive()
+        let mut f = f.debug_struct("WgpuConfiguration");
+        f.field("surface", &surface).field("wgpu_setup", &wgpu_setup);
+        #[cfg(feature = "windows-present-above-child-windows")]
+        f.field("present_above_child_windows", &present_above_child_windows);
+        f.finish_non_exhaustive()
     }
 }
 
@@ -411,6 +417,7 @@ impl Default for WgpuConfiguration {
             // No display handle available at this point — callers should replace this with
             // `WgpuSetup::from_display_handle(...)` before creating the instance if one is available.
             wgpu_setup: WgpuSetup::without_display_handle(),
+            #[cfg(feature = "windows-present-above-child-windows")]
             present_above_child_windows: false,
             on_surface_status: Arc::new(|status| match status {
                 wgpu::CurrentSurfaceTexture::Outdated => {

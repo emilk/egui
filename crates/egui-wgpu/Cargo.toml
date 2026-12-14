@@ -30,7 +30,6 @@ default = [
   "macos-window-resize-jitter-fix",
   "wgpu/default",
   "wgpu/webgl", # A very important fallback for web support
-  "windows-present-above-child-windows",
 ]
 
 ## Enables the `capture` module for capturing screenshots.
