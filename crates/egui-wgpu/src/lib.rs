@@ -349,7 +349,7 @@ pub struct WgpuConfiguration {
     /// Does nothing on other platforms. Off by default.
     ///
     /// This will be removed once egui updates to a wgpu release including
-    /// https://github.com/gfx-rs/wgpu/pull/11392.
+    /// <https://github.com/gfx-rs/wgpu/pull/11392>.
     //
     // TODO(gfx-rs/wgpu#11392): Revert this commit once we are on a wgpu with
     // `Dx12SwapchainKind::DxgiFromTopmostVisual`, which does the same thing.
