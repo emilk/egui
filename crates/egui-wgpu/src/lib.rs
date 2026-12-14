@@ -78,6 +78,13 @@ pub struct SurfaceConfig {
     ///
     /// `None` => Let `wgpu` pick a default (currently `2`).
     pub desired_maximum_frame_latency: Option<u32>,
+
+    /// Let paint callbacks read what egui drew under them
+    /// (see [`crate::CallbackTrait::reads_backdrop`]).
+    ///
+    /// This asks the surface for [`wgpu::TextureUsages::COPY_SRC`] where the adapter allows it,
+    /// which can make presenting a little slower on some platforms, so it is off by default.
+    pub backdrop_reads: bool,
 }
 
 impl SurfaceConfig {
@@ -90,6 +97,7 @@ impl SurfaceConfig {
         } else {
             Some(1)
         },
+        backdrop_reads: false,
     };
 
     /// Good default for GUIs with a lot of extra GPU work,
@@ -97,6 +105,7 @@ impl SurfaceConfig {
     pub const HIGH_THROUGHPUT: Self = Self {
         present_mode: wgpu::PresentMode::AutoVsync,
         desired_maximum_frame_latency: Some(2), // High-throughput.
+        backdrop_reads: false,
     };
 }
 

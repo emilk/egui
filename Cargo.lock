@@ -1297,6 +1297,7 @@ dependencies = [
  "egui",
  "epaint",
  "log",
+ "pollster",
  "profiling",
  "thiserror 2.0.21",
  "type-map",
