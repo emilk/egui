@@ -169,6 +169,7 @@ web-time = "1.1" # Timekeeping for native and web
 webbrowser = "1.2.4" # 1.2.2 fixes RUSTSEC-2026-0257 (`BROWSER` argument injection)
 # `wgpu` is held at 30.0.0 in `Cargo.lock`: 30.0.1 needs wasm-bindgen-futures 0.4.77, which would force a wasm-bindgen bump
 wgpu = { version = "30.0", default-features = false, features = ["std"] }
+windows = "0.62.2" # The version `wgpu-hal` uses
 windows-sys = "0.61.2"
 winit = { version = "0.30.13", default-features = false }
 

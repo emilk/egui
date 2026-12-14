@@ -1,5 +1,4 @@
 #![expect(clippy::missing_errors_doc)]
-#![expect(clippy::undocumented_unsafe_blocks)]
 #![expect(clippy::unwrap_used)] // TODO(emilk): avoid unwraps
 #![expect(unsafe_code)]
 
@@ -9,8 +8,26 @@ use core::num::NonZeroU32;
 use egui::{Context, ViewportId, ViewportIdMap, ViewportIdSet};
 use std::sync::Arc;
 
+cfg_select! {
+    all(target_os = "windows", feature = "windows-present-above-child-windows") => {
+        mod topmost_visual;
+        use topmost_visual::TopmostVisual;
+    }
+    _ => {
+        /// Only exists on Windows, with the `windows-present-above-child-windows` feature.
+        type TopmostVisual = core::convert::Infallible;
+    }
+}
+
 struct SurfaceState {
     surface: wgpu::Surface<'static>,
+
+    /// The visual that [`Self::surface`] presents into, with
+    /// [`WgpuConfiguration::present_above_child_windows`].
+    ///
+    /// Declared after [`Self::surface`], so that it is dropped after it.
+    topmost_visual: Option<TopmostVisual>,
+
     transparent: bool,
     alpha_mode: wgpu::CompositeAlphaMode,
     width: u32,
@@ -45,6 +62,25 @@ impl SurfaceState {
                         .render_layer()
                         .lock()
                         .setPresentsWithTransaction(self.resizing || self.present_with_transaction);
+                }
+            }
+            _ => {
+                _ = self;
+            }
+        }
+    }
+
+    /// Shows the swap chain of a surface that presents above the child windows, once
+    /// configuring the surface has created it.
+    ///
+    /// Does nothing for other surfaces.
+    fn commit_topmost_visual(&self) {
+        cfg_select! {
+            all(target_os = "windows", feature = "windows-present-above-child-windows") => {
+                if let Some(topmost_visual) = &self.topmost_visual
+                    && let Err(err) = topmost_visual.commit()
+                {
+                    log::error!("Failed to show egui above the child windows of its window: {err}");
                 }
             }
             _ => {
@@ -112,6 +148,14 @@ pub struct Painter {
     msaa_texture_view: ViewportIdMap<wgpu::TextureView>,
     surfaces: ViewportIdMap<SurfaceState>,
 }
+
+// Compile-time check that `Painter` is `Send + Sync`.
+// The Windows-only `TopmostVisual` can easily break this, so check it on Windows too.
+#[cfg(not(target_arch = "wasm32"))]
+const _: () = {
+    const fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<Painter>();
+};
 
 impl Painter {
     /// Manages [`wgpu`] state, including surface state, required to render egui.
@@ -188,6 +232,8 @@ impl Painter {
     /// e.g. an [`egui::EmbeddedView`] with [`egui::EmbeddedViewPlacement::Below`].
     ///
     /// Each surface starts out with the `support_transparent_backbuffer` passed to [`Self::new`].
+    /// A surface that presents above the child windows always keeps its alpha, see
+    /// [`WgpuConfiguration::present_above_child_windows`].
     /// Call this after [`Self::set_window`] for the viewport, since it does nothing for a
     /// viewport that has no surface yet.
     ///
@@ -201,6 +247,9 @@ impl Painter {
         let Some(surface) = self.surfaces.get_mut(&viewport_id) else {
             return;
         };
+        // The child windows only show through a surface with alpha.
+        // DX12 can't change the alpha mode later anyway.
+        let transparent = transparent || surface.topmost_visual.is_some();
         if surface.transparent == transparent {
             return;
         }
@@ -313,6 +362,7 @@ impl Painter {
         surface_state
             .surface
             .configure(&render_state.device, &surf_config);
+        surface_state.commit_topmost_visual();
     }
 
     /// Drop the existing [`wgpu::Surface`] for `viewport_id` and create a fresh one for the
@@ -343,10 +393,78 @@ impl Painter {
         // window.
         drop(old_state);
 
-        let surface = self.instance.create_surface(Arc::clone(window))?;
-        self.install_surface(surface, viewport_id, width, height, resizing, transparent);
+        let (surface, topmost_visual) = self.create_surface(Arc::clone(window))?;
+        self.install_surface(
+            surface,
+            topmost_visual,
+            viewport_id,
+            width,
+            height,
+            resizing,
+            transparent,
+        );
         self.set_present_with_transaction(viewport_id, present_with_transaction);
         Ok(())
+    }
+
+    /// Creates the surface of `window`, and the visual it presents into if it presents above
+    /// the child windows.
+    fn create_surface(
+        &self,
+        window: Arc<winit::window::Window>,
+    ) -> Result<(wgpu::Surface<'static>, Option<TopmostVisual>), crate::WgpuError> {
+        if let Some((surface, topmost_visual)) = self.create_topmost_surface(&window) {
+            Ok((surface, Some(topmost_visual)))
+        } else {
+            Ok((self.instance.create_surface(window)?, None))
+        }
+    }
+
+    /// Creates a surface of `window` that presents above the child windows of the window, if
+    /// [`WgpuConfiguration::present_above_child_windows`] asks for it.
+    ///
+    /// Returns `None` if it doesn't, or if egui can't present that way. Then the caller creates
+    /// a normal surface.
+    fn create_topmost_surface(
+        &self,
+        window: &winit::window::Window,
+    ) -> Option<(wgpu::Surface<'static>, TopmostVisual)> {
+        if !self.config.present_above_child_windows {
+            return None;
+        }
+        cfg_select! {
+            all(target_os = "windows", feature = "windows-present-above-child-windows") => {
+                // With `WgpuSetup::CreateNew`, the first surface decides the adapter, which then
+                // supports it.
+                let adapter = match (&self.render_state, &self.config.wgpu_setup) {
+                    (Some(render_state), _) => Some(&render_state.adapter),
+                    (None, crate::WgpuSetup::Existing(existing)) => Some(&existing.adapter),
+                    (None, crate::WgpuSetup::CreateNew(_)) => None,
+                };
+                match TopmostVisual::create_surface(&self.instance, adapter, window) {
+                    Ok(surface_and_visual) => Some(surface_and_visual),
+                    Err(err) => {
+                        log::warn!(
+                            "Can't present egui above the child windows of its window, so they \
+                             cover egui: {err}"
+                        );
+                        None
+                    }
+                }
+            }
+            target_os = "windows" => {
+                _ = window;
+                log::warn!(
+                    "`WgpuConfiguration::present_above_child_windows` needs the \
+                     `windows-present-above-child-windows` feature of egui-wgpu"
+                );
+                None
+            }
+            _ => {
+                _ = window;
+                None
+            }
+        }
     }
 
     /// Updates (or clears) the [`winit::window::Window`] associated with the [`Painter`]
@@ -378,10 +496,11 @@ impl Painter {
         profiling::scope!("Painter::set_window"); // profile_function gives bad names for async functions
 
         if let Some(window) = window {
-            let size = surface_size(&window);
             if !self.surfaces.contains_key(&viewport_id) {
-                let surface = self.instance.create_surface(window)?;
-                self.add_surface(surface, viewport_id, size).await?;
+                self.add_window_surface(viewport_id, &window, |instance| {
+                    Ok(instance.create_surface(Arc::clone(&window))?)
+                })
+                .await?;
             }
         } else {
             log::warn!("No window - clearing all surfaces");
@@ -404,13 +523,16 @@ impl Painter {
         profiling::scope!("Painter::set_window_unsafe"); // profile_function gives bad names for async functions
 
         if let Some(window) = window {
-            let size = surface_size(window);
             if !self.surfaces.contains_key(&viewport_id) {
-                let surface = unsafe {
-                    self.instance
-                        .create_surface_unsafe(wgpu::SurfaceTargetUnsafe::from_window(&window)?)?
-                };
-                self.add_surface(surface, viewport_id, size).await?;
+                self.add_window_surface(viewport_id, window, |instance| {
+                    // SAFETY: The caller keeps `window` alive while it is set.
+                    Ok(unsafe {
+                        instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::from_window(
+                            &window,
+                        )?)?
+                    })
+                })
+                .await?;
             }
         } else {
             log::warn!("No window - clearing all surfaces");
@@ -419,9 +541,41 @@ impl Painter {
         Ok(())
     }
 
+    /// Creates a surface for `window` and adds it as the surface of `viewport_id`.
+    ///
+    /// It presents above the child windows if the config asks for it. If no adapter can render
+    /// to that surface, it uses `create_normal_surface` instead.
+    async fn add_window_surface(
+        &mut self,
+        viewport_id: ViewportId,
+        window: &winit::window::Window,
+        create_normal_surface: impl FnOnce(
+            &wgpu::Instance,
+        ) -> Result<wgpu::Surface<'static>, crate::WgpuError>,
+    ) -> Result<(), crate::WgpuError> {
+        let size = surface_size(window);
+        if let Some((surface, topmost_visual)) = self.create_topmost_surface(window) {
+            // This only fails while picking the adapter, before anything is installed.
+            // So we can try again with a normal surface.
+            match self
+                .add_surface(surface, Some(topmost_visual), viewport_id, size)
+                .await
+            {
+                Ok(()) => return Ok(()),
+                Err(err) => log::warn!(
+                    "No wgpu adapter can present egui above the child windows of its window, \
+                     so they cover egui: {err}"
+                ),
+            }
+        }
+        let surface = create_normal_surface(&self.instance)?;
+        self.add_surface(surface, None, viewport_id, size).await
+    }
+
     async fn add_surface(
         &mut self,
         surface: wgpu::Surface<'static>,
+        topmost_visual: Option<TopmostVisual>,
         viewport_id: ViewportId,
         size: winit::dpi::PhysicalSize<u32>,
     ) -> Result<(), crate::WgpuError> {
@@ -431,9 +585,11 @@ impl Painter {
                     .await?;
             self.render_state = Some(render_state);
         }
-        let transparent = self.support_transparent_backbuffer;
+        // The child windows below a topmost visual only show through a surface with alpha.
+        let transparent = self.support_transparent_backbuffer || topmost_visual.is_some();
         self.install_surface(
             surface,
+            topmost_visual,
             viewport_id,
             size.width,
             size.height,
@@ -447,9 +603,11 @@ impl Painter {
     ///
     /// Render state must already be initialised before calling this.
     // NOTE: The same assumption is already required by `resize_and_generate_depth_texture_view_and_msaa_view`.
+    #[expect(clippy::too_many_arguments)]
     fn install_surface(
         &mut self,
         surface: wgpu::Surface<'static>,
+        topmost_visual: Option<TopmostVisual>,
         viewport_id: ViewportId,
         width: u32,
         height: u32,
@@ -468,6 +626,7 @@ impl Painter {
             viewport_id,
             SurfaceState {
                 surface,
+                topmost_visual,
                 transparent,
                 width,
                 height,
