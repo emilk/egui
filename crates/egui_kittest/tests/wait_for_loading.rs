@@ -16,20 +16,26 @@ fn busy_label(ui: &mut egui::Ui) {
 #[test]
 fn run_waits_for_spinner_to_go_away() {
     let done_at = Instant::now() + Duration::from_millis(50);
-    let mut harness = Harness::builder().with_step_dt(0.1).build_ui(|ui| {
-        if Instant::now() < done_at {
-            ui.spinner();
-        } else {
-            ui.label("Done");
-        }
-    });
+    let mut harness = Harness::builder()
+        .with_step_dt(0.1)
+        .with_wait_for_loading(true)
+        .build_ui(|ui| {
+            if Instant::now() < done_at {
+                ui.spinner();
+            } else {
+                ui.label("Done");
+            }
+        });
     harness.run();
     harness.get_by_label("Done");
 }
 
 #[test]
 fn run_fails_and_names_what_is_still_loading() {
-    let mut harness = Harness::builder().with_step_dt(0.01).build_ui(busy_label);
+    let mut harness = Harness::builder()
+        .with_step_dt(0.01)
+        .with_wait_for_loading(true)
+        .build_ui(busy_label);
     let err = harness.try_run().expect_err("the ui never stops loading");
     assert_eq!(err.loading, ["Loading data"]);
     assert!(err.to_string().contains("still loading"), "{err}");

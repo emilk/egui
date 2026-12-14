@@ -50,7 +50,7 @@ impl<State> Default for HarnessBuilder<State> {
             max_steps: 4,
             step_dt: 1.0 / 4.0,
             wait_for_pending_images: true,
-            wait_for_loading: true,
+            wait_for_loading: crate::config::config().wait_for_loading(),
             fit_contents: false,
             missing_glyph_policy: egui::MissingGlyphPolicy::Panic,
             check_accessibility: true,
@@ -213,7 +213,7 @@ impl<State> HarnessBuilder<State> {
     ///
     /// Turn this off for a ui that shows a spinner forever.
     ///
-    /// Default: `true`
+    /// Default: `true`, unless overridden in `kittest.toml`.
     #[inline]
     pub fn with_wait_for_loading(mut self, wait_for_loading: bool) -> Self {
         self.wait_for_loading = wait_for_loading;
