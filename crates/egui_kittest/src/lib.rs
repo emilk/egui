@@ -578,7 +578,7 @@ impl<'a, State> Harness<'a, State> {
         Ok(steps)
     }
 
-    /// The label (or value) of each widget that is marked as busy in the accessibility tree.
+    /// The label (or value) of spinners and loading indicators.
     fn loading(&self) -> Vec<String> {
         self.query_all(kittest::by().predicate(|node| node.is_busy()))
             .map(|node| {
