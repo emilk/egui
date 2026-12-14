@@ -700,7 +700,15 @@ impl GlowWinitRunning<'_> {
             let mut raw_input = egui_winit.take_egui_input(window);
             let viewport_ui_cb = viewport.viewport_ui_cb.clone();
 
-            let show_ui = should_paint || has_visible_descendant(&glutin.viewports, viewport_id);
+            let pending_input = super::winit_integration::has_pending_deferred_logic_only_input(
+                mode,
+                viewport_ui_cb.is_some(),
+                &raw_input,
+                &viewport.info,
+            );
+            let show_ui = should_paint
+                || has_visible_descendant(&glutin.viewports, viewport_id)
+                || pending_input;
 
             self.integration.pre_update();
 

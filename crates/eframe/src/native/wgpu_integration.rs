@@ -704,7 +704,14 @@ impl WgpuWinitRunning<'_> {
             };
             let mut raw_input = egui_winit.take_egui_input(window);
 
-            let show_ui = should_paint || has_visible_descendant(viewports, viewport_id);
+            let pending_input = winit_integration::has_pending_deferred_logic_only_input(
+                mode,
+                viewport_ui_cb.is_some(),
+                &raw_input,
+                &viewport.info,
+            );
+            let show_ui =
+                should_paint || has_visible_descendant(viewports, viewport_id) || pending_input;
 
             integration.pre_update();
 
