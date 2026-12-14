@@ -38,11 +38,11 @@ pub struct FullOutput {
     /// The integration can skip tessellation and the redraw. It still has to
     /// apply [`Self::platform_output`], including the cursor icon.
     ///
-    /// This stays `false` unless a pointer move is the only reason this frame
-    /// exists. An application repaint, a non-empty [`Self::textures_delta`],
-    /// a [`epaint::Shape::Callback`], a viewport-rectangle change, or a change
-    /// of [`Self::pixels_per_point`] all paint. There is no previous picture
-    /// on the first frame, so that frame paints too.
+    /// This stays `false` unless a pointer move (or its follow-up settling passes)
+    /// is the only reason this frame exists. An application repaint, a non-empty
+    /// [`Self::textures_delta`], a [`epaint::Shape::Callback`], a viewport-rectangle
+    /// change, or a change of [`Self::pixels_per_point`] all paint. There is no
+    /// previous picture on the first frame, so that frame paints too.
     pub skip_redraw: bool,
 
     /// All the active viewports, including the root.

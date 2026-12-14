@@ -914,8 +914,8 @@ impl GlowWinitRunning<'_> {
                 .any(|action| matches!(action, ActionRequested::Screenshot(_)));
             // A hidden frame clears `picture_presented`, so the first visible
             // frame paints even when the shapes match the last tessellation.
-            // Skipping also skips the clear and the buffer swap, or the window
-            // would show an empty back buffer.
+            // Skipping also skips the buffer swap (and the deferred clear when
+            // `!clear_before_update`), or the window would show an empty back buffer.
             let skip_redraw = skip_redraw
                 && pending_deltas.is_empty()
                 && !wants_screenshot

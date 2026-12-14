@@ -288,3 +288,152 @@ fn a_resize_with_the_same_shapes_still_paints() {
     assert_eq!(resized.shapes, settled.shapes);
     assert!(!resized.skip);
 }
+
+#[test]
+fn pointer_move_settling_frames_skip_until_unsolicited_idle() {
+    let ctx = Context::default();
+    let settled = until_skip(&ctx, pos2(1.0, 1.0));
+
+    // A pointer move schedules two empty-event settling passes (via `wants_repaint_after`
+    // and `outstanding`). Both should skip redrawing while the shapes match.
+    let settling_1 = show(&ctx, raw(vec![], vec2(200.0, 200.0), 1.0), paint_hover);
+    assert!(
+        settling_1.skip,
+        "first pointer-move settling frame should skip"
+    );
+    assert_eq!(settling_1.shapes, settled.shapes);
+
+    let settling_2 = show(&ctx, raw(vec![], vec2(200.0, 200.0), 1.0), paint_hover);
+    assert!(
+        settling_2.skip,
+        "second pointer-move settling frame should skip"
+    );
+    assert_eq!(settling_2.shapes, settled.shapes);
+
+    // After the two settling passes, another empty-event frame is unsolicited (e.g. OS
+    // expose/damage) and must paint even when the shapes match.
+    let unsolicited = show(&ctx, raw(vec![], vec2(200.0, 200.0), 1.0), paint_hover);
+    assert!(
+        !unsolicited.skip,
+        "an unsolicited idle frame after settling must still paint"
+    );
+    assert_eq!(unsolicited.shapes, settled.shapes);
+}
+
+#[test]
+fn pointer_move_settling_frame_paints_when_shapes_change() {
+    let ctx = Context::default();
+    let paint_on_stop = |ui: &mut Ui| {
+        let color = if ui.input(|i| i.pointer.delta()) == Vec2::ZERO {
+            Color32::GREEN
+        } else {
+            Color32::BLUE
+        };
+        ui.painter().rect_filled(
+            Rect::from_min_size(pos2(10.0, 10.0), vec2(20.0, 20.0)),
+            0.0,
+            color,
+        );
+    };
+
+    // Prime the font atlas and `last_painted` while moving.
+    for step in 0..12 {
+        let frame = show(&ctx, moved(pos2(5.0 + step as f32, 5.0)), paint_on_stop);
+        if frame.skip {
+            break;
+        }
+    }
+
+    // The first settling frame clears `pointer.delta()` to zero, which changes the painted color.
+    let stopped = show(&ctx, raw(vec![], vec2(200.0, 200.0), 1.0), paint_on_stop);
+    assert!(
+        !stopped.skip,
+        "a settling frame whose shapes changed must paint"
+    );
+
+    // The second settling frame rebuilds the same green rect and skips.
+    let settled_stopped = show(&ctx, raw(vec![], vec2(200.0, 200.0), 1.0), paint_on_stop);
+    assert!(
+        settled_stopped.skip,
+        "a follow-up settling frame matching the new shapes should skip"
+    );
+}
+
+#[test]
+fn multipass_pointer_move_does_not_skip() {
+    let ctx = Context::default();
+    let _settled = until_skip(&ctx, pos2(1.0, 1.0));
+
+    let discarded = show(&ctx, moved(pos2(12.0, 12.0)), |ui| {
+        paint_hover(ui);
+        if ui.ctx().current_pass_index() == 0 {
+            ui.ctx().request_discard("layout pass");
+        }
+    });
+    assert!(
+        !discarded.skip,
+        "a multi-pass frame triggered by request_discard must not skip"
+    );
+}
+
+#[test]
+fn callback_is_not_retained_after_tessellate() {
+    let ctx = Context::default();
+    let callback = Arc::new(42u8);
+
+    let frame = show(&ctx, moved(pos2(5.0, 5.0)), |ui| {
+        ui.painter().add(Shape::Callback(PaintCallback {
+            rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(10.0, 10.0)),
+            callback: Arc::<u8>::clone(&callback),
+        }));
+    });
+    drop(frame);
+    assert_eq!(
+        Arc::strong_count(&callback),
+        1,
+        "Context must not retain PaintCallback allocations after tessellate"
+    );
+}
+
+#[test]
+fn text_shape_skips_redraw_until_text_or_style_changes() {
+    fn paint_text(ui: &Ui, color: Color32) {
+        ui.painter().text(
+            pos2(10.0, 10.0),
+            egui::Align2::LEFT_TOP,
+            "unchanged label",
+            egui::FontId::proportional(14.0),
+            color,
+        );
+    }
+
+    let ctx = Context::default();
+
+    let mut settled = false;
+    for step in 0..12 {
+        let frame = show(&ctx, moved(pos2(2.0 + step as f32, 2.0)), |ui| {
+            paint_text(ui, Color32::WHITE);
+        });
+        if frame.skip {
+            settled = true;
+            break;
+        }
+    }
+    assert!(settled, "static text should skip redraw on pointer move");
+
+    let recolored = show(&ctx, moved(pos2(30.0, 2.0)), |ui| {
+        paint_text(ui, Color32::YELLOW);
+    });
+    assert!(
+        !recolored.skip,
+        "changing the text fallback color must repaint even when the cached galley matches"
+    );
+
+    let same_recolored = show(&ctx, moved(pos2(35.0, 2.0)), |ui| {
+        paint_text(ui, Color32::YELLOW);
+    });
+    assert!(
+        same_recolored.skip,
+        "pointer move with the same recolored text should skip again"
+    );
+}
