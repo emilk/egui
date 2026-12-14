@@ -67,6 +67,8 @@ impl Widget for Spinner {
             .unwrap_or_else(|| ui.style().spacing.interact_size.y);
         let (rect, response) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
         response.widget_info(|| WidgetInfo::new(Role::ProgressIndicator));
+        ui.ctx()
+            .accesskit_node_builder(response.id, |node| node.set_busy());
         self.paint_at(ui, rect);
 
         response
