@@ -17,6 +17,7 @@ pub struct HarnessBuilder<State = ()> {
     pub(crate) state: PhantomData<State>,
     pub(crate) renderer: Box<dyn TestRenderer>,
     pub(crate) wait_for_pending_images: bool,
+    pub(crate) wait_for_loading: bool,
     pub(crate) fit_contents: bool,
     pub(crate) missing_glyph_policy: egui::MissingGlyphPolicy,
     pub(crate) check_accessibility: bool,
@@ -49,6 +50,7 @@ impl<State> Default for HarnessBuilder<State> {
             max_steps: 4,
             step_dt: 1.0 / 4.0,
             wait_for_pending_images: true,
+            wait_for_loading: true,
             fit_contents: false,
             missing_glyph_policy: egui::MissingGlyphPolicy::Panic,
             check_accessibility: true,
@@ -197,6 +199,24 @@ impl<State> HarnessBuilder<State> {
     #[inline]
     pub fn with_wait_for_pending_images(mut self, wait_for_pending_images: bool) -> Self {
         self.wait_for_pending_images = wait_for_pending_images;
+        self
+    }
+
+    /// Should we wait for the ui to stop loading?
+    ///
+    /// If `true`, [`Harness::run`] and related methods will check if any widget is marked as
+    /// busy in the accessibility tree (e.g. an [`egui::Spinner`]),
+    /// and sleep for [`Self::with_step_dt`] up to [`Self::with_max_steps`] times.
+    ///
+    /// Mark your own loading indicators with [`egui::accesskit::Node::set_busy`]
+    /// via [`egui::Context::accesskit_node_builder`].
+    ///
+    /// Turn this off for a ui that shows a spinner forever.
+    ///
+    /// Default: `true`
+    #[inline]
+    pub fn with_wait_for_loading(mut self, wait_for_loading: bool) -> Self {
+        self.wait_for_loading = wait_for_loading;
         self
     }
 
