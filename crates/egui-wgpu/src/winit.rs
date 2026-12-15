@@ -23,7 +23,7 @@ struct SurfaceState {
     surface: wgpu::Surface<'static>,
 
     /// The visual that [`Self::surface`] presents into, with
-    /// [`WgpuConfiguration::present_above_child_windows`].
+    /// `WgpuConfiguration::present_above_child_windows`.
     ///
     /// Declared after [`Self::surface`], so that it is dropped after it.
     topmost_visual: Option<TopmostVisual>,
@@ -95,10 +95,14 @@ impl SurfaceState {
 /// wgpu only runs a readback callback when something polls the device.
 /// Without this thread, that only happens on the next frame's submit.
 /// A hidden window may never paint that frame, so its screenshot would never arrive.
+///
+/// Not on wasm: there is no thread there, and the browser runs the callbacks by itself.
+#[cfg(not(target_arch = "wasm32"))]
 struct ReadbackWaiter {
     submissions: std::sync::mpsc::Sender<wgpu::SubmissionIndex>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl ReadbackWaiter {
     fn new(device: wgpu::Device) -> std::io::Result<Self> {
         let (submissions, rx) = std::sync::mpsc::channel::<wgpu::SubmissionIndex>();
@@ -115,6 +119,7 @@ impl ReadbackWaiter {
 }
 
 /// Blocks until the GPU is done with `submission`, and runs its readback callbacks.
+#[cfg(not(target_arch = "wasm32"))]
 fn wait_for_readback(device: &wgpu::Device, submission: wgpu::SubmissionIndex) {
     profiling::function_scope!();
     if let Err(err) = device.poll(wgpu::PollType::Wait {
@@ -138,6 +143,7 @@ pub struct Painter {
     screen_capture_state: Option<CaptureState>,
 
     /// Started on the first screenshot.
+    #[cfg(not(target_arch = "wasm32"))]
     readback_waiter: Option<ReadbackWaiter>,
 
     instance: wgpu::Instance,
@@ -184,6 +190,7 @@ impl Painter {
             options,
             support_transparent_backbuffer,
             screen_capture_state: None,
+            #[cfg(not(target_arch = "wasm32"))]
             readback_waiter: None,
 
             instance,
@@ -233,7 +240,7 @@ impl Painter {
     ///
     /// Each surface starts out with the `support_transparent_backbuffer` passed to [`Self::new`].
     /// A surface that presents above the child windows always keeps its alpha, see
-    /// [`WgpuConfiguration::present_above_child_windows`].
+    /// `WgpuConfiguration::present_above_child_windows`.
     /// Call this after [`Self::set_window`] for the viewport, since it does nothing for a
     /// viewport that has no surface yet.
     ///
@@ -421,7 +428,7 @@ impl Painter {
     }
 
     /// Creates a surface of `window` that presents above the child windows of the window, if
-    /// [`WgpuConfiguration::present_above_child_windows`] asks for it.
+    /// `WgpuConfiguration::present_above_child_windows` asks for it.
     ///
     /// Returns `None` if it doesn't, or if egui can't present that way. Then the caller creates
     /// a normal surface.
@@ -429,11 +436,11 @@ impl Painter {
         &self,
         window: &winit::window::Window,
     ) -> Option<(wgpu::Surface<'static>, TopmostVisual)> {
-        if !self.config.present_above_child_windows {
-            return None;
-        }
         cfg_select! {
             all(target_os = "windows", feature = "windows-present-above-child-windows") => {
+                if !self.config.present_above_child_windows {
+                    return None;
+                }
                 // With `WgpuSetup::CreateNew`, the first surface decides the adapter, which then
                 // supports it.
                 let adapter = match (&self.render_state, &self.config.wgpu_setup) {
@@ -452,16 +459,8 @@ impl Painter {
                     }
                 }
             }
-            target_os = "windows" => {
-                _ = window;
-                log::warn!(
-                    "`WgpuConfiguration::present_above_child_windows` needs the \
-                     `windows-present-above-child-windows` feature of egui-wgpu"
-                );
-                None
-            }
             _ => {
-                _ = window;
+                _ = (self, window);
                 None
             }
         }
@@ -585,8 +584,6 @@ impl Painter {
                     .await?;
             self.render_state = Some(render_state);
         }
-        // The child windows below a topmost visual only show through a surface with alpha.
-        let transparent = self.support_transparent_backbuffer || topmost_visual.is_some();
         self.install_surface(
             surface,
             topmost_visual,
@@ -594,7 +591,7 @@ impl Painter {
             size.width,
             size.height,
             false,
-            transparent,
+            self.support_transparent_backbuffer,
         );
         Ok(())
     }
@@ -614,6 +611,9 @@ impl Painter {
         resizing: bool,
         transparent: bool,
     ) {
+        // The child windows below a topmost visual only show through a surface with alpha.
+        // `recreate_surface` can get a topmost visual where the old surface had none.
+        let transparent = transparent || topmost_visual.is_some();
         let alpha_mode = {
             // Panic: We use the same failure mode as `resize_and_generate_depth_texture_view_and_msaa_view`
             let render_state = self
@@ -1102,20 +1102,28 @@ impl Painter {
             vsync_sec += start.elapsed().as_secs_f32();
         }
 
-        if reads_back_capture {
-            if self.readback_waiter.is_none() {
-                match ReadbackWaiter::new(render_state.device.clone()) {
-                    Ok(waiter) => self.readback_waiter = Some(waiter),
-                    Err(err) => log::warn!("Failed to start the screenshot readback thread: {err}"),
+        cfg_select! {
+            not(target_arch = "wasm32") => {
+                if reads_back_capture {
+                    if self.readback_waiter.is_none() {
+                        match ReadbackWaiter::new(render_state.device.clone()) {
+                            Ok(waiter) => self.readback_waiter = Some(waiter),
+                            Err(err) => log::warn!("Failed to start the screenshot readback thread: {err}"),
+                        }
+                    }
+                    let sent = self
+                        .readback_waiter
+                        .as_ref()
+                        .is_some_and(|waiter| waiter.submissions.send(submission.clone()).is_ok());
+                    if !sent {
+                        // Without the thread, wait here. That blocks painting, but the screenshot still arrives.
+                        wait_for_readback(&render_state.device, submission);
+                    }
                 }
             }
-            let sent = self
-                .readback_waiter
-                .as_ref()
-                .is_some_and(|waiter| waiter.submissions.send(submission.clone()).is_ok());
-            if !sent {
-                // Without the thread, wait here. That blocks painting, but the screenshot still arrives.
-                wait_for_readback(&render_state.device, submission);
+            _ => {
+                // The browser runs the readback callbacks by itself.
+                _ = (reads_back_capture, submission);
             }
         }
 
