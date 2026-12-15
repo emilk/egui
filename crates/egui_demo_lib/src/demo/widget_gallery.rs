@@ -94,8 +94,7 @@ impl crate::View for WidgetGallery {
 
             egui::Grid::new("my_grid")
                 .num_columns(2)
-                .spacing([40.0, 4.0])
-                .striped(true)
+                .cell_margin([20, 2])
                 .show(ui, |ui| {
                     self.gallery_grid_contents(ui);
                 });
@@ -256,7 +255,7 @@ impl WidgetGallery {
 
         #[cfg(feature = "jiff")]
         if *with_date_button {
-            let date = date.get_or_insert_with(|| jiff::Zoned::now().date());
+            let date = date.get_or_insert_with(|| jiff::ZonedDateTime::now().date());
             ui.add(doc_link_label_with_crate(
                 "egui_extras",
                 "DatePickerButton",
@@ -338,6 +337,7 @@ mod tests {
                     .with_pixels_per_point(pixels_per_point as f32)
                     .with_theme(theme)
                     .with_size(Vec2::new(380.0, 550.0))
+                    .with_wait_for_loading(false) // The spinner never goes away
                     .build_ui(|ui| {
                         egui_extras::install_image_loaders(ui.ctx());
                         demo.ui(ui);

@@ -210,7 +210,8 @@ impl Response {
     /// Note that the widget must be sensing clicks with [`Sense::click`].
     /// [`crate::Button`] senses clicks; [`crate::Label`] does not (unless you call [`crate::Label::sense`]).
     ///
-    /// This also returns true if the widget was pressed-and-held on a touch screen.
+    /// This also returns true if the widget was pressed-and-held on a touch screen,
+    /// or Control-clicked on Mac.
     #[inline]
     pub fn secondary_clicked(&self) -> bool {
         self.flags.contains(Flags::LONG_TOUCHED) || self.clicked_by(PointerButton::Secondary)
@@ -617,7 +618,14 @@ impl Response {
         }
     }
 
-    /// Where the pointer (mouse/touch) were when this widget was clicked or dragged.
+    /// The latest position of the pointer (mouse/touch) during an interaction with this widget.
+    ///
+    /// This follows the pointer as it moves during a drag; it is not necessarily where the
+    /// click or drag started. For the global origin of an ongoing click or drag, use
+    /// [`crate::PointerState::press_origin`] instead.
+    ///
+    /// Unlike [`crate::PointerState::hover_pos`], this also returns the position of a touch
+    /// when it is released.
     ///
     /// `None` if the widget is not being interacted with.
     #[inline]

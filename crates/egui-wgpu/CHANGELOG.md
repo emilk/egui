@@ -6,6 +6,19 @@ This file is updated upon each release.
 Changes since the last release can be found at <https://github.com/emilk/egui/compare/latest...HEAD> or by running the `scripts/generate_changelog.py` script.
 
 
+## 0.38.1 - 2026-12-14
+* Fix slow wgpu screenshots when the read-back buffer isn't CPU-cached [#9034](https://github.com/emilk/egui/pull/9034) by [@atishay-kasliwal](https://github.com/atishay-kasliwal)
+* Fix wgpu screenshots of hidden windows never arriving [#9285](https://github.com/emilk/egui/pull/9285) by [@lucasmerlin](https://github.com/lucasmerlin)
+* Add `WgpuConfiguration::present_above_child_windows` to paint over child windows on Windows [#9055](https://github.com/emilk/egui/pull/9055) by [@emilk](https://github.com/emilk)
+
+
+## 0.38.0 - 2026-12-01
+* Derive `Copy` for more small plain-data types [#8869](https://github.com/emilk/egui/pull/8869) by [@emilk](https://github.com/emilk)
+* Add 'web' feature to wgpu dependency [#8887](https://github.com/emilk/egui/pull/8887) by [@StT191](https://github.com/StT191)
+* Present egui's frame in step with embedded views below it on macOS [#8945](https://github.com/emilk/egui/pull/8945) by [@emilk](https://github.com/emilk)
+* Fix `transparent` child viewports with `wgpu` [#8963](https://github.com/emilk/egui/pull/8963) by [@rustbasic](https://github.com/rustbasic)
+
+
 ## 0.37.0 - 2026-10-15
 * Fix `Frame::set_wgpu_surface_config` being ignored [#8442](https://github.com/emilk/egui/pull/8442) by [@chicoferreira](https://github.com/chicoferreira)
 

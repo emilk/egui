@@ -719,6 +719,34 @@ fn window_fixed_size_is_outer_size() {
     );
 }
 
+/// Regression test for <https://github.com/emilk/egui/issues/8833>:
+/// title bar buttons larger than the heading font must not grow the window past its `default_size`.
+#[test]
+fn window_with_large_title_bar_icons_keeps_default_size() {
+    let default_width = 340.0;
+    let window_id = egui::Id::unique("menu");
+    let mut open = true;
+    let mut harness = Harness::builder()
+        .with_size(Vec2::new(800.0, 600.0))
+        .with_context_setup(|ctx| ctx.all_styles_mut(|style| style.spacing.icon_width = 64.0))
+        .build_ui(|ui| {
+            Window::new("Menu")
+                .id(window_id)
+                .default_size([default_width, 140.0])
+                .open(&mut open)
+                .show(ui.ctx(), |ui| {
+                    ui.label("Body");
+                });
+        });
+    harness.run();
+
+    let window_rect = harness
+        .ctx
+        .memory(|mem| mem.area_rect(window_id))
+        .expect("The window was not shown");
+    assert_eq!(window_rect.width(), default_width, "{window_rect:?}");
+}
+
 /// Regression test for <https://github.com/emilk/egui/issues/8055>:
 /// when content overflows a `Panel`, the returned response (and the panel's
 /// stored size, resize handle, and separator) must stay clamped to the panel's
@@ -1048,6 +1076,37 @@ pub fn drag_value_should_report_changes_while_typing_with_update_while_editing()
         harness.state(),
         &(42.0, 2),
         "Each keystroke changes the value"
+    );
+}
+
+/// With `update_while_editing(false)`, pressing Escape must discard the typed text,
+/// also on the frames after the one where Escape was pressed.
+#[test]
+pub fn drag_value_should_discard_typed_text_on_escape_without_update_while_editing() {
+    let mut harness = Harness::new_ui_state(
+        |ui, value: &mut f64| {
+            ui.add(egui::DragValue::new(value).update_while_editing(false))
+                .on_hover_text("Value");
+        },
+        50.0,
+    );
+
+    // Focus the `DragValue`, putting it in text-edit mode with the old text selected.
+    harness.key_press(egui::Key::Tab);
+    harness.run();
+
+    harness
+        .get_by_role(accesskit::Role::SpinButton)
+        .type_text("7");
+    harness.run();
+
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+
+    assert_eq!(
+        harness.state(),
+        &50.0,
+        "Escape should discard the typed text"
     );
 }
 
