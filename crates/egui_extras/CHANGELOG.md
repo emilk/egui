@@ -5,6 +5,10 @@ This file is updated upon each release.
 Changes since the last release can be found at <https://github.com/emilk/egui/compare/latest...HEAD> or by running the `scripts/generate_changelog.py` script.
 
 
+## 0.38.1 - 2026-12-14
+Nothing new
+
+
 ## 0.38.0 - 2026-12-01
 ### ⭐ Added
 * Add `TableStyle` with the colors of tables [#8980](https://github.com/emilk/egui/pull/8980) by [@emilk](https://github.com/emilk)
