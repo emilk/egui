@@ -17,6 +17,7 @@ pub struct HarnessBuilder<State = ()> {
     pub(crate) state: PhantomData<State>,
     pub(crate) renderer: Box<dyn TestRenderer>,
     pub(crate) wait_for_pending_images: bool,
+    pub(crate) wait_for_loading: bool,
     pub(crate) fit_contents: bool,
     pub(crate) missing_glyph_policy: egui::MissingGlyphPolicy,
     pub(crate) check_accessibility: bool,
@@ -30,6 +31,9 @@ pub struct HarnessBuilder<State = ()> {
 
     #[cfg(feature = "snapshot")]
     pub(crate) default_snapshot_options: crate::SnapshotOptions,
+
+    #[cfg(feature = "snapshot")]
+    pub(crate) check_painted_vertical_alignment: bool,
 
     #[cfg(feature = "wgpu")]
     pub(crate) render_options: egui_wgpu::RendererOptions,
@@ -46,6 +50,7 @@ impl<State> Default for HarnessBuilder<State> {
             max_steps: 4,
             step_dt: 1.0 / 4.0,
             wait_for_pending_images: true,
+            wait_for_loading: crate::config::config().wait_for_loading(),
             fit_contents: false,
             missing_glyph_policy: egui::MissingGlyphPolicy::Panic,
             check_accessibility: true,
@@ -60,6 +65,10 @@ impl<State> Default for HarnessBuilder<State> {
 
             #[cfg(feature = "snapshot")]
             default_snapshot_options: crate::SnapshotOptions::default(),
+
+            #[cfg(feature = "snapshot")]
+            check_painted_vertical_alignment: crate::config::config()
+                .check_painted_vertical_alignment(),
 
             #[cfg(feature = "wgpu")]
             render_options: egui_wgpu::RendererOptions::PREDICTABLE,
@@ -158,6 +167,18 @@ impl<State> HarnessBuilder<State> {
         self
     }
 
+    /// Check painted vertical alignment before taking a snapshot.
+    ///
+    /// Failing snapshots include a PNG crop of each flagged row.
+    /// See [`Harness::assert_painted_vertical_alignment`].
+    /// Default is `true`, unless overridden in `kittest.toml`.
+    #[cfg(feature = "snapshot")]
+    #[inline]
+    pub fn with_painted_vertical_alignment_check(mut self, check: bool) -> Self {
+        self.check_painted_vertical_alignment = check;
+        self
+    }
+
     /// Set the time delta for a single [`Harness::step`].
     ///
     /// Default is 1.0 / 4.0 (4fps).
@@ -178,6 +199,24 @@ impl<State> HarnessBuilder<State> {
     #[inline]
     pub fn with_wait_for_pending_images(mut self, wait_for_pending_images: bool) -> Self {
         self.wait_for_pending_images = wait_for_pending_images;
+        self
+    }
+
+    /// Should we wait for the ui to stop loading?
+    ///
+    /// If `true`, [`Harness::run`] and related methods will check if any widget is marked as
+    /// busy in the accessibility tree (e.g. an [`egui::Spinner`]),
+    /// and sleep for [`Self::with_step_dt`] up to [`Self::with_max_steps`] times.
+    ///
+    /// Mark your own loading indicators with [`egui::accesskit::Node::set_busy`]
+    /// via [`egui::Context::accesskit_node_builder`].
+    ///
+    /// Turn this off for a ui that shows a spinner forever.
+    ///
+    /// Default: `true`, unless overridden in `kittest.toml`.
+    #[inline]
+    pub fn with_wait_for_loading(mut self, wait_for_loading: bool) -> Self {
+        self.wait_for_loading = wait_for_loading;
         self
     }
 

@@ -156,6 +156,33 @@ fn escape_closes_popup_and_keeps_focus() {
     text_input(&harness).type_text("o");
     harness.run();
     assert!(harness.state().popup_open);
+
+    // Going back to the dismissed word keeps it open:
+    harness.key_press(Key::Backspace);
+    harness.run();
+    assert_eq!(harness.state().text, "/c");
+    assert!(harness.state().popup_open);
+}
+
+#[test]
+fn refocusing_reopens_dismissed_popup() {
+    let mut harness = harness();
+    text_input(&harness).type_text("/c");
+    harness.run();
+    harness.key_press(Key::Escape);
+    harness.run();
+    assert!(!harness.state().popup_open);
+
+    harness
+        .ctx
+        .memory_mut(|memory| memory.surrender_focus(id()));
+    harness.run();
+    assert!(!text_input_has_focus(&harness));
+
+    text_input(&harness).focus();
+    harness.run();
+    assert!(text_input_has_focus(&harness));
+    assert!(harness.state().popup_open);
 }
 
 #[test]
@@ -297,4 +324,40 @@ fn clicking_a_suggestion_with_cursor_mid_text() {
         assert!(!harness.state().popup_open, "{surrender_focus_on:?}");
         assert!(text_input_has_focus(&harness), "{surrender_focus_on:?}");
     }
+}
+
+/// The popup must fit its suggestions however we got to them (#8893).
+#[test]
+fn popup_grows_when_suggestions_are_added() {
+    let popup_height = |harness: &Harness<'_, State>| {
+        harness
+            .ctx
+            .memory(|mem| mem.area_rect(id().with("completion_popup")))
+            .unwrap()
+            .height()
+    };
+
+    let mut harness = harness();
+    text_input(&harness).type_text("/");
+    harness.run();
+    let all_commands_height = popup_height(&harness);
+
+    text_input(&harness).type_text("gr");
+    harness.run();
+    assert!(popup_height(&harness) < all_commands_height);
+
+    harness.key_press(Key::Backspace);
+    harness.run();
+    // Check the frame in which the suggestions are added, so the popup doesn't blink:
+    harness.event(egui::Event::Key {
+        key: Key::Backspace,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    });
+    harness.step();
+    assert_eq!(harness.state().text, "/");
+    assert_eq!(popup_height(&harness), all_commands_height);
+    assert!(harness.query_by_label("/help ").is_some());
 }

@@ -54,7 +54,6 @@ impl crate::View for GridTest {
         ];
 
         egui::Grid::new("my_grid")
-            .striped(true)
             .min_col_width(self.min_col_width)
             .max_col_width(self.max_col_width)
             .show(ui, |ui| {
@@ -79,7 +78,7 @@ impl crate::View for GridTest {
 
         ui.separator();
         ui.add(egui::Slider::new(&mut self.text_length, 1..=40).text("Text length"));
-        egui::Grid::new("parent grid").striped(true).show(ui, |ui| {
+        egui::Grid::new("parent grid").show(ui, |ui| {
             ui.vertical(|ui| {
                 ui.label("Vertical nest1");
                 ui.label("Vertical nest2");
