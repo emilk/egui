@@ -6,6 +6,10 @@ Changes since the last release can be found at <https://github.com/emilk/egui/co
 
 
 
+## 0.38.1 - 2026-12-14
+Nothing new
+
+
 ## 0.38.0 - 2026-12-01
 Nothing new
 
