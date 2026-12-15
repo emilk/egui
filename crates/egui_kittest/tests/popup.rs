@@ -1,6 +1,6 @@
 use egui::{
     Align, Layout, Modifiers, PointerButton, Popup, PopupCloseBehavior, Pos2, Sense,
-    SetOpenCommand, Vec2,
+    SetOpenCommand, Vec2, os::OperatingSystem,
 };
 use egui_kittest::Harness;
 use kittest::Queryable as _;
@@ -262,6 +262,58 @@ fn popup_opened_on_press_stays_open_after_release() {
     }
 }
 
+/// On Mac, Control-click is a secondary click (unless turned off in `InputOptions`),
+/// so it opens context menus.
+#[test]
+fn ctrl_click_opens_context_menu_on_mac() {
+    const TARGET: &str = "Control-click me";
+    const MENU_ITEM: &str = "Menu item";
+
+    for (os, enabled, modifiers, opens) in [
+        (OperatingSystem::Mac, true, Modifiers::CTRL, true),
+        (OperatingSystem::Mac, true, Modifiers::NONE, false),
+        (OperatingSystem::Mac, false, Modifiers::CTRL, false), // switched off in `InputOptions`
+        (OperatingSystem::Windows, true, Modifiers::CTRL, false),
+    ] {
+        let mut harness = harness_builder().with_os(os).build_ui(|ui| {
+            ui.add(egui::Label::new(TARGET).sense(Sense::click()))
+                .context_menu(|ui| {
+                    ui.label(MENU_ITEM);
+                });
+        });
+        harness
+            .ctx
+            .options_mut(|o| o.input_options.ctrl_click_is_secondary_on_mac = enabled);
+        harness.run();
+        let pos = harness.get_by_label(TARGET).rect().center();
+
+        // Press with Control held, then let go of Control before releasing, like a real user.
+        harness.event(egui::Event::PointerMoved(pos));
+        harness.event(egui::Event::ModifiersChanged(modifiers));
+        harness.event(egui::Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers,
+        });
+        harness.run_steps(3);
+        harness.event(egui::Event::ModifiersChanged(Modifiers::NONE));
+        harness.event(egui::Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        });
+        harness.run();
+
+        assert_eq!(
+            harness.query_by_label(MENU_ITEM).is_some(),
+            opens,
+            "{os:?} with {modifiers:?}, switch enabled: {enabled}"
+        );
+    }
+}
+
 /// Clicking an item inside a [`PopupCloseBehavior::CloseOnClick`] popup should register the click
 /// *and* close the popup, also when press and release happen in different frames.
 #[test]
@@ -306,6 +358,39 @@ fn popup_item_click_registers_and_closes() {
     assert!(
         harness.query_by_label(ITEM).is_none(),
         "clicking the menu button should close the menu"
+    );
+}
+
+/// Secondary-clicking the same widget again while its context menu is open
+/// should move the menu, not close it.
+#[test]
+fn context_menu_moves_on_second_secondary_click() {
+    const MENU_CONTENT: &str = "Menu content";
+
+    let mut harness = harness_builder().build_ui(|ui| {
+        let response = ui.allocate_response(Vec2::new(400.0, 200.0), Sense::click());
+        Popup::context_menu(&response).show(|ui| {
+            ui.label(MENU_CONTENT);
+        });
+    });
+    harness.run();
+
+    slow_click(
+        &mut harness,
+        Pos2::new(50.0, 50.0),
+        PointerButton::Secondary,
+    );
+    let first = harness.get_by_label(MENU_CONTENT).rect();
+
+    slow_click(
+        &mut harness,
+        Pos2::new(300.0, 50.0),
+        PointerButton::Secondary,
+    );
+    let second = harness.query_by_label(MENU_CONTENT).map(|node| node.rect());
+    assert!(
+        second.is_some_and(|second| second.left() > first.left()),
+        "context menu should stay open and move to the second click"
     );
 }
 

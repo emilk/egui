@@ -11,7 +11,7 @@ use epaint::{
     mutex::RwLock,
     stats::PaintStats,
     tessellator,
-    text::{FontInsert, FontPriority, Fonts, FontsView, ViewportKey},
+    text::{FontInsert, FontPriority, Fonts, FontsView, TextOptions, ViewportKey},
     vec2,
 };
 
@@ -487,9 +487,14 @@ impl ContextImpl {
             let ratio = self.memory.options.zoom_factor / new_zoom_factor;
             self.memory.options.zoom_factor = new_zoom_factor;
 
-            let input = &viewport.input;
-            // This is a bit hacky, but is required to avoid jitter:
-            let mut rect = input.content_rect();
+            // This is a bit hacky, but is required to avoid jitter.
+            // Before the first pass the previous input is only a placeholder,
+            // so scale the rect the backend measured at the old zoom factor instead.
+            let first_pass = viewport.repaint.cumulative_pass_nr == 0;
+            let mut rect = match new_raw_input.screen_rect {
+                Some(screen_rect) if first_pass => screen_rect,
+                _ => viewport.input.content_rect(),
+            };
             rect.min = (ratio * rect.min.to_vec2()).to_pos2();
             rect.max = (ratio * rect.max.to_vec2()).to_pos2();
             new_raw_input.screen_rect = Some(rect);
@@ -507,6 +512,19 @@ impl ContextImpl {
         let viewport = self.viewports.entry(self.viewport_id()).or_default();
 
         self.memory.begin_pass(&new_raw_input, &all_viewport_ids);
+
+        if self.os == OperatingSystem::Mac
+            && self
+                .memory
+                .options
+                .input_options
+                .ctrl_click_is_secondary_on_mac
+        {
+            viewport
+                .input
+                .pointer
+                .ctrl_click_to_secondary(&mut new_raw_input.events);
+        }
 
         viewport.input = core::mem::take(&mut viewport.input).begin_pass(
             new_raw_input,
@@ -587,12 +605,53 @@ impl ContextImpl {
         }
     }
 
-    /// Load fonts unless already loaded.
+    /// Apply queued font changes, and load fonts unless already loaded.
     fn update_fonts_mut(&mut self) {
         profiling::function_scope!();
-        let input = &self.viewport().input;
-        let max_texture_side = input.max_texture_side;
+        self.apply_font_changes();
+        let text_options = self.text_options();
+        let viewport_id = self.viewport_id();
+        let fonts = self.fonts_or_create();
+        {
+            profiling::scope!("Fonts::begin_pass");
+            fonts.begin_pass(text_options, ViewportKey::new(viewport_id.0.value()));
+        }
+    }
 
+    /// The [`Fonts`], created from the current font definitions if there are none yet.
+    ///
+    /// Before the first pass, that applies the queued font changes too.
+    fn fonts_or_create(&mut self) -> &mut Fonts {
+        if self.fonts.is_none() {
+            self.apply_font_changes();
+        }
+        let text_options = self.text_options();
+        self.fonts.get_or_insert_with(|| {
+            log::trace!("Creating new Fonts");
+            profiling::scope!("Fonts::new");
+            let mut fonts = Fonts::new(text_options, self.font_definitions.clone())
+                .with_font_providers(self.font_providers.clone())
+                .with_missing_glyph_policy(self.missing_glyph_policy);
+            fonts.set_glyph_rasterizers(self.glyph_rasterizers.clone());
+            fonts
+        })
+    }
+
+    /// The [`TextOptions`] for the [`Fonts`] of the current viewport.
+    fn text_options(&mut self) -> TextOptions {
+        let max_texture_side = self.viewport().input.max_texture_side;
+        let Visuals {
+            mut text_options, ..
+        } = self.memory.options.style().visuals;
+        text_options.max_texture_side = max_texture_side;
+        text_options
+    }
+
+    /// Apply the font changes queued by [`Context::set_fonts`], [`Context::add_font`], and
+    /// changes to the rasterizers or providers.
+    ///
+    /// The [`Fonts`] are dropped if anything changed, so that they are recreated.
+    fn apply_font_changes(&mut self) {
         if core::mem::take(&mut self.reload_fonts) {
             // The rasterizers or providers changed during the last pass.
             self.fonts = None;
@@ -627,31 +686,6 @@ impl ContextImpl {
             }
 
             log::trace!("Adding new fonts");
-        }
-
-        let Visuals {
-            mut text_options, ..
-        } = self.memory.options.style().visuals;
-        text_options.max_texture_side = max_texture_side;
-
-        let mut is_new = false;
-        let viewport_id = self.viewport_id();
-
-        let fonts = self.fonts.get_or_insert_with(|| {
-            log::trace!("Creating new Fonts");
-
-            is_new = true;
-            profiling::scope!("Fonts::new");
-            let mut fonts = Fonts::new(text_options, self.font_definitions.clone())
-                .with_font_providers(self.font_providers.clone())
-                .with_missing_glyph_policy(self.missing_glyph_policy);
-            fonts.set_glyph_rasterizers(self.glyph_rasterizers.clone());
-            fonts
-        });
-
-        {
-            profiling::scope!("Fonts::begin_pass");
-            fonts.begin_pass(text_options, ViewportKey::new(viewport_id.0.value()));
         }
     }
 
@@ -1359,43 +1393,34 @@ impl Context {
 
     /// Read-only access to [`Fonts`].
     ///
-    /// Not valid until first call to [`Context::run_ui()`].
-    /// That's because since we don't know the proper `pixels_per_point` until then.
+    /// Before the first pass, this creates the fonts from the font definitions set so far,
+    /// with the `pixels_per_point` that egui knows so far.
     #[inline]
     pub fn fonts<R>(&self, reader: impl FnOnce(&FontsView<'_>) -> R) -> R {
         self.write(move |ctx| {
             let pixels_per_point = ctx.pixels_per_point();
             let viewport_id = ctx.viewport_id();
-            reader(
-                &ctx.fonts
-                    .as_mut()
-                    .expect("No fonts available until first call to Context::run()")
-                    .with_pixels_per_point_for_viewport(
-                        pixels_per_point,
-                        ViewportKey::new(viewport_id.0.value()),
-                    ),
-            )
+            reader(&ctx.fonts_or_create().with_pixels_per_point_for_viewport(
+                pixels_per_point,
+                ViewportKey::new(viewport_id.0.value()),
+            ))
         })
     }
 
     /// Read-write access to [`Fonts`].
     ///
-    /// Not valid until first call to [`Context::run_ui()`].
-    /// That's because since we don't know the proper `pixels_per_point` until then.
+    /// Before the first pass, this creates the fonts from the font definitions set so far,
+    /// with the `pixels_per_point` that egui knows so far.
     #[inline]
     pub fn fonts_mut<R>(&self, reader: impl FnOnce(&mut FontsView<'_>) -> R) -> R {
         self.write(move |ctx| {
             let pixels_per_point = ctx.pixels_per_point();
             let viewport_id = ctx.viewport_id();
             reader(
-                &mut ctx
-                    .fonts
-                    .as_mut()
-                    .expect("No fonts available until first call to Context::run()")
-                    .with_pixels_per_point_for_viewport(
-                        pixels_per_point,
-                        ViewportKey::new(viewport_id.0.value()),
-                    ),
+                &mut ctx.fonts_or_create().with_pixels_per_point_for_viewport(
+                    pixels_per_point,
+                    ViewportKey::new(viewport_id.0.value()),
+                ),
             )
         })
     }
@@ -3136,7 +3161,11 @@ impl Context {
         }
 
         let num_multipass_in_row = self.viewport(|vp| vp.num_multipass_in_row);
-        if 3 <= num_multipass_in_row {
+        let cutoff = self
+            .global_style()
+            .debug
+            .consecutive_multipass_warning_cutoff;
+        if cutoff.is_some_and(|cutoff| cutoff <= num_multipass_in_row) {
             // If you see this message, it means we've been paying the cost of multi-pass for multiple frames in a row.
             // This is likely a bug. `request_discard` should only be called in rare situations, when some layout changes.
 
@@ -3865,7 +3894,6 @@ impl Context {
 
         crate::Grid::new("egui-inspection-grid")
             .num_columns(2)
-            .striped(true)
             .show(ui, |ui| {
                 ui.label("Total ui frames:");
                 ui.monospace(ui.ctx().cumulative_frame_nr().to_string());
@@ -4014,9 +4042,8 @@ impl Context {
                 .show(ui, |ui| {
                     ui.style_mut().override_text_style = Some(TextStyle::Monospace);
                     Grid::new("textures")
-                        .striped(true)
                         .num_columns(4)
-                        .spacing(vec2(16.0, 2.0))
+                        .cell_margin([8, 2])
                         .min_row_height(max_preview_size.y)
                         .show(ui, |ui| {
                             for (&texture_id, meta) in textures {
@@ -4091,20 +4118,17 @@ impl Context {
             crate::CollapsingHeader::new(heading)
                 .default_open(true)
                 .show(ui, |ui| {
-                    Grid::new("loaders")
-                        .striped(true)
-                        .num_columns(2)
-                        .show(ui, |ui| {
-                            ui.label("ID");
-                            ui.label("Size");
-                            ui.end_row();
+                    Grid::new("loaders").num_columns(2).show(ui, |ui| {
+                        ui.label("ID");
+                        ui.label("Size");
+                        ui.end_row();
 
-                            for loader in loaders {
-                                ui.label(&loader.id);
-                                ui.label(format!("{:.3} MB", loader.byte_size as f64 * 1e-6));
-                                ui.end_row();
-                            }
-                        });
+                        for loader in loaders {
+                            ui.label(&loader.id);
+                            ui.label(format!("{:.3} MB", loader.byte_size as f64 * 1e-6));
+                            ui.end_row();
+                        }
+                    });
                 });
         }
 
@@ -5195,6 +5219,22 @@ mod test {
     }
 
     #[test]
+    fn test_fonts_before_first_pass() {
+        let ctx = Context::default();
+        ctx.set_fonts(FontDefinitions::empty());
+        ctx.fonts(|fonts| assert_eq!(fonts.definitions(), &FontDefinitions::empty()));
+
+        // The fonts exist now, but nothing is laid out with them, so this applies right away.
+        ctx.set_fonts(FontDefinitions::default());
+        ctx.fonts(|fonts| assert_eq!(fonts.definitions(), &FontDefinitions::default()));
+
+        let output = ctx.run_ui(Default::default(), |ui| {
+            ui.label("text");
+        });
+        output.drop_without_applying_deltas();
+    }
+
+    #[test]
     fn test_root_ui_with_begin_and_end_pass() {
         let ctx = Context::default();
         ctx.set_fonts(FontDefinitions::empty());
@@ -5424,5 +5464,42 @@ mod test {
             );
             output.drop_without_applying_deltas();
         }
+    }
+
+    fn content_rect_after_pass(ctx: &Context, screen_size: crate::Vec2) -> crate::Rect {
+        let input = crate::RawInput {
+            screen_rect: Some(crate::Rect::from_min_size(crate::Pos2::ZERO, screen_size)),
+            ..Default::default()
+        };
+        let mut content_rect = None;
+        let output = ctx.run_ui(input, |ui| content_rect = Some(ui.ctx().content_rect()));
+        output.drop_without_applying_deltas();
+        content_rect.expect("the ui closure runs")
+    }
+
+    #[test]
+    fn test_zoom_factor_set_before_the_first_pass() {
+        let ctx = Context::default();
+        ctx.set_fonts(FontDefinitions::empty());
+        ctx.set_zoom_factor(0.5);
+
+        // The backend measured the window at the old zoom factor of 1.
+        let content_rect = content_rect_after_pass(&ctx, crate::vec2(400.0, 300.0));
+
+        assert_eq!(content_rect.size(), crate::vec2(800.0, 600.0));
+    }
+
+    #[test]
+    fn test_zoom_factor_changed_after_the_first_pass() {
+        let ctx = Context::default();
+        ctx.set_fonts(FontDefinitions::empty());
+        content_rect_after_pass(&ctx, crate::vec2(400.0, 300.0));
+        ctx.set_zoom_factor(0.5);
+
+        // A later zoom change scales the previous pass's rect, whatever size the
+        // backend sends with it.
+        let content_rect = content_rect_after_pass(&ctx, crate::vec2(123.0, 45.0));
+
+        assert_eq!(content_rect.size(), crate::vec2(800.0, 600.0));
     }
 }
