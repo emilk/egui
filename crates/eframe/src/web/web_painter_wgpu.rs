@@ -72,17 +72,10 @@ impl WebPainterWgpu {
     }
 
     /// The wgpu surface target for a canvas.
-    ///
-    /// `wgpu` supports `SurfaceTarget::OffscreenCanvas`, but eframe does not use
-    /// it: rendering to an `OffscreenCanvas` requires the `glow` renderer.
-    fn surface_target(canvas: &WebCanvas) -> Result<wgpu::SurfaceTarget<'static>, String> {
+    fn surface_target(canvas: &WebCanvas) -> wgpu::SurfaceTarget<'static> {
         match canvas {
-            WebCanvas::Html(canvas) => Ok(wgpu::SurfaceTarget::Canvas(canvas.clone())),
-            WebCanvas::Offscreen(_) => {
-                Err("WebGPU rendering on an OffscreenCanvas is not supported; \
-                 use the WebGL (`glow`) backend"
-                    .to_owned())
-            }
+            WebCanvas::Html(canvas) => wgpu::SurfaceTarget::Canvas(canvas.clone()),
+            WebCanvas::Offscreen(canvas) => wgpu::SurfaceTarget::OffscreenCanvas(canvas.clone()),
         }
     }
 
@@ -105,7 +98,7 @@ impl WebPainterWgpu {
 
         let instance = wgpu_options.wgpu_setup.new_instance().await;
         let surface = instance
-            .create_surface(Self::surface_target(&canvas)?)
+            .create_surface(Self::surface_target(&canvas))
             .map_err(|err| format!("failed to create wgpu surface: {err}"))?;
 
         let depth_stencil_format = egui_wgpu::depth_format_from_bits(options.depth_buffer, 0);
@@ -182,11 +175,10 @@ impl WebPainter for WebPainterWgpu {
         // surface from the canvas before re-borrowing `self.render_state` for the rest of paint.
         if self.needs_recreate {
             self.needs_recreate = false;
-            match Self::surface_target(&self.canvas).and_then(|surface_target| {
-                self.instance
-                    .create_surface(surface_target)
-                    .map_err(|err| err.to_string())
-            }) {
+            match self
+                .instance
+                .create_surface(Self::surface_target(&self.canvas))
+            {
                 Ok(new_surface) => {
                     new_surface.configure(&render_state.device, &self.surface_configuration);
                     self.surface = new_surface;
