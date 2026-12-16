@@ -195,10 +195,30 @@ impl WebRunner {
             }
             _ => {
                 if let Some(event) = parse_host_message(message) {
+                    // Keys follow the DOM path (`on_keydown`, `on_keyup`): presses only reach
+                    // egui while it has focus, and modifiers change before the key event.
+                    let mut released = Vec::new();
+                    if let crate::web_events::WebEvent::Key {
+                        key,
+                        pressed,
+                        modifiers,
+                        ..
+                    } = &event
+                    {
+                        if *pressed && !runner.input.raw.focused {
+                            return;
+                        }
+                        runner.input.set_modifiers(*modifiers);
+                        if !pressed {
+                            released =
+                                events::release_keys_on_command_keyup(&runner, key, *modifiers);
+                        }
+                    }
                     let zoom_factor = runner.egui_ctx().zoom_factor();
                     runner.offscreen_events.set_zoom_factor(zoom_factor);
                     let events = runner.offscreen_events.apply(event);
                     runner.input.raw.events.extend(events);
+                    runner.input.raw.events.extend(released);
                     runner.needs_repaint.repaint_asap();
                 }
             }
@@ -541,7 +561,7 @@ fn rect_of(message: &JsValue) -> Option<egui::Rect> {
     ))
 }
 
-/// Read a pointer or wheel input message posted by `web_demo/offscreen_host.js`.
+/// Read a pointer, wheel, or key input message posted by `web_demo/offscreen_host.js`.
 ///
 /// Returns `None` for unknown message kinds.
 fn parse_host_message(message: &JsValue) -> Option<crate::web_events::WebEvent> {
@@ -598,6 +618,14 @@ fn parse_host_message(message: &JsValue) -> Option<crate::web_events::WebEvent> 
                 number(message, "dy").unwrap_or(0.0) as f32,
             ),
             dom_delta_mode: number(message, "mode").unwrap_or(0.0) as u8,
+            modifiers: modifiers_of(message),
+        }),
+        "key" => Some(WebEvent::Key {
+            key: get(message, "key")?.as_string()?,
+            code: get(message, "code")
+                .and_then(|code| code.as_string())
+                .unwrap_or_default(),
+            pressed: get(message, "kind")?.as_string()? == "down",
             modifiers: modifiers_of(message),
         }),
         _ => None,

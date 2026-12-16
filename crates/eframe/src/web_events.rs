@@ -50,7 +50,7 @@ impl PointerButton {
 ///
 /// All positions are in CSS pixels relative to the viewport (`clientX`/`clientY`);
 /// [`WebEventState`] converts them to egui points.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum WebEvent {
     /// The canvas rectangle changed (also sent once at startup).
     CanvasRect(Rect),
@@ -70,6 +70,15 @@ pub(crate) enum WebEvent {
 
         /// `WheelEvent.deltaMode`: 0 = pixel, 1 = line, 2 = page.
         dom_delta_mode: u8,
+        modifiers: Modifiers,
+    },
+    Key {
+        /// `KeyboardEvent.key`: the logical key, or the typed text.
+        key: String,
+
+        /// `KeyboardEvent.code`: the physical key.
+        code: String,
+        pressed: bool,
         modifiers: Modifiers,
     },
 }
@@ -172,8 +181,112 @@ impl WebEventState {
                     modifiers,
                 }]
             }
+            WebEvent::Key {
+                key,
+                code,
+                pressed,
+                modifiers,
+            } => {
+                // Like the DOM path (`install_keydown` and `on_keydown`): the text first, then
+                // the key. The physical key is the fallback, so that modifier keys (which have
+                // no logical `egui::Key`) and non-Latin layouts still produce a `Key` event.
+                let logical_key = egui::Key::from_name(&key);
+                let physical_key = egui::Key::from_name(&code);
+                let mut events = Vec::with_capacity(2);
+                if pressed
+                    && !modifiers.ctrl
+                    && !modifiers.command
+                    && let Some(text) = text_from_key(key)
+                {
+                    events.push(Event::Text(text));
+                }
+                if let Some(key) = logical_key.or(physical_key) {
+                    events.push(Event::Key {
+                        key,
+                        physical_key,
+                        pressed,
+                        repeat: false, // egui fills this in.
+                        modifiers,
+                    });
+                }
+                events
+            }
         }
     }
+}
+
+/// The text typed by a key press, from `KeyboardEvent.key` (e.g. `X` when pressing the `X` key).
+///
+/// `None` for the names of keys that type no text.
+pub(crate) fn text_from_key(key: String) -> Option<String> {
+    let is_function_key = key.starts_with('F') && key.len() > 1;
+    if is_function_key {
+        return None;
+    }
+
+    let is_control_key = matches!(
+        key.as_str(),
+        "Alt"
+      // Composition and unknown keys: their `key` is a name, not the typed text.
+      | "Compose"
+      | "Dead"
+      | "Process"
+      | "Unidentified"
+      | "ArrowDown"
+      | "ArrowLeft"
+      | "ArrowRight"
+      | "ArrowUp"
+      | "Backspace"
+      | "BrowserBack"
+      | "BrowserFavorites"
+      | "BrowserForward"
+      | "BrowserHome"
+      | "BrowserRefresh"
+      | "BrowserSearch"
+      | "BrowserStop"
+      | "CapsLock"
+      | "Clear"
+      | "ContextMenu"
+      | "Control"
+      | "Delete"
+      | "Eject"
+      | "End"
+      | "Enter"
+      | "Esc"
+      | "Escape"
+      | "Fn"
+      | "GroupNext" // https://github.com/emilk/egui/issues/510
+      | "Help"
+      | "Home"
+      | "Insert"
+      | "LaunchApp1"
+      | "LaunchApp2"
+      | "LaunchMail"
+      | "MediaPlayPause"
+      | "MediaTrackNext"
+      | "MediaTrackPrevious"
+      | "MediaStop"
+      | "Meta"
+      | "NumLock"
+      | "PageDown"
+      | "PageUp"
+      | "Pause"
+      | "Power"
+      | "PrintScreen"
+      | "ScrollLock"
+      | "Shift"
+      | "Sleep"
+      | "Tab"
+      | "AudioVolumeDown"
+      | "AudioVolumeMute"
+      | "AudioVolumeUp"
+    );
+
+    if is_control_key {
+        return None;
+    }
+
+    Some(key)
 }
 
 #[cfg(test)]
@@ -293,6 +406,100 @@ mod tests {
         let events = state.apply(WebEvent::PointerGone);
         assert_eq!(events, vec![egui::Event::PointerGone]);
         assert_eq!(state.pointer_pos(), None);
+    }
+
+    fn key(key: &str, code: &str, pressed: bool, modifiers: Modifiers) -> WebEvent {
+        WebEvent::Key {
+            key: key.to_owned(),
+            code: code.to_owned(),
+            pressed,
+            modifiers,
+        }
+    }
+
+    #[test]
+    fn key_press_types_text_then_key() {
+        let events = state().apply(key("a", "KeyA", true, Modifiers::NONE));
+        assert_eq!(
+            events,
+            vec![
+                egui::Event::Text("a".to_owned()),
+                egui::Event::Key {
+                    key: egui::Key::A,
+                    physical_key: Some(egui::Key::A),
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn key_release_types_no_text() {
+        let events = state().apply(key("a", "KeyA", false, Modifiers::NONE));
+        assert!(matches!(
+            events.as_slice(),
+            [egui::Event::Key {
+                key: egui::Key::A,
+                pressed: false,
+                ..
+            }]
+        ));
+    }
+
+    #[test]
+    fn shortcuts_type_no_text() {
+        let events = state().apply(key("c", "KeyC", true, Modifiers::COMMAND));
+        assert!(matches!(
+            events.as_slice(),
+            [egui::Event::Key {
+                key: egui::Key::C,
+                modifiers: Modifiers::COMMAND,
+                ..
+            }]
+        ));
+    }
+
+    #[test]
+    fn named_keys_type_no_text() {
+        for (name, code) in [("Enter", "Enter"), ("Backspace", "Backspace"), ("F5", "F5")] {
+            let events = state().apply(key(name, code, true, Modifiers::NONE));
+            assert!(
+                matches!(events.as_slice(), [egui::Event::Key { .. }]),
+                "{name}: {events:?}"
+            );
+        }
+        // A dead key (accent composition) types nothing and has no egui key.
+        let events = state().apply(key("Dead", "Quote", true, Modifiers::NONE));
+        assert!(
+            !events.iter().any(|e| matches!(e, egui::Event::Text(_))),
+            "{events:?}"
+        );
+    }
+
+    #[test]
+    fn non_latin_layout_falls_back_to_physical_key() {
+        let events = state().apply(key("ф", "KeyA", true, Modifiers::NONE));
+        assert_eq!(
+            events,
+            vec![
+                egui::Event::Text("ф".to_owned()),
+                egui::Event::Key {
+                    key: egui::Key::A,
+                    physical_key: Some(egui::Key::A),
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn space_types_a_space() {
+        let events = state().apply(key(" ", "Space", true, Modifiers::NONE));
+        assert_eq!(events.first(), Some(&egui::Event::Text(" ".to_owned())));
     }
 
     #[test]

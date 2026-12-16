@@ -301,6 +301,30 @@ fn should_prevent_default_for_key(
     )
 }
 
+/// When pressing Cmd+A (select all) or Ctrl+C (copy), chromium does not fire a `keyup` for the
+/// letter key. This leads to stuck keys, unless we release every key when Cmd or Ctrl is released.
+/// See <https://github.com/emilk/egui/issues/4724>
+pub(crate) fn release_keys_on_command_keyup(
+    runner: &AppRunner,
+    key: &str,
+    modifiers: egui::Modifiers,
+) -> Vec<egui::Event> {
+    if key != "Meta" && key != "Control" {
+        return Vec::new();
+    }
+    let keys_down = runner.egui_ctx().input(|i| i.keys_down.clone());
+    keys_down
+        .into_iter()
+        .map(|key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: false,
+            repeat: false,
+            modifiers,
+        })
+        .collect()
+}
+
 fn install_keyup(runner_ref: &WebRunner, target: &EventTarget) -> Result<(), JsValue> {
     runner_ref.add_event_listener(target, "keyup", on_keyup)
 }
@@ -327,26 +351,9 @@ pub(crate) fn on_keyup(event: web_sys::KeyboardEvent, runner: &mut AppRunner) {
         runner.input.raw.events.push(egui_event);
     }
 
-    if event.key() == "Meta" || event.key() == "Control" {
-        // When pressing Cmd+A (select all) or Ctrl+C (copy),
-        // chromium will not fire a `keyup` for the letter key.
-        // This leads to stuck keys, unless we do this hack.
-        // See https://github.com/emilk/egui/issues/4724
-
-        let keys_down = runner.egui_ctx().input(|i| i.keys_down.clone());
-
-        #[expect(clippy::iter_over_hash_type)]
-        for key in keys_down {
-            let egui_event = egui::Event::Key {
-                key,
-                physical_key: None,
-                pressed: false,
-                repeat: false,
-                modifiers,
-            };
-            should_stop_propagation &= (runner.web_options.should_stop_propagation)(&egui_event);
-            runner.input.raw.events.push(egui_event);
-        }
+    for egui_event in release_keys_on_command_keyup(runner, &event.key(), modifiers) {
+        should_stop_propagation &= (runner.web_options.should_stop_propagation)(&egui_event);
+        runner.input.raw.events.push(egui_event);
     }
 
     runner.needs_repaint.repaint_asap();

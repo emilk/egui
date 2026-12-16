@@ -46,6 +46,7 @@
   const mods = (e) => ({ alt: e.altKey, ctrl: e.ctrlKey, meta: e.metaKey, shift: e.shiftKey, isMac });
 
   canvas.addEventListener("pointerdown", (e) => {
+    canvas.focus(); // Key events go to the focused element.
     try { canvas.setPointerCapture(e.pointerId); } catch (_) { }
     post({ type: "pointer", kind: "down", x: e.clientX, y: e.clientY, button: e.button, ...mods(e) });
   });
@@ -60,8 +61,25 @@
     post({ type: "wheel", dx: e.deltaX, dy: e.deltaY, mode: e.deltaMode, ...mods(e) });
   }, { passive: false });
 
-  window.addEventListener("focus", () => post({ type: "focus", focused: true }));
-  window.addEventListener("blur", () => post({ type: "focus", focused: false }));
+  // The worker cannot cancel the browser's default action, so the host does it for the keys
+  // eframe's DOM path cancels (`should_prevent_default_for_key`).
+  const PREVENT_DEFAULT_KEYS = new Set([
+    "Tab", "Backspace", " ", "ArrowDown", "ArrowLeft", "ArrowRight", "ArrowUp",
+  ]);
+  const PREVENT_DEFAULT_COMMAND_KEYS = new Set([",", "o", "p", "s"]);
+  const postKey = (kind, e) =>
+    post({ type: "key", kind, key: e.key, code: e.code, ...mods(e) });
+  canvas.addEventListener("keydown", (e) => {
+    postKey("down", e);
+    if (PREVENT_DEFAULT_KEYS.has(e.key) ||
+      ((e.ctrlKey || e.metaKey) && PREVENT_DEFAULT_COMMAND_KEYS.has(e.key.toLowerCase()))) {
+      e.preventDefault();
+    }
+  });
+  canvas.addEventListener("keyup", (e) => postKey("up", e));
+
+  canvas.addEventListener("focus", () => post({ type: "focus", focused: true }));
+  canvas.addEventListener("blur", () => post({ type: "focus", focused: false }));
   document.addEventListener("visibilitychange", () => {
     post({ type: "visibility", hidden: document.hidden });
     // A `requestAnimationFrame` that is already pending is paused while the tab is
