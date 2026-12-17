@@ -1330,14 +1330,20 @@ fn events(
                 modifiers,
                 ..
             } if multiline => {
-                let mut ccursor = text.delete_selected(&cursor_range);
-                if modifiers.shift {
-                    // TODO(emilk): support removing indentation over a selection?
-                    text.decrease_indentation(&mut ccursor);
+                if modifiers.alt || modifiers.ctrl || modifiers.command || modifiers.mac_cmd {
+                    // A keyboard shortcut such as Alt+Tab or Ctrl+Tab, not indentation:
+                    // leave the text alone.
+                    None
                 } else {
-                    text.insert_text_at(&mut ccursor, "\t", char_limit);
+                    let mut ccursor = text.delete_selected(&cursor_range);
+                    if modifiers.shift {
+                        // TODO(emilk): support removing indentation over a selection?
+                        text.decrease_indentation(&mut ccursor);
+                    } else {
+                        text.insert_text_at(&mut ccursor, "\t", char_limit);
+                    }
+                    Some(CursorMutation::Selection(CCursorRange::one(ccursor)))
                 }
-                Some(CursorMutation::Selection(CCursorRange::one(ccursor)))
             }
             Event::Key {
                 key,
