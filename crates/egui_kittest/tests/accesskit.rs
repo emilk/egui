@@ -2,7 +2,7 @@
 
 use egui::{
     CentralPanel, Context, Panel, RawInput, Ui, Window,
-    accesskit::{Action, NodeId, Orientation, Role, TreeUpdate},
+    accesskit::{Action, HasPopup, NodeId, Orientation, Role, TreeUpdate},
     containers::menu::MenuButton,
 };
 use egui_kittest::{
@@ -262,6 +262,39 @@ fn combo_box_popup_is_a_list_box() {
     harness.run();
 
     harness.get_by_role(Role::ListBox).get_by_label("Apple");
+}
+
+/// A combo box opens a list, so it must advertise the popup and its open state.
+#[test]
+fn combo_box_reports_its_popup_state() {
+    let mut harness = Harness::new_ui(|ui| {
+        egui::ComboBox::from_label("Fruit")
+            .selected_text("Apple")
+            .show_ui(ui, |ui| {
+                let _ = ui.selectable_label(false, "Apple");
+            });
+    });
+
+    let combo_box = harness.get_by_role(Role::ComboBox);
+    assert_eq!(
+        combo_box.accesskit_node().has_popup(),
+        Some(HasPopup::Listbox),
+        "the combo box should advertise the list it opens"
+    );
+    assert_eq!(
+        combo_box.accesskit_node().data().is_expanded(),
+        Some(false),
+        "the combo box starts collapsed"
+    );
+    combo_box.click();
+    harness.run();
+
+    let combo_box = harness.get_by_role(Role::ComboBox);
+    assert_eq!(
+        combo_box.accesskit_node().data().is_expanded(),
+        Some(true),
+        "the combo box should be expanded while its list is open"
+    );
 }
 
 /// The tooltip text describes the widget, and the tooltip itself hangs under it.
