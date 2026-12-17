@@ -1,4 +1,4 @@
-use crate::{FullKey, Key};
+use crate::{FullKey, Key, NamedKey, ShortcutKey};
 
 use super::{ModifierNames, Modifiers};
 
@@ -8,39 +8,40 @@ use super::{ModifierNames, Modifiers};
 /// and [`crate::Context::format_shortcut`].
 ///
 /// See [`Self::matches`] for how a key press is matched against a shortcut.
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Deserialize, serde::Serialize))]
 pub struct KeyboardShortcut {
     pub modifiers: Modifiers,
 
-    pub logical_key: Key,
+    pub shortcut_key: ShortcutKey,
 }
 
 impl KeyboardShortcut {
-    pub const fn new(modifiers: Modifiers, logical_key: Key) -> Self {
+    pub const fn new(modifiers: Modifiers, shortcut_key: ShortcutKey) -> Self {
         Self {
             modifiers,
-            logical_key,
+            shortcut_key,
         }
     }
 
     /// Whether pressing `key` while holding `modifiers` is exactly this shortcut:
     /// the key matches, and no modifiers other than the shortcut's are held.
     ///
-    /// See [`Modifiers::matches_exact`] for how modifiers are matched.
+    /// See [`ShortcutKey::matches`] for key matching
+    /// and [`Modifiers::matches_exact`] for modifier matching.
     ///
     /// Use [`Self::matches_logically`] to ignore extra Shift and Alt modifiers.
     pub fn matches(&self, key: &FullKey, modifiers: Modifiers) -> bool {
-        *key == self.logical_key && modifiers.matches_exact(self.modifiers)
+        modifiers.matches_exact(self.modifiers) && self.shortcut_key.matches(key)
     }
 
     /// Like [`Self::matches`], but ignores extra Shift and Alt modifiers,
     /// as [`Modifiers::matches_logically`] does.
     ///
-    /// For example, `Cmd+Shift+S` also matches `Cmd` + `S`,
+    /// For example, `Cmd+Shift+S` also matches `Cmd` + `"s"`,
     /// so check for the most specific shortcut first.
     pub fn matches_logically(&self, key: &FullKey, modifiers: Modifiers) -> bool {
-        *key == self.logical_key && modifiers.matches_logically(self.modifiers)
+        modifiers.matches_logically(self.modifiers) && self.shortcut_key.matches(key)
     }
 
     pub fn format(&self, names: &ModifierNames<'_>, is_mac: bool) -> String {
@@ -49,9 +50,9 @@ impl KeyboardShortcut {
             s += names.concat;
         }
         if names.is_short {
-            s += self.logical_key.symbol_or_name();
+            s += self.shortcut_key.key().symbol_or_name();
         } else {
-            s += self.logical_key.name();
+            s += self.shortcut_key.key().name();
         }
         s
     }
@@ -67,29 +68,34 @@ impl KeyboardShortcut {
     /// See also [`crate::Memory::focused`] and [`crate::Context::egui_wants_keyboard_input`].
     ///
     /// ```
-    /// # use egui::{Key, KeyboardShortcut, Modifiers};
-    /// assert!(KeyboardShortcut::new(Modifiers::NONE, Key::Space).conflicts_with_text_editing());
-    /// assert!(KeyboardShortcut::new(Modifiers::ALT, Key::ArrowLeft).conflicts_with_text_editing());
-    /// assert!(!KeyboardShortcut::new(Modifiers::COMMAND, Key::S).conflicts_with_text_editing());
+    /// # use egui::{KeyboardShortcut, Modifiers, NamedKey, ShortcutKey};
+    /// assert!(KeyboardShortcut::new(Modifiers::NONE, ShortcutKey::simple(" ")).conflicts_with_text_editing());
+    /// assert!(KeyboardShortcut::new(Modifiers::ALT, NamedKey::ArrowLeft.into()).conflicts_with_text_editing());
+    /// assert!(!KeyboardShortcut::new(Modifiers::COMMAND, ShortcutKey::simple("s")).conflicts_with_text_editing());
     /// ```
     pub fn conflicts_with_text_editing(&self) -> bool {
         self.modifiers.is_none()
+            || *self.shortcut_key.key() == Key::character(" ")
             || matches!(
-                self.logical_key,
-                Key::Space
-                    | Key::ArrowLeft
-                    | Key::ArrowRight
-                    | Key::ArrowUp
-                    | Key::ArrowDown
-                    | Key::Home
-                    | Key::End
+                *self.shortcut_key.key(),
+                Key::Named(
+                    NamedKey::ArrowLeft
+                        | NamedKey::ArrowRight
+                        | NamedKey::ArrowUp
+                        | NamedKey::ArrowDown
+                        | NamedKey::Home
+                        | NamedKey::End
+                )
             )
     }
 }
 
 #[test]
 fn format_kb_shortcut() {
-    let cmd_shift_f = KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::F);
+    let cmd_shift_f = KeyboardShortcut::new(
+        Modifiers::COMMAND | Modifiers::SHIFT,
+        ShortcutKey::simple("f"),
+    );
     assert_eq!(
         cmd_shift_f.format(&ModifierNames::NAMES, false),
         "Ctrl+Shift+F"

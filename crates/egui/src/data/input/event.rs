@@ -45,7 +45,7 @@ pub enum Event {
 
     /// Text input, e.g. via keyboard.
     ///
-    /// When the user presses enter/return, do not send a [`Text`](Event::Text) (just [`crate::Key::Enter`]).
+    /// When the user presses enter/return, do not send a [`Text`](Event::Text) (just [`crate::NamedKey::Enter`]).
     Text(String),
 
     /// A key was pressed or released.
