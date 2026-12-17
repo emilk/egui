@@ -773,7 +773,14 @@ impl TableState {
                     .at_least(if column.clip || is_sizing_pass {
                         column.width_range.min
                     } else {
-                        column.width_range.min.max(*max_used)
+                        // The content can be wider than `at_most` (e.g. when the column
+                        // cannot clip it). Keep the range valid, or it would panic
+                        // when clamped later.
+                        column
+                            .width_range
+                            .min
+                            .max(*max_used)
+                            .min(column.width_range.max)
                     })
                     .at_most(column.width_range.max)
                 };

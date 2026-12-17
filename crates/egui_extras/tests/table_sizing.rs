@@ -250,3 +250,27 @@ fn double_clicking_column_separator_auto_sizes_column() {
         }
     }
 }
+
+#[test]
+fn remainder_column_with_at_most_smaller_than_content_does_not_panic() {
+    let ctx = Context::default();
+    let mut width = 0.0;
+    for _ in 0..3 {
+        ctx.run_ui(Default::default(), |ui| {
+            TableBuilder::new(ui)
+                .column(Column::remainder().at_most(50.0))
+                .vscroll(false)
+                .body(|mut body| {
+                    body.row(20.0, |mut row| {
+                        row.col(|ui| {
+                            width = ui.available_width();
+                            // Content wider than `at_most` must not panic the sizing.
+                            ui.allocate_space(vec2(400.0, 20.0));
+                        });
+                    });
+                });
+        })
+        .drop_without_applying_deltas();
+    }
+    assert_eq!(width, 50.0);
+}
