@@ -754,9 +754,6 @@ impl<State> Harness<'_, State> {
     /// error reading or writing the snapshot, if the rendering fails, if no default renderer is
     /// available, or if the painted vertical alignment check finds an issue.
     pub fn try_snapshot(&mut self, name: impl Into<String>) -> SnapshotResult {
-        if self.check_accessibility {
-            self.check_accessibility();
-        }
         let name = name.into();
         let image = self.render_snapshot(&name, None)?;
         try_image_snapshot_options(&image, name, &self.default_snapshot_options)
@@ -768,6 +765,11 @@ impl<State> Harness<'_, State> {
         name: &str,
         output_path: Option<&Path>,
     ) -> Result<image::RgbaImage, SnapshotError> {
+        // Every snapshot checks accessibility, however it was requested.
+        if self.check_accessibility {
+            self.check_accessibility();
+        }
+
         if self.check_painted_vertical_alignment {
             let issues = crate::alignment::alignment_issues(self.output());
             if !issues.is_empty() {
@@ -1084,5 +1086,40 @@ The SnapshotResult was constructed at {}
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A harness with an unlabeled button that only appears after it has settled once,
+    /// so only the snapshot itself can catch it.
+    fn harness_with_unnamed_button() -> Harness<'static, bool> {
+        let mut harness = Harness::builder().build_ui_state(
+            |ui, show: &mut bool| {
+                if *show {
+                    ui.add(egui::Button::new(""));
+                }
+            },
+            false,
+        );
+        *harness.state_mut() = true;
+        harness.step();
+        harness
+    }
+
+    #[test]
+    #[should_panic(expected = "lack accessible name")]
+    fn snapshot_checks_accessibility() {
+        let mut harness = harness_with_unnamed_button();
+        let _ = harness.try_snapshot("plain");
+    }
+
+    #[test]
+    #[should_panic(expected = "lack accessible name")]
+    fn snapshot_options_checks_accessibility() {
+        let mut harness = harness_with_unnamed_button();
+        let _ = harness.try_snapshot_options("with options", &SnapshotOptions::default());
     }
 }
