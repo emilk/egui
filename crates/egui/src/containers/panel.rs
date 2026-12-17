@@ -738,6 +738,10 @@ impl Panel {
         // True iff the user is currently dragging the resize handle (set in the block below).
         let mut resize_drag_in_progress = false;
 
+        // True if the user asked for a new size this frame, by dragging the resize
+        // handle or through assistive technologies (set in the block below).
+        let mut size_requested_by_user = false;
+
         if resizable {
             // Resolve the resize interaction first to avoid frame latency in the resize.
             // We also recompute the size on the release frame (`drag_stopped`) so the
@@ -780,6 +784,7 @@ impl Panel {
             };
 
             if let Some(raw_outer_size) = raw_outer_size {
+                size_requested_by_user = true;
                 let prev_outer_size = outer_size;
                 outer_size =
                     clamp_to_range(raw_outer_size, self.outer_size_range).at_most(available_size);
@@ -904,7 +909,17 @@ impl Panel {
         }
 
         let is_animating = 0.0 < self.slide_fraction && self.slide_fraction < 1.0;
-        if !resize_drag_in_progress && !is_animating || PanelState::load(parent_ui, id).is_none() {
+
+        // The parent's available space can force the panel smaller than it wants to be,
+        // e.g. when the window shrinks. Don't persist such a size: the panel must get its
+        // own size back once the parent is large enough again.
+        let size_forced_by_parent = !size_requested_by_user
+            && available_rect.size_along(axis) <= shifted_outer_rect.size_along(axis) + 0.5;
+
+        if !size_forced_by_parent
+            && (!resize_drag_in_progress && !is_animating
+                || PanelState::load(parent_ui, id).is_none())
+        {
             // We skip stoing state during a drag, so that the
             // stored size reflects the panel's pre-drag size.
             // This is so that drag-to-close followed by a drag-to-reopen restores the original size.
