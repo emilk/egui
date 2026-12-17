@@ -242,6 +242,31 @@ fn hovering_menu_bar_button_ignores_unrelated_popups() {
     assert!(harness.query_by_label("Button in Standalone").is_none());
 }
 
+#[test]
+fn menu_button_can_have_context_menu() {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(300.0, 300.0))
+        .build_ui(|ui| {
+            ui.menu_button("Menu", |ui| {
+                ui.label("Left-click menu");
+            })
+            .response
+            .context_menu(|ui| {
+                ui.label("Right-click menu");
+            });
+        });
+
+    harness.get_by_label("Menu").click();
+    harness.run();
+    assert!(harness.query_by_label("Left-click menu").is_some());
+    assert!(harness.query_by_label("Right-click menu").is_none());
+
+    harness.get_by_label("Menu").click_secondary();
+    harness.run();
+    assert!(harness.query_by_label("Left-click menu").is_none());
+    assert!(harness.query_by_label("Right-click menu").is_some());
+}
+
 #[cfg(feature = "snapshot")]
 #[test]
 fn menu_snapshots() {

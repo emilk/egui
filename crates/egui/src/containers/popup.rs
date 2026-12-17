@@ -252,8 +252,11 @@ impl<'a> Popup<'a> {
     /// Show a context menu when the widget was secondary clicked.
     /// Sets the layout to `Layout::top_down_justified(Align::Min)`.
     /// In contrast to [`Self::menu`], this will open at the pointer position.
+    ///
+    /// The context menu has a distinct ID from [`Self::menu`], so both can be used on one widget.
     pub fn context_menu(response: &Response) -> Self {
         Self::menu(response)
+            .id(response.id.with("context_menu"))
             .open_memory(if response.secondary_clicked() {
                 Some(SetOpenCommand::Bool(true))
             } else if response.clicked() {
