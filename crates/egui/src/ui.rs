@@ -130,9 +130,18 @@ impl Ui {
 
         let max_rect = max_rect.unwrap_or_else(|| ctx.content_rect());
         let clip_rect = max_rect;
-        let layout = layout.unwrap_or_default();
+        let mut layout = layout.unwrap_or_default();
         let disabled = disabled || invisible;
         let sizing_pass = sizing_pass.unwrap_or(false);
+
+        if sizing_pass {
+            // During the sizing pass we want widgets to use up as little space as possible,
+            // so that we measure only the space we _need_.
+            layout.cross_justify = false;
+            if layout.cross_align == Align::Center {
+                layout.cross_align = Align::Min;
+            }
+        }
         let style = style.unwrap_or_else(|| ctx.global_style());
         let sense = sense.unwrap_or_else(Sense::hover);
         let classes = classes.with_class(class::ROOT);
