@@ -70,6 +70,8 @@ fn keys_with_same_logical_key_are_tracked_separately() {
     harness.run();
 
     harness.ctx.input(|i| {
-        assert_eq!(i.keys_down, [key(Key::Num1, KeyCode::Digit1)]);
+        assert!(i.key_down(Key::Num1));
+        assert!(i.key_down(PhysicalKey::Code(KeyCode::Digit1)));
+        assert!(!i.key_down(PhysicalKey::Code(KeyCode::Numpad1)));
     });
 }
