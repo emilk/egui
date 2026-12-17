@@ -3,8 +3,8 @@ use alloc::sync::Arc;
 use emath::GuiRounding as _;
 
 use crate::{
-    Align2, AsIdSalt, Color32, Context, Id, IdSalt, InnerResponse, Margin, NumExt as _, Painter,
-    Rect, Region, Style, Ui, UiBuilder, Vec2, Vec2b, vec2,
+    Align, Align2, AsIdSalt, Color32, Context, Id, IdSalt, InnerResponse, Layout, Margin,
+    NumExt as _, Painter, Rect, Region, Style, Ui, UiBuilder, Vec2, Vec2b, vec2,
 };
 
 #[cfg(debug_assertions)]
@@ -557,30 +557,43 @@ impl Grid {
             ui_builder,
             outside,
             Box::new(|ui| {
-                ui.horizontal(|ui| {
-                    let is_color = color_picker.is_some();
-                    let grid = GridLayout {
-                        num_columns,
-                        color_picker,
-                        min_cell_size: vec2(min_col_width, min_row_height),
-                        max_cell_size,
-                        cell_margin,
-                        row: start_row,
-                        ..GridLayout::new(ui, id, prev_state)
-                    };
+                let initial_size = vec2(
+                    ui.available_size_before_wrap().x,
+                    ui.spacing().interact_size.y,
+                );
+                let layout = if ui.layout().prefer_right_to_left() {
+                    Layout::right_to_left(Align::Center)
+                } else {
+                    Layout::left_to_right(Align::Center)
+                };
+                ui.allocate_growing_ui_dyn(
+                    initial_size,
+                    layout,
+                    Box::new(|ui| {
+                        let is_color = color_picker.is_some();
+                        let grid = GridLayout {
+                            num_columns,
+                            color_picker,
+                            min_cell_size: vec2(min_col_width, min_row_height),
+                            max_cell_size,
+                            cell_margin,
+                            row: start_row,
+                            ..GridLayout::new(ui, id, prev_state)
+                        };
 
-                    // paint first incoming row
-                    if is_color {
-                        let cursor = ui.cursor();
-                        let painter = ui.painter();
-                        grid.paint_row(&cursor, painter);
-                    }
+                        // paint first incoming row
+                        if is_color {
+                            let cursor = ui.cursor();
+                            let painter = ui.painter();
+                            grid.paint_row(&cursor, painter);
+                        }
 
-                    ui.set_grid(grid);
-                    let r = add_contents(ui);
-                    ui.save_grid();
-                    r
-                })
+                        ui.set_grid(grid);
+                        let r = add_contents(ui);
+                        ui.save_grid();
+                        r
+                    }),
+                )
                 .inner
             }),
         )

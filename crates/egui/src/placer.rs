@@ -9,6 +9,9 @@ pub(crate) struct Placer {
     grid: Option<grid::GridLayout>,
     layout: Layout,
     region: Region,
+
+    /// The largest size of any widget placed so far, ignoring the frames around them.
+    max_widget_size: Vec2,
 }
 
 impl Placer {
@@ -18,6 +21,7 @@ impl Placer {
             grid: None,
             layout,
             region,
+            max_widget_size: Vec2::ZERO,
         }
     }
 
@@ -60,6 +64,15 @@ impl Placer {
     #[inline(always)]
     pub(crate) fn max_rect(&self) -> Rect {
         self.region.max_rect
+    }
+
+    /// The largest size of any widget placed so far.
+    ///
+    /// Unlike [`Self::min_rect`], this does not include the frames that
+    /// centered layouts pad each widget with.
+    #[inline(always)]
+    pub(crate) fn max_widget_size(&self) -> Vec2 {
+        self.max_widget_size
     }
 
     #[inline(always)]
@@ -174,6 +187,8 @@ impl Placer {
             "widget_rect is NaN: {widget_rect:?}"
         );
         self.region.sanity_check();
+
+        self.max_widget_size = self.max_widget_size.max(widget_rect.size());
 
         let frame_rect = if let Some(grid) = &mut self.grid {
             grid.advance(&mut self.region.cursor, frame_rect, widget_rect);

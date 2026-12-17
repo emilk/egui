@@ -233,6 +233,11 @@ pub struct PassState {
     /// Highlight these widgets the next pass.
     pub highlight_next_pass: IdSet,
 
+    /// The height needed by each [`crate::Ui::horizontal`] row, by [`crate::Ui::unique_id`].
+    ///
+    /// Only rows taller than `interact_size.y` are stored.
+    pub(crate) horizontal_row_heights: IdMap<f32>,
+
     #[cfg(debug_assertions)]
     pub debug_rect: Option<DebugRect>,
 
@@ -254,6 +259,7 @@ impl Default for PassState {
             accesskit_state: None,
             embedded_views: Vec::new(),
             highlight_next_pass: Default::default(),
+            horizontal_row_heights: Default::default(),
 
             #[cfg(debug_assertions)]
             debug_rect: None,
@@ -279,6 +285,7 @@ impl PassState {
             accesskit_state,
             embedded_views,
             highlight_next_pass,
+            horizontal_row_heights,
 
             #[cfg(debug_assertions)]
             debug_rect,
@@ -306,5 +313,6 @@ impl PassState {
         *accesskit_state = None;
 
         highlight_next_pass.clear();
+        horizontal_row_heights.clear();
     }
 }
