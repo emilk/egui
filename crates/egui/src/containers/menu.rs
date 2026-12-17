@@ -786,6 +786,23 @@ impl SubMenu {
 
             if hovering_other_menu_entry {
                 set_open = Some(false);
+
+                // Keyboard focus may be inside the submenu that is about to disappear.
+                // Hand it back to the button, so arrow-key navigation continues from here
+                // instead of being lost.
+                if let Some(focused) = ui.memory(|mem| mem.focused())
+                    && let Some(focused_response) = ui.ctx().read_response(focused)
+                    && ui.memory(|mem| {
+                        mem.areas()
+                            .compare_order(
+                                focused_response.layer_id,
+                                popup_response.response.layer_id,
+                            )
+                            .is_ge()
+                    })
+                {
+                    ui.memory_mut(|mem| mem.request_focus_next_frame(button_response.id));
+                }
             }
 
             if ui.will_parent_close() {
