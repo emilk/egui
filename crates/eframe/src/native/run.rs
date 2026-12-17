@@ -132,6 +132,11 @@ impl<T: WinitApp> WinitAppWrapper<T> {
             self.windows_next_repaint_times
                 .insert(window_id, Instant::now());
 
+            // We paint right now, so `RedrawRequested` is not overdue. While a window is being
+            // resized it may not arrive for a long time, and a logic-only pass would turn off the IME.
+            // See https://github.com/emilk/egui/issues/9308
+            self.windows_redraw_deadlines.remove(&window_id);
+
             // Fix flickering on Windows, see https://github.com/emilk/egui/pull/2280
             event_result = self
                 .winit_app
