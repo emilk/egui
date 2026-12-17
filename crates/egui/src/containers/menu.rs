@@ -11,12 +11,12 @@
 use crate::style::StyleModifier;
 use crate::{
     Atom, AtomKind, AtomPaintArgs, Button, Color32, Context, FocusDirection, Frame, Id,
-    InnerResponse, IntoAtoms, IntoSizedResult, Layout, PointerButton, Popup, PopupCloseBehavior,
-    PopupKind, Response, SetOpenCommand, SizedAtomKind, Style, Ui, UiBuilder, UiKind, UiStack,
-    UiStackInfo, Widget as _,
+    InnerResponse, IntoAtoms, IntoSizedResult, LayerId, Layout, PointerButton, Popup,
+    PopupCloseBehavior, PopupKind, Response, SetOpenCommand, SizedAtomKind, Style, Ui, UiBuilder,
+    UiKind, UiStack, UiStackInfo, Widget as _,
 };
 use alloc::sync::Arc;
-use emath::{Align, Rect, RectAlign, Vec2, vec2};
+use emath::{Align, Pos2, Rect, RectAlign, Vec2, vec2};
 use epaint::{Shape, Stroke};
 
 /// Apply a menu style to the [`Style`].
@@ -624,7 +624,7 @@ impl SubMenu {
         let menu_rect = menu_root_response.rect - measurement_frame.total_margin();
         let is_hovering_menu = hover_pos.is_some_and(|pos| {
             ui.ctx().layer_id_at(pos) == Some(menu_root_response.layer_id)
-                && menu_rect.contains(pos)
+                && menu_rect.contains(to_layer_pos(ui.ctx(), menu_root_response.layer_id, pos))
         });
 
         let is_any_open = open_item.is_some();
@@ -640,7 +640,9 @@ impl SubMenu {
 
         // In theory some other widget could cover the button and this check would still pass
         // But since we check if no other menu is open, nothing should be able to cover the button
-        let is_hovered = hover_pos.is_some_and(|pos| button_rect.contains(pos));
+        let is_hovered = hover_pos.is_some_and(|pos| {
+            button_rect.contains(to_layer_pos(ui.ctx(), button_response.layer_id, pos))
+        });
 
         // `clicked` includes keyboard and accessibility click actions.
         // Enter/Space on the focused button enters the submenu, an accessibility click toggles it,
@@ -748,7 +750,13 @@ impl SubMenu {
             let clicked_inside = is_deepest_submenu
                 && !submenu_button_clicked
                 && response.ctx.input(|i| i.pointer.any_click())
-                && hover_pos.is_some_and(|pos| popup_response.response.interact_rect.contains(pos));
+                && hover_pos.is_some_and(|pos| {
+                    popup_response.response.interact_rect.contains(to_layer_pos(
+                        &response.ctx,
+                        popup_response.response.layer_id,
+                        pos,
+                    ))
+                });
 
             let click_close = match menu_config.close_behavior {
                 PopupCloseBehavior::CloseOnClick => clicked_outside || clicked_inside,
@@ -761,10 +769,16 @@ impl SubMenu {
                 ui.close();
             }
 
-            let is_moving_towards_rect = ui.input(|i| {
-                i.pointer
-                    .is_moving_towards_rect(&popup_response.response.rect)
-            });
+            // `is_moving_towards_rect` compares the pointer (in global space) with the rect,
+            // so bring the popup rect into global space first.
+            let popup_rect_in_global = response
+                .ctx
+                .layer_transform_to_global(popup_response.response.layer_id)
+                .map_or(popup_response.response.rect, |to_global| {
+                    to_global * popup_response.response.rect
+                });
+            let is_moving_towards_rect =
+                ui.input(|i| i.pointer.is_moving_towards_rect(&popup_rect_in_global));
             if is_moving_towards_rect {
                 // We need to repaint while this is true, so we can detect when
                 // the pointer is no longer moving towards the rect
@@ -801,4 +815,10 @@ impl SubMenu {
 
         popup_response
     }
+}
+
+/// Convert a position in global (window) space into the local space of the given layer.
+fn to_layer_pos(ctx: &Context, layer_id: LayerId, pos: Pos2) -> Pos2 {
+    ctx.layer_transform_from_global(layer_id)
+        .map_or(pos, |from_global| from_global * pos)
 }
