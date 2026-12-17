@@ -1529,7 +1529,11 @@ impl Prepared {
                 } else {
                     from_content(offset.y + inner_rect.height()) - from_content(offset.y)
                 }
-                .max(scroll_style.handle_min_length);
+                .max(scroll_style.handle_min_length)
+                // Never let the handle be longer than the scroll bar, or its geometry
+                // (and the offset mapping) inverts: dragging the handle would scroll
+                // the wrong way, and the position math below could panic.
+                .min(scroll_bar_rect.size()[d].max(0.0));
 
                 let handle_start_point = remap_clamp(
                     offset[d],
