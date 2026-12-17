@@ -1273,6 +1273,9 @@ fn events(
                 }
                 None
             }
+            // An immutable buffer can not be edited, so editing events must not change the
+            // text, move the cursor, or report a change. Selection and copy still work.
+            _ if !text.is_mutable() => None,
             Event::Cut => {
                 if cursor_range.is_empty() {
                     None
