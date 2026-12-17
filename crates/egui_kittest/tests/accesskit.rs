@@ -2,7 +2,7 @@
 
 use egui::{
     CentralPanel, Context, Panel, RawInput, Ui, Window,
-    accesskit::{Action, NodeId, Orientation, Role, TreeUpdate},
+    accesskit::{Action, HasPopup, NodeId, Orientation, Role, TreeUpdate},
     containers::menu::MenuButton,
 };
 use egui_kittest::{
@@ -246,6 +246,40 @@ fn menu_hangs_under_its_button() {
 
     let button = harness.get_by_role_and_label(Role::Button, "File");
     button.get_by_role(Role::Menu).get_by_label("Open");
+}
+
+/// The menu bar is a `MenuBar`, and its entries are menu items that open menus.
+#[test]
+fn menu_bar_entries_are_menu_items() {
+    let mut harness = Harness::new_ui(|ui| {
+        egui::containers::menu::MenuBar::new().ui(ui, |ui| {
+            ui.menu_button("File", |ui| {
+                let _ = ui.button("Open");
+            });
+        });
+    });
+    harness.run();
+
+    harness.get_by_role(Role::MenuBar);
+    {
+        let file = harness.get_by_role_and_label(Role::MenuItem, "File");
+        assert_eq!(file.accesskit_node().has_popup(), Some(HasPopup::Menu));
+        assert_eq!(
+            file.accesskit_node().data().is_expanded(),
+            Some(false),
+            "a closed menu is collapsed"
+        );
+    }
+
+    harness.get_by_label("File").click();
+    harness.run();
+
+    let file = harness.get_by_role_and_label(Role::MenuItem, "File");
+    assert_eq!(
+        file.accesskit_node().data().is_expanded(),
+        Some(true),
+        "an open menu is expanded"
+    );
 }
 
 #[test]
