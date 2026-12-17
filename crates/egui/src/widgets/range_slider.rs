@@ -578,13 +578,28 @@ impl RangeSlider<'_> {
     }
 
     fn add_contents(&mut self, ui: &mut Ui) -> Response {
+        let before = (get(&mut self.get_set_low), get(&mut self.get_set_high));
         if self.core.clamping == SliderClamping::Always {
-            // As `Slider` does: the caller's values are pulled into range, not just shown so.
-            let (low, high) = (self.get_low(), self.get_high());
-            self.set(Handle::Low, low);
-            self.set(Handle::High, high);
+            // As `Slider` does: pull out-of-range values into bounds without writing
+            // back values that are already valid.
+            let within = self.core.sorted_range();
+            let (raw_low, raw_high) = before;
+            let mut low = self.core.existing(raw_low);
+            let high = self.core.existing(raw_high);
+
+            let clamped_low =
+                clamp_value_to_range(raw_low, self.bounds(Handle::Low, low, high, within.clone()));
+            if clamped_low != raw_low {
+                self.set(Handle::Low, clamped_low);
+                low = self.get_low();
+            }
+
+            let clamped_high =
+                clamp_value_to_range(raw_high, self.bounds(Handle::High, low, high, within));
+            if clamped_high != raw_high {
+                self.set(Handle::High, clamped_high);
+            }
         }
-        let before = (self.get_low(), self.get_high());
 
         let desired_size = self.core.desired_size(ui);
 
@@ -621,7 +636,7 @@ impl RangeSlider<'_> {
             value_responses.push(self.number_ui(ui, &probe, last));
         }
 
-        if (self.get_low(), self.get_high()) != before {
+        if (get(&mut self.get_set_low), get(&mut self.get_set_high)) != before {
             response.mark_changed();
         }
 
@@ -758,5 +773,273 @@ mod tests {
             slider.bounds(Handle::High, 20.0, 80.0, editable),
             20.0..=f64::INFINITY
         );
+    }
+
+    #[test]
+    fn clamping_always_does_not_call_setters_when_in_bounds() {
+        let mut low = 20.25;
+        let mut high = 80.75;
+        let mut low_sets = 0usize;
+        let mut high_sets = 0usize;
+        let mut changed = false;
+
+        crate::__run_test_ui(|ui| {
+            let response = ui.add(
+                RangeSlider::from_get_set(
+                    0.0..=100.0,
+                    |v| {
+                        if let Some(v) = v {
+                            low_sets += 1;
+                            low = v;
+                        }
+                        low
+                    },
+                    |v| {
+                        if let Some(v) = v {
+                            high_sets += 1;
+                            high = v;
+                        }
+                        high
+                    },
+                )
+                .min_separation(5.0)
+                .step_by(1.0),
+            );
+            changed = response.changed();
+        });
+
+        assert_eq!(low_sets, 0);
+        assert_eq!(high_sets, 0);
+        assert_eq!((low, high), (20.25, 80.75));
+        assert!(!changed);
+    }
+
+    #[test]
+    fn clamping_always_clamps_out_of_bounds_values_once() {
+        let mut low = -10.0;
+        let mut high = 150.0;
+        let mut low_sets = 0usize;
+        let mut high_sets = 0usize;
+        let mut changed_frames = Vec::new();
+
+        for _ in 0..3 {
+            crate::__run_test_ui(|ui| {
+                let response = ui.add(
+                    RangeSlider::from_get_set(
+                        0.0..=100.0,
+                        |v| {
+                            if let Some(v) = v {
+                                low_sets += 1;
+                                low = v;
+                            }
+                            low
+                        },
+                        |v| {
+                            if let Some(v) = v {
+                                high_sets += 1;
+                                high = v;
+                            }
+                            high
+                        },
+                    )
+                    .min_separation(5.0),
+                );
+                changed_frames.push(response.changed());
+            });
+        }
+
+        assert_eq!((low, high), (0.0, 100.0));
+        assert_eq!(low_sets, 1);
+        assert_eq!(high_sets, 1);
+        assert_eq!(changed_frames, vec![true, false, false]);
+    }
+
+    #[test]
+    fn clamping_always_enforces_min_separation_without_extra_sets() {
+        let mut low = 48.0;
+        let mut high = 50.0;
+        let mut low_sets = 0usize;
+        let mut high_sets = 0usize;
+        let mut changed_frames = Vec::new();
+
+        for _ in 0..3 {
+            crate::__run_test_ui(|ui| {
+                let response = ui.add(
+                    RangeSlider::from_get_set(
+                        0.0..=100.0,
+                        |v| {
+                            if let Some(v) = v {
+                                low_sets += 1;
+                                low = v;
+                            }
+                            low
+                        },
+                        |v| {
+                            if let Some(v) = v {
+                                high_sets += 1;
+                                high = v;
+                            }
+                            high
+                        },
+                    )
+                    .min_separation(5.0),
+                );
+                changed_frames.push(response.changed());
+            });
+        }
+
+        assert_eq!((low, high), (45.0, 50.0));
+        assert_eq!(low_sets, 1);
+        assert_eq!(high_sets, 0);
+        assert_eq!(changed_frames, vec![true, false, false]);
+    }
+
+    #[test]
+    fn clamping_always_snaps_out_of_bounds_values_to_step_once() {
+        let mut low = -10.0;
+        let mut high = 1337.0;
+        let mut low_sets = 0usize;
+        let mut high_sets = 0usize;
+        let mut changed_frames = Vec::new();
+
+        for _ in 0..3 {
+            crate::__run_test_ui(|ui| {
+                let response = ui.add(
+                    RangeSlider::from_get_set(
+                        0.0..=1.236,
+                        |v| {
+                            if let Some(v) = v {
+                                low_sets += 1;
+                                low = v;
+                            }
+                            low
+                        },
+                        |v| {
+                            if let Some(v) = v {
+                                high_sets += 1;
+                                high = v;
+                            }
+                            high
+                        },
+                    )
+                    .step_by(1.0),
+                );
+                changed_frames.push(response.changed());
+            });
+        }
+
+        assert_eq!((low, high), (0.0, 1.0));
+        assert_eq!(low_sets, 1);
+        assert_eq!(high_sets, 1);
+        assert_eq!(changed_frames, vec![true, false, false]);
+    }
+
+    #[test]
+    fn dragging_range_slider_calls_setter() {
+        use crate::{Context, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, pos2, vec2};
+
+        let ctx = Context::default();
+        let mut low = 20.0;
+        let mut high = 80.0;
+        let mut low_sets = 0usize;
+        let mut high_sets = 0usize;
+
+        let run_frame = |events: Vec<Event>,
+                         low: &mut f64,
+                         high: &mut f64,
+                         low_sets: &mut usize,
+                         high_sets: &mut usize|
+         -> (Rect, bool) {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 200.0))),
+                events,
+                ..Default::default()
+            };
+            let mut rect = Rect::NOTHING;
+            let mut changed = false;
+            let output = ctx.run_ui(input, |ui| {
+                let response = ui.add(RangeSlider::from_get_set(
+                    0.0..=100.0,
+                    |v| {
+                        if let Some(v) = v {
+                            *low_sets += 1;
+                            *low = v;
+                        }
+                        *low
+                    },
+                    |v| {
+                        if let Some(v) = v {
+                            *high_sets += 1;
+                            *high = v;
+                        }
+                        *high
+                    },
+                ));
+                rect = response.rect;
+                changed = response.changed();
+            });
+            output.drop_without_applying_deltas();
+            (rect, changed)
+        };
+
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+
+        let (rect, changed) = run_frame(vec![], &mut low, &mut high, &mut low_sets, &mut high_sets);
+        assert_eq!((low_sets, high_sets), (0, 0));
+        assert!(!changed);
+
+        // Drag the high DragValue (`number_ui`) at the right end:
+        let high_start = pos2(rect.right() - 4.0, rect.center().y);
+        let high_end = high_start - vec2(30.0, 0.0);
+        run_frame(
+            vec![Event::PointerMoved(high_start)],
+            &mut low,
+            &mut high,
+            &mut low_sets,
+            &mut high_sets,
+        );
+        run_frame(
+            vec![button(high_start, true)],
+            &mut low,
+            &mut high,
+            &mut low_sets,
+            &mut high_sets,
+        );
+        let (_, changed_mid) = run_frame(
+            vec![Event::PointerMoved(high_start.lerp(high_end, 0.5))],
+            &mut low,
+            &mut high,
+            &mut low_sets,
+            &mut high_sets,
+        );
+        let (_, changed_end) = run_frame(
+            vec![Event::PointerMoved(high_end)],
+            &mut low,
+            &mut high,
+            &mut low_sets,
+            &mut high_sets,
+        );
+        run_frame(
+            vec![button(high_end, false)],
+            &mut low,
+            &mut high,
+            &mut low_sets,
+            &mut high_sets,
+        );
+        let high_sets_after_drag = high_sets;
+        let (_, changed_idle) =
+            run_frame(vec![], &mut low, &mut high, &mut low_sets, &mut high_sets);
+
+        assert_eq!(low_sets, 0);
+        assert!(high_sets_after_drag > 0);
+        assert!(high < 80.0, "expected high to decrease, got {high}");
+        assert!(changed_mid || changed_end);
+        assert_eq!(high_sets, high_sets_after_drag);
+        assert!(!changed_idle);
     }
 }
