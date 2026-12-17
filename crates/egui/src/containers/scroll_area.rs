@@ -1403,8 +1403,12 @@ impl Prepared {
 
         paint_fade_areas_impl(ui, inner_rect, content_size, state.offset);
 
-        // How visible the floating bars are when hovering the scroll area:
-        let outer_hover_t = if scroll_style.floating {
+        // How visible the floating bars are when hovering the scroll area.
+        // Skipped when the bars are always hidden: animating it would request
+        // repaints each time the pointer enters or leaves, with nothing to show.
+        let outer_hover_t = if scroll_style.floating
+            && scroll_bar_visibility != ScrollBarVisibility::AlwaysHidden
+        {
             ui.delayed_highlight(
                 id.with("outer_hover"),
                 HighlightState::new(
