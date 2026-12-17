@@ -72,7 +72,10 @@ struct Paragraph {
     /// In case of an empty paragraph ("\n"), use this as height.
     pub empty_paragraph_height: f32,
 
-    /// Where the rows that the paragraph wraps onto start, in points.
+    /// Where the rows that the paragraph wraps onto start, in points, rounded to whole pixels.
+    ///
+    /// The glyphs of a row are pixel-aligned relative to the row,
+    /// so a row at a fractional pixel position would make every glyph blurry.
     ///
     /// See [`LayoutSection::wrap_indent`].
     pub wrap_indent: f32,
@@ -543,11 +546,12 @@ fn layout_section(
         .line_height
         .unwrap_or(font_metrics.row_height);
     let extra_letter_spacing = section.format.extra_letter_spacing;
+    let wrap_indent = PointScale::new(pixels_per_point).round_to_pixel(*wrap_indent);
 
     let mut paragraph = out_paragraphs.last_mut().unwrap();
     if paragraph.glyphs.is_empty() {
         paragraph.empty_paragraph_height = line_height;
-        paragraph.wrap_indent = *wrap_indent;
+        paragraph.wrap_indent = wrap_indent;
     }
     paragraph.cursor_x_px +=
         (leading_space + format.background_margin.left as f32) * pixels_per_point;
@@ -571,7 +575,7 @@ fn layout_section(
         if 0 < seg_idx {
             paragraph = out_paragraphs.push_mut(Paragraph::from_section_index(section_index));
             paragraph.empty_paragraph_height = line_height;
-            paragraph.wrap_indent = *wrap_indent;
+            paragraph.wrap_indent = wrap_indent;
             ctx.is_first_glyph_in_section = true;
         }
 
@@ -1847,6 +1851,36 @@ mod tests {
             + 1;
         assert_eq!(galley.rows[second_paragraph].pos.x, 0.0);
         assert_eq!(galley.rows[second_paragraph + 1].pos.x, 24.0);
+    }
+
+    /// A hanging indent is often the width of some text (e.g. a list marker),
+    /// which is rarely a whole number of pixels.
+    #[test]
+    fn wrap_indent_keeps_wrapped_glyphs_pixel_aligned() {
+        let pixels_per_point = 2.0;
+        let mut fonts = Fonts::new(TextOptions::default(), FontDefinitions::default());
+        let mut job = LayoutJob::single_section(
+            "- one two three four five six seven".to_owned(),
+            TextFormat::simple(FontId::proportional(14.0), Color32::WHITE),
+        );
+        job.sections[0].wrap_indent = 12.25;
+        job.wrap.max_width = 100.0;
+        let galley = fonts
+            .with_pixels_per_point(pixels_per_point)
+            .layout_job(job);
+
+        assert!(3 <= galley.rows.len(), "{} rows", galley.rows.len());
+        for row in &galley.rows {
+            for glyph in &row.glyphs {
+                let x_px = (row.pos.x + glyph.pos.x) * pixels_per_point;
+                assert_eq!(
+                    x_px,
+                    x_px.round(),
+                    "{:?} is at x = {x_px} pixels",
+                    glyph.chr
+                );
+            }
+        }
     }
 
     #[test]
