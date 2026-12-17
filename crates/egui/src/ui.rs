@@ -1961,7 +1961,9 @@ impl Ui {
     ///
     /// Shortcut for `ui.label(RichText::new(text).heading())`
     pub fn heading(&mut self, text: impl Into<RichText>) -> Response {
-        Label::new(text.into().heading()).ui(self)
+        Label::new(text.into().heading())
+            .accessibility_role(crate::accesskit::Role::Heading)
+            .ui(self)
     }
 
     /// Show monospace (fixed width) text.
