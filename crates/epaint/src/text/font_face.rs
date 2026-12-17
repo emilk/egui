@@ -228,13 +228,35 @@ impl FontCell {
             return None;
         }
 
+        // A bitmap strike has one native size, often much larger than text (Noto Color
+        // Emoji is 109 px). Drawing it straight at text size makes glifo sample a small
+        // neighborhood, which aliases when the strike is reduced several times. Render
+        // it at its native size instead, then average whole source pixels below. COLR
+        // glyphs stay on their vector path at the requested size.
+        let has_colr = font_data.skrifa.color_glyphs().get(glyph_id).is_some();
+        let native_bitmap_px = if has_colr {
+            None
+        } else {
+            font_data
+                .skrifa
+                .bitmap_strikes()
+                .glyph_for_size(size, glyph_id)
+                .filter(|glyph| is_color_bitmap(&glyph.data) && glyph.ppem_x == glyph.ppem_y)
+                .map(|glyph| glyph.ppem_x)
+        };
+        // The canvas is three ems wide, so the em size must fit three times in MAX_GLYPH_SIZE.
+        let max_render_px = (crate::text::MAX_GLYPH_SIZE as f32 / 3.0).floor();
+        let render_px = native_bitmap_px
+            .map_or(font_size_px, |ppem| ppem.max(font_size_px))
+            .min(max_render_px.max(font_size_px));
+
         // We don't know the bounds of the glyph up front, so we render it onto a
         // canvas with room for one em on each side of the em box, then crop.
-        let canvas_size = (3.0 * font_size_px)
+        let canvas_size = (3.0 * render_px)
             .ceil()
             .clamp(1.0, crate::text::MAX_GLYPH_SIZE as f32) as u16;
-        let origin_x = font_size_px as f64;
-        let origin_y = 2.0 * font_size_px as f64;
+        let origin_x = render_px as f64;
+        let origin_y = 2.0 * render_px as f64;
 
         let font = peniko::FontData::new(
             peniko::Blob::new(Arc::clone(self.borrow_owner())),
@@ -247,7 +269,7 @@ impl FontCell {
         let mut resources = vello_cpu::Resources::new();
         ctx.set_paint(color::OpaqueColor::<color::Srgb>::WHITE);
         ctx.glyph_run(&mut resources, &font)
-            .font_size(font_size_px)
+            .font_size(render_px)
             .hint(false)
             .normalized_coords(&coords)
             .fill_glyphs(core::iter::once(vello_cpu::Glyph {
@@ -295,14 +317,122 @@ impl FontCell {
             })
             .collect();
 
+        let mut image = ColorImage::new([width, height], cropped);
+        let mut offset_px = vec2(
+            min[0] as f32 - origin_x as f32,
+            min[1] as f32 - origin_y as f32,
+        );
+        if render_px > font_size_px {
+            let scale = font_size_px / render_px;
+            image = downscale_color_image(&image, scale);
+            offset_px *= scale;
+        }
+
         Some(GlyphBitmap {
-            image: ColorImage::new([width, height], cropped),
-            offset_px: vec2(
-                min[0] as f32 - origin_x as f32,
-                min[1] as f32 - origin_y as f32,
-            ),
+            image,
+            offset_px,
             is_color: true,
         })
+    }
+}
+
+/// Resample a color image down to `scale` of its size with a Catmull-Rom cubic.
+///
+/// The filter is stretched by the downscale factor, so it averages every source pixel
+/// under each destination pixel like a box filter, but keeps edges much sharper. A 109 px
+/// emoji strike reduced to text size therefore stays crisp instead of aliasing or blurring.
+#[cfg(feature = "color_fonts")]
+fn downscale_color_image(image: &ColorImage, scale: f32) -> ColorImage {
+    let [src_w, src_h] = image.resolution();
+    let dst_w = ((src_w as f32 * scale).round() as usize).clamp(1, src_w);
+    let dst_h = ((src_h as f32 * scale).round() as usize).clamp(1, src_h);
+    let x_weights = cubic_weights(src_w, dst_w);
+    let y_weights = cubic_weights(src_h, dst_h);
+
+    // Horizontal pass: dst_w × src_h intermediate rows.
+    let mut rows = vec![[0.0f64; 4]; dst_w * src_h];
+    for y in 0..src_h {
+        for (x, weights) in x_weights.iter().enumerate() {
+            let mut sum = [0.0f64; 4];
+            for &(sx, w) in weights {
+                let c = image.pixels()[y * src_w + sx];
+                sum[0] += c.r() as f64 * w;
+                sum[1] += c.g() as f64 * w;
+                sum[2] += c.b() as f64 * w;
+                sum[3] += c.a() as f64 * w;
+            }
+            rows[y * dst_w + x] = sum;
+        }
+    }
+
+    // Vertical pass.
+    let mut pixels = Vec::with_capacity(dst_w * dst_h);
+    for weights in &y_weights {
+        for x in 0..dst_w {
+            let mut sum = [0.0f64; 4];
+            for &(sy, w) in weights {
+                let row = rows[sy * dst_w + x];
+                for (channel, value) in core::iter::zip(sum.iter_mut(), row) {
+                    *channel += value * w;
+                }
+            }
+            // The epsilon keeps a value that should be an integer
+            // (e.g. 127.0 after averaging 0 and 255) from flooring to 126.
+            let channel = |value: f64, max: f64| ((value + 1e-6).clamp(0.0, max)) as u8;
+            let alpha = channel(sum[3], 255.0);
+            // Catmull-Rom has negative lobes, so clamp RGB to the output alpha to keep
+            // the color premultiplied.
+            let rgb = |value: f64| channel(value, alpha as f64);
+            pixels.push(Color32::from_rgba_premultiplied(
+                rgb(sum[0]),
+                rgb(sum[1]),
+                rgb(sum[2]),
+                alpha,
+            ));
+        }
+    }
+    ColorImage::new([dst_w, dst_h], pixels)
+}
+
+/// Catmull-Rom cubic weights for one axis, with edge pixels extended.
+#[cfg(feature = "color_fonts")]
+fn cubic_weights(src_len: usize, dst_len: usize) -> Vec<Vec<(usize, f64)>> {
+    let scale = src_len as f64 / dst_len as f64;
+    let radius = 2.0 * scale;
+    (0..dst_len)
+        .map(|destination| {
+            let center = (destination as f64 + 0.5) * scale - 0.5;
+            let first = (center - radius).ceil() as isize;
+            let last = (center + radius).floor() as isize;
+            let mut weights = Vec::new();
+            let mut total = 0.0;
+            for source in first..=last {
+                let weight = catmull_rom((source as f64 - center) / scale);
+                if weight == 0.0 {
+                    continue;
+                }
+                let source = source.clamp(0, src_len as isize - 1) as usize;
+                weights.push((source, weight));
+                total += weight;
+            }
+            for (_, weight) in &mut weights {
+                *weight /= total;
+            }
+            weights
+        })
+        .collect()
+}
+
+/// The Catmull-Rom cubic kernel, `B = 0`, `C = 0.5`.
+#[cfg(feature = "color_fonts")]
+fn catmull_rom(x: f64) -> f64 {
+    let x = x.abs();
+    if x < 1.0 {
+        1.5 * x * x * x - 2.5 * x * x + 1.0
+    } else if x < 2.0 {
+        -0.5 * x * x * x + 2.5 * x * x - 4.0 * x + 2.0
+    } else {
+        0.0
     }
 }
 
@@ -758,6 +888,81 @@ mod tests {
     use skrifa::instance::{LocationRef, NormalizedCoord};
 
     use super::same_location;
+
+    #[cfg(feature = "color_fonts")]
+    use {super::downscale_color_image, crate::ColorImage, ecolor::Color32};
+
+    #[cfg(feature = "color_fonts")]
+    #[test]
+    fn downscaling_a_color_image_averages_all_source_pixels() {
+        let image = ColorImage::new(
+            [2, 2],
+            vec![
+                Color32::from_rgba_premultiplied(255, 0, 0, 255),
+                Color32::from_rgba_premultiplied(0, 255, 0, 255),
+                Color32::from_rgba_premultiplied(0, 0, 255, 255),
+                Color32::from_rgba_premultiplied(255, 255, 255, 255),
+            ],
+        );
+
+        let scaled = downscale_color_image(&image, 0.5);
+
+        assert_eq!(scaled.resolution(), [1, 1]);
+        assert_eq!(
+            scaled.pixels()[0],
+            Color32::from_rgba_premultiplied(127, 127, 127, 255)
+        );
+    }
+
+    #[cfg(feature = "color_fonts")]
+    #[test]
+    fn downscaling_keeps_edges_sharper_than_a_box_filter() {
+        let image = ColorImage::new(
+            [3, 1],
+            vec![
+                Color32::from_rgba_premultiplied(0, 0, 0, 255),
+                Color32::from_rgba_premultiplied(255, 255, 255, 255),
+                Color32::from_rgba_premultiplied(0, 0, 0, 255),
+            ],
+        );
+
+        let scaled = downscale_color_image(&image, 2.0 / 3.0);
+
+        assert_eq!(scaled.resolution(), [2, 1]);
+        // A box filter would give 85 here; the cubic keeps the bright center pixel.
+        assert_eq!(
+            scaled.pixels(),
+            [
+                Color32::from_rgba_premultiplied(95, 95, 95, 255),
+                Color32::from_rgba_premultiplied(95, 95, 95, 255)
+            ]
+        );
+    }
+
+    #[cfg(feature = "color_fonts")]
+    #[test]
+    fn downscaling_keeps_premultiplied_colors_valid() {
+        let image = ColorImage::new(
+            [3, 1],
+            vec![
+                Color32::from_rgba_premultiplied(128, 128, 128, 128),
+                Color32::from_rgba_premultiplied(128, 128, 128, 128),
+                Color32::from_rgba_premultiplied(0, 0, 0, 255),
+            ],
+        );
+
+        let scaled = downscale_color_image(&image, 2.0 / 3.0);
+
+        assert_eq!(scaled.resolution(), [2, 1]);
+        // The cubic can overshoot the alpha; RGB stays premultiplied.
+        assert_eq!(
+            scaled.pixels(),
+            [
+                Color32::from_rgba_premultiplied(122, 122, 122, 122),
+                Color32::from_rgba_premultiplied(42, 42, 42, 213)
+            ]
+        );
+    }
 
     #[test]
     fn default_location_with_and_without_coordinates_is_the_same() {
