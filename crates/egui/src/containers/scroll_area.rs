@@ -1174,7 +1174,7 @@ impl Prepared {
             scroll_bar_visibility,
             scroll_bar_rect,
             content_ui,
-            viewport: _,
+            viewport,
             scroll_source,
             wheel_scroll_multiplier,
             stick_to_end,
@@ -1189,6 +1189,11 @@ impl Prepared {
         let content_size = content_ui.min_size();
 
         let mut had_explicit_scroll_adjustment = Vec2b::FALSE;
+
+        // The content was laid out with this offset. Dragging, kinetic scrolling and the scroll
+        // animation in `begin` can move `state.offset` after that, so rects in the content are
+        // relative to this offset, not to `state.offset`.
+        let layout_offset = viewport.min.to_vec2();
 
         for d in 0..2 {
             // We always take both scroll targets regardless of which scroll axes are enabled. This
@@ -1234,9 +1239,12 @@ impl Prepared {
 
                         offset + spacing - state.offset[d]
                     } else if start < clip_start && end < clip_end {
-                        -(clip_start - start + spacing).min(clip_end - end - spacing)
+                        layout_offset[d]
+                            - state.offset[d]
+                            - (clip_start - start + spacing).min(clip_end - end - spacing)
                     } else if end > clip_end && start > clip_start {
-                        (end - clip_end + spacing).min(start - clip_start - spacing)
+                        layout_offset[d] - state.offset[d]
+                            + (end - clip_end + spacing).min(start - clip_start - spacing)
                     } else {
                         // Ui is already in view, no need to adjust scroll.
                         0.0
@@ -1798,6 +1806,7 @@ fn paint_fade_areas_impl(ui: &Ui, inner_rect: Rect, content_size: Vec2, offset: 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Align, RawInput};
 
     #[test]
     fn clamped_offset() {
@@ -1808,5 +1817,56 @@ mod tests {
         };
         assert_eq!(state.clamped_offset(), Vec2::new(0.0, 100.0));
         assert_eq!(state.overscroll(), Vec2::new(-10.0, 50.0));
+    }
+
+    /// Frame 0: animated scroll to row 250 with `Align::Min`.
+    /// Frame `second_at`: scroll to row 0 with `second_align`.
+    /// Returns the vertical offset once both animations have finished.
+    fn offset_after_two_scroll_targets(second_at: usize, second_align: Option<Align>) -> f32 {
+        let ctx = Context::default();
+        let mut offset = f32::NAN;
+        for frame in 0..60 {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0))),
+                time: Some(frame as f64 / 60.0),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                let output = ScrollArea::vertical().animated(true).show(ui, |ui| {
+                    for row in 0..300 {
+                        let response = ui.label(format!("row {row}"));
+                        if frame == 0 && row == 250 {
+                            response.scroll_to_me(Some(Align::Min));
+                        }
+                        if frame == second_at && row == 0 {
+                            response.scroll_to_me(second_align);
+                        }
+                    }
+                });
+                offset = output.state.clamped_offset().y;
+            });
+            output.textures_delta.clear(); // No renderer to hand them to.
+        }
+        offset
+    }
+
+    #[test]
+    fn scroll_target_during_animation() {
+        // Row 0 is already in the content at the top, so every case must end at offset 0.
+        assert_eq!(
+            offset_after_two_scroll_targets(30, None),
+            0.0,
+            "None, after the animation"
+        );
+        assert_eq!(
+            offset_after_two_scroll_targets(5, Some(Align::Min)),
+            0.0,
+            "Align::Min, during it"
+        );
+        assert_eq!(
+            offset_after_two_scroll_targets(5, None),
+            0.0,
+            "None, during it"
+        );
     }
 }
