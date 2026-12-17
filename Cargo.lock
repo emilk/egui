@@ -1377,6 +1377,8 @@ dependencies = [
  "rand 0.10.4",
  "serde",
  "unicode_names2",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
