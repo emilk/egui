@@ -626,6 +626,14 @@ impl Panel {
                 } else {
                     expanded_panel.outer_size(ui)
                 };
+                // A panel never renders larger than the space left in the
+                // parent, so the slide has to interpolate toward that size.
+                // Using the unclamped size makes the visible size undershoot
+                // the collapsed panel at the start of the animation.
+                let available_size = ui
+                    .available_rect_before_wrap()
+                    .size_along(expanded_panel.side.axis());
+                let expanded_size = expanded_size.at_most(available_size);
                 let visible_size = lerp(collapse_threshold..=expanded_size, how_expanded);
                 let slide_fraction = if 0.0 < expanded_size {
                     visible_size / expanded_size
