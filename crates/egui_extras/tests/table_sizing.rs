@@ -250,3 +250,38 @@ fn double_clicking_column_separator_auto_sizes_column() {
         }
     }
 }
+
+/// A column must never be wider than its `at_most`,
+/// and the space it gives up goes to the remainder columns.
+#[test]
+fn absolute_column_respects_at_most() {
+    let ctx = Context::default();
+    let mut widths = [0.0; 2];
+    let mut margin_x = 0.0;
+    let mut available = 0.0;
+    let output = ctx.run_ui(Default::default(), |ui| {
+        available = ui.available_width();
+        margin_x = ui.visuals().table.cell_margin.sum().x;
+        TableBuilder::new(ui)
+            .column(Column::remainder())
+            .column(Column::initial(300.0).at_most(100.0))
+            .vscroll(false)
+            .body(|mut body| {
+                body.row(20.0, |mut row| {
+                    row.col(|ui| widths[0] = ui.max_rect().width());
+                    row.col(|ui| widths[1] = ui.max_rect().width());
+                });
+            });
+    });
+    output.drop_without_applying_deltas();
+
+    assert_eq!(
+        widths[1], 100.0,
+        "the column must not be wider than its at_most"
+    );
+    let used = widths[0] + widths[1] + 2.0 * margin_x;
+    assert!(
+        (used - available).abs() < 1.0,
+        "the remainder column should take the space the capped column gave up: {used} used of {available} available"
+    );
+}
