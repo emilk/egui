@@ -7,6 +7,8 @@ use egui::load::SizedTexture;
 use egui::{Button, Id, RichText, TextureId, Ui, UiBuilder, Vec2};
 use egui_demo_lib::LOREM_IPSUM_LONG;
 use rand::RngExt as _;
+#[cfg(target_arch = "wasm32")]
+use rand::SeedableRng as _;
 
 #[cfg(not(target_arch = "wasm32"))]
 #[global_allocator]
@@ -212,7 +214,10 @@ pub fn criterion_benchmark(c: &mut Criterion) {
                 string.push('\n');
             }
 
+            #[cfg(not(target_arch = "wasm32"))]
             let mut rng = rand::rng();
+            #[cfg(target_arch = "wasm32")]
+            let mut rng = rand::rngs::StdRng::seed_from_u64(0);
             b.iter(|| {
                 fonts.begin_pass(
                     egui::epaint::TextOptions::default(),

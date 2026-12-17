@@ -63,6 +63,7 @@ rand.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 mimalloc.workspace = true # for benchmarks
+rand = { workspace = true, features = ["thread_rng"] }
 
 [[bench]]
 name = "benchmark"
