@@ -1163,13 +1163,14 @@ impl State {
                 }
             }
 
-            self.egui_input.events.push(egui::Event::Key {
-                key: active_key,
-                physical_key,
-                pressed,
-                repeat: false, // egui will fill this in for us!
-                modifiers: self.modifiers,
-            });
+            self.egui_input
+                .events
+                .push(egui::Event::Key(egui::KeyEvent {
+                    key: egui::FullKey::new(active_key, physical_key),
+                    pressed,
+                    repeat: false, // egui will fill this in for us!
+                    modifiers: self.modifiers,
+                }));
         }
 
         if let Some(text) = text

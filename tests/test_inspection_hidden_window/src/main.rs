@@ -133,12 +133,13 @@ fn run_inspector(tx: &mpsc::Sender<Entry>) -> ! {
 
 /// The `M` keypress that the app turns into a minimize.
 fn press_m() -> Request {
-    let key = |pressed| egui::Event::Key {
-        key: egui::Key::M,
-        physical_key: None,
-        pressed,
-        repeat: false,
-        modifiers: egui::Modifiers::NONE,
+    let key = |pressed| {
+        egui::Event::Key(egui::KeyEvent {
+            key: egui::Key::M.into(),
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        })
     };
     Request::ApplyEvents {
         events: vec![key(true), key(false)],

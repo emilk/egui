@@ -1324,12 +1324,12 @@ fn events(
                     None
                 }
             }
-            Event::Key {
-                key: Key::Tab,
+            Event::Key(crate::KeyEvent {
+                key,
                 pressed: true,
                 modifiers,
                 ..
-            } if multiline => {
+            }) if *key == Key::Tab && multiline => {
                 let mut ccursor = text.delete_selected(&cursor_range);
                 if modifiers.shift {
                     // TODO(emilk): support removing indentation over a selection?
@@ -1339,12 +1339,12 @@ fn events(
                 }
                 Some(CursorMutation::Selection(CCursorRange::one(ccursor)))
             }
-            Event::Key {
+            Event::Key(crate::KeyEvent {
                 key,
                 pressed: true,
                 modifiers,
                 ..
-            } if return_key.is_some_and(|return_key| {
+            }) if return_key.is_some_and(|return_key| {
                 *key == return_key.logical_key && modifiers.matches_logically(return_key.modifiers)
             }) =>
             {
@@ -1359,12 +1359,12 @@ fn events(
                 }
             }
 
-            Event::Key {
+            Event::Key(crate::KeyEvent {
                 key,
                 pressed: true,
                 modifiers,
                 ..
-            } if (modifiers.matches_logically(Modifiers::COMMAND) && *key == Key::Y)
+            }) if (modifiers.matches_logically(Modifiers::COMMAND) && *key == Key::Y)
                 || (modifiers.matches_logically(Modifiers::SHIFT | Modifiers::COMMAND)
                     && *key == Key::Z) =>
             {
@@ -1380,12 +1380,12 @@ fn events(
                 }
             }
 
-            Event::Key {
-                key: Key::Z,
+            Event::Key(crate::KeyEvent {
+                key,
                 pressed: true,
                 modifiers,
                 ..
-            } if modifiers.matches_logically(Modifiers::COMMAND) => {
+            }) if *key == Key::Z && modifiers.matches_logically(Modifiers::COMMAND) => {
                 if let Some((undo_ccursor_range, undo_txt)) = state
                     .undoer
                     .lock()
@@ -1398,13 +1398,20 @@ fn events(
                 }
             }
 
-            Event::Key {
+            Event::Key(crate::KeyEvent {
                 modifiers,
                 key,
                 pressed: true,
                 ..
-            } => check_for_mutating_key_press(os, &cursor_range, text, galley, modifiers, *key)
-                .map(CursorMutation::Selection),
+            }) => check_for_mutating_key_press(
+                os,
+                &cursor_range,
+                text,
+                galley,
+                modifiers,
+                key.logical,
+            )
+            .map(CursorMutation::Selection),
             Event::Ime(ime_event) if owns_ime_events => {
                 /// Both `ImeEvent::Preedit("")` and `ImeEvent::Commit("")`
                 /// might be emitted from different integrations to signify that
