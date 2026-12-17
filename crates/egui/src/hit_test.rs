@@ -50,12 +50,6 @@ pub fn hit_test(
 
     let search_radius_sq = search_radius * search_radius;
 
-    // Transform the position into the local coordinate space of each layer:
-    let pos_in_layers: HashMap<LayerId, Pos2> = layer_to_global
-        .iter()
-        .map(|(layer_id, to_global)| (*layer_id, to_global.inverse() * pos))
-        .collect();
-
     let mut closest_dist_sq = f32::INFINITY;
     let mut closest_hit = None;
 
@@ -69,9 +63,14 @@ pub fn hit_test(
                 return false;
             }
 
-            let pos_in_layer = pos_in_layers.get(&w.layer_id).copied().unwrap_or(pos);
-            // TODO(emilk): we should probably do the distance testing in global space instead
-            let dist_sq = w.interact_rect.distance_sq_to_pos(pos_in_layer);
+            // Do the distance testing in global space, so that `search_radius`
+            // means the same thing on layers with a transform:
+            let interact_rect = layer_to_global
+                .get(&w.layer_id)
+                .map_or(w.interact_rect, |to_global| {
+                    to_global.mul_rect(w.interact_rect)
+                });
+            let dist_sq = interact_rect.distance_sq_to_pos(pos);
 
             // In tie, pick last = topmost.
             if dist_sq <= closest_dist_sq {
@@ -549,5 +548,35 @@ mod tests {
         let hits = hit_test_on_close(&widgets, pos2(65.0, 50.0));
         assert_eq!(hits.click.unwrap().id, Id::unique("fg-right-label"));
         assert_eq!(hits.drag.unwrap().id, Id::unique("fg-right-label"));
+    }
+
+    #[test]
+    fn search_radius_is_in_global_space_on_scaled_layers() {
+        use crate::Order;
+        use emath::TSTransform;
+
+        let layer = LayerId::new(Order::Background, Id::unique("scaled-layer"));
+
+        let mut widgets = WidgetRects::default();
+        let mut widget = wr(
+            Id::unique("button"),
+            Sense::click(),
+            Rect::from_min_size(pos2(0.0, 0.0), vec2(10.0, 10.0)),
+        );
+        widget.layer_id = layer;
+        widgets.insert(layer, widget, Default::default());
+
+        // The layer is scaled up 2x, so the widget covers (0,0)-(20,20) in global space:
+        let to_global = TSTransform::new(vec2(0.0, 0.0), 2.0);
+        let layer_to_global = HashMap::from_iter([(layer, to_global)]);
+
+        // 4 points to the right of the widget in global space: within the search radius.
+        let hits = hit_test(&widgets, &[layer], &layer_to_global, pos2(24.0, 5.0), 5.0);
+        assert_eq!(hits.close.len(), 1);
+
+        // 8 points away in global space: outside the search radius,
+        // even though it is only 4 points away in the layer coordinates.
+        let hits = hit_test(&widgets, &[layer], &layer_to_global, pos2(28.0, 5.0), 5.0);
+        assert!(hits.close.is_empty(), "{:?}", hits.close);
     }
 }
