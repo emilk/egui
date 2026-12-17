@@ -1129,3 +1129,60 @@ pub fn scene_with_zero_rect_and_unbounded_zoom_should_not_produce_nan() {
         "scene_rect: {scene_rect:?}"
     );
 }
+
+/// Hiding the inactive frame must not change a selectable button's layout.
+///
+/// Regression test for <https://github.com/emilk/egui/issues/8125>.
+#[test]
+pub fn selectable_button_should_not_shift_when_its_inactive_frame_is_hidden() {
+    const LABEL: &str = "Selectable";
+    const SIBLING: &str = "Following widget";
+
+    fn text_position(harness: &Harness<'_>, label: &str) -> Pos2 {
+        harness
+            .output()
+            .shapes
+            .iter()
+            .find_map(|clipped| {
+                let egui::epaint::Shape::Text(text_shape) = &clipped.shape else {
+                    return None;
+                };
+                (text_shape.galley.text() == label).then_some(text_shape.pos)
+            })
+            .expect("the selectable button text should be painted")
+    }
+
+    let mut harness = Harness::builder()
+        .with_size(Vec2::new(240.0, 100.0))
+        .build_ui(|ui| {
+            ui.style_mut().animation_time = 0.0;
+            ui.style_mut().visuals.widgets.inactive.bg_stroke =
+                Stroke::new(2.0, egui::Color32::GRAY);
+            ui.add(Button::selectable(false, LABEL));
+            ui.label(SIBLING);
+        });
+    harness.run();
+
+    let inactive_button_rect = harness.get_by_label(LABEL).rect();
+    let inactive_sibling_rect = harness.get_by_label(SIBLING).rect();
+    let inactive_text_position = text_position(&harness, LABEL);
+
+    harness.get_by_label(LABEL).hover();
+    harness.run();
+
+    assert_eq!(
+        harness.get_by_label(LABEL).rect(),
+        inactive_button_rect,
+        "hovering should not change the button rectangle"
+    );
+    assert_eq!(
+        harness.get_by_label(SIBLING).rect(),
+        inactive_sibling_rect,
+        "hovering should not move the following widget"
+    );
+    assert_eq!(
+        text_position(&harness, LABEL),
+        inactive_text_position,
+        "hovering should not move the button text"
+    );
+}
