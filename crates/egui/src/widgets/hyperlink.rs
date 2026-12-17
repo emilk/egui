@@ -42,30 +42,30 @@ impl Widget for Link {
         let (galley_pos, galley, response) = label.layout_in_ui(ui);
         response.widget_info(|| WidgetInfo::labeled(Role::Link, ui.is_enabled(), galley.text()));
 
-        if ui.is_rect_visible(response.rect) {
-            let color = ui.visuals().hyperlink_color;
-            let visuals = ui.style().interact(&response);
+        let color = ui.visuals().hyperlink_color;
+        let visuals = ui.style().interact(&response);
 
-            let underline = if response.hovered() || response.has_focus() {
-                Stroke::new(visuals.fg_stroke.width, color)
-            } else {
-                Stroke::NONE
-            };
+        let underline = if response.hovered() || response.has_focus() {
+            Stroke::new(visuals.fg_stroke.width, color)
+        } else {
+            Stroke::NONE
+        };
 
-            let selectable = ui.style().interaction.selectable_labels;
-            if selectable {
-                LabelSelectionState::label_text_selection(
-                    ui, &response, galley_pos, galley, color, underline,
-                );
-            } else {
-                ui.painter().add(
-                    epaint::TextShape::new(galley_pos, galley, color).with_underline(underline),
-                );
-            }
+        let selectable = ui.style().interaction.selectable_labels;
+        if selectable {
+            // Always route through the selection plugin, even when the link is
+            // scrolled out of view: that is what keeps a selection spanning it
+            // alive. `label_text_selection` skips the painting when it isn't visible.
+            LabelSelectionState::label_text_selection(
+                ui, &response, galley_pos, galley, color, underline,
+            );
+        } else if ui.is_rect_visible(response.rect) {
+            ui.painter()
+                .add(epaint::TextShape::new(galley_pos, galley, color).with_underline(underline));
+        }
 
-            if response.hovered() {
-                ui.set_cursor_icon(CursorIcon::PointingHand);
-            }
+        if response.hovered() {
+            ui.set_cursor_icon(CursorIcon::PointingHand);
         }
 
         response

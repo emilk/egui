@@ -280,46 +280,48 @@ impl Widget for Label {
         let (galley_pos, galley, mut response) = self.layout_in_ui(ui);
         response.widget_info(|| WidgetInfo::labeled(Role::Label, ui.is_enabled(), galley.text()));
 
-        if ui.is_rect_visible(response.rect) {
-            if show_tooltip_when_elided && galley.elided {
-                // Keep the sections and text, but reset everything else (especially wrapping):
-                let job = crate::text::LayoutJob {
-                    sections: galley.job.sections.clone(),
-                    text: galley.job.text.clone(),
-                    ..crate::text::LayoutJob::default()
-                };
-                // Show the full (non-elided) text on hover:
-                response = response.on_hover_text(job);
-            }
-
-            let response_color = if interactive {
-                ui.style().interact(&response).text_color()
-            } else {
-                ui.style().visuals.text_color()
+        if ui.is_rect_visible(response.rect) && show_tooltip_when_elided && galley.elided {
+            // Keep the sections and text, but reset everything else (especially wrapping):
+            let job = crate::text::LayoutJob {
+                sections: galley.job.sections.clone(),
+                text: galley.job.text.clone(),
+                ..crate::text::LayoutJob::default()
             };
+            // Show the full (non-elided) text on hover:
+            response = response.on_hover_text(job);
+        }
 
-            let underline = if response.has_focus() || response.highlighted() {
-                Stroke::new(1.0, response_color)
-            } else {
-                Stroke::NONE
-            };
+        let response_color = if interactive {
+            ui.style().interact(&response).text_color()
+        } else {
+            ui.style().visuals.text_color()
+        };
 
-            let selectable = selectable.unwrap_or_else(|| ui.style().interaction.selectable_labels);
-            if selectable {
-                LabelSelectionState::label_text_selection(
-                    ui,
-                    &response,
-                    galley_pos,
-                    galley,
-                    response_color,
-                    underline,
-                );
-            } else {
-                ui.painter().add(
-                    epaint::TextShape::new(galley_pos, galley, response_color)
-                        .with_underline(underline),
-                );
-            }
+        let underline = if response.has_focus() || response.highlighted() {
+            Stroke::new(1.0, response_color)
+        } else {
+            Stroke::NONE
+        };
+
+        let selectable = selectable.unwrap_or_else(|| ui.style().interaction.selectable_labels);
+        if selectable {
+            // Always route through the selection plugin, even when the label is
+            // scrolled out of view: that is what keeps a selection spanning this
+            // label alive. `label_text_selection` skips the painting when the
+            // label isn't visible.
+            LabelSelectionState::label_text_selection(
+                ui,
+                &response,
+                galley_pos,
+                galley,
+                response_color,
+                underline,
+            );
+        } else if ui.is_rect_visible(response.rect) {
+            ui.painter().add(
+                epaint::TextShape::new(galley_pos, galley, response_color)
+                    .with_underline(underline),
+            );
         }
 
         response
