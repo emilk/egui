@@ -1129,3 +1129,61 @@ pub fn scene_with_zero_rect_and_unbounded_zoom_should_not_produce_nan() {
         "scene_rect: {scene_rect:?}"
     );
 }
+
+/// Regression test for <https://github.com/emilk/egui/issues/7544>.
+#[test]
+fn scroll_area_only_drag_scrolls_with_primary_or_secondary_buttons() {
+    use egui::{Event, PointerButton, ScrollArea, scroll_area::ScrollSource};
+
+    for (button, should_scroll) in [
+        (PointerButton::Primary, true),
+        (PointerButton::Secondary, true),
+        (PointerButton::Middle, false),
+        (PointerButton::Extra1, false),
+        (PointerButton::Extra2, false),
+    ] {
+        let mut harness = Harness::builder()
+            .with_size(Vec2::splat(100.0))
+            .build_ui_state(
+                |ui, offset| {
+                    let output = ScrollArea::vertical()
+                        .scroll_source(ScrollSource::DRAG)
+                        .show(ui, |ui| {
+                            ui.allocate_space(Vec2::new(80.0, 300.0));
+                        });
+                    *offset = output.state.clamped_offset().y;
+                },
+                0.0,
+            );
+        harness.step();
+
+        let start = Pos2::new(50.0, 75.0);
+        harness.hover_at(start);
+        harness.step();
+        harness.event(Event::PointerButton {
+            pos: start,
+            button,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        });
+        harness.step();
+        let end = Pos2::new(50.0, 25.0);
+        harness.hover_at(end);
+        harness.step();
+        harness.event(Event::PointerButton {
+            pos: end,
+            button,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        });
+        harness.step();
+        harness.step();
+
+        assert_eq!(
+            *harness.state() > 0.0,
+            should_scroll,
+            "Unexpected scroll offset after dragging with {button:?}: {}",
+            harness.state()
+        );
+    }
+}

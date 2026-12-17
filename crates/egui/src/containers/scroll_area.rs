@@ -9,8 +9,9 @@ use epaint::{Color32, Direction, Margin, Shape};
 
 use crate::{
     AsIdSalt, Context, CursorIcon, FadeOut, HighlightState, Id, IdSalt, MouseWheelSource,
-    NumExt as _, Pos2, Rangef, Rect, Response, Role, Sense, Ui, UiBuilder, UiKind, UiStackInfo,
-    Vec2, Vec2b, WidgetInfo, lerp, pass_state, pos2, remap, remap_clamp, style::KineticScrollStyle,
+    NumExt as _, PointerButton, Pos2, Rangef, Rect, Response, Role, Sense, Ui, UiBuilder, UiKind,
+    UiStackInfo, Vec2, Vec2b, WidgetInfo, lerp, pass_state, pos2, remap, remap_clamp,
+    style::KineticScrollStyle,
 };
 
 use super::scroll_physics::{AxisPhysics, WheelScroll, scroll_bounds};
@@ -154,6 +155,12 @@ fn has_scrolling_ancestor(ui: &Ui) -> bool {
     ui.stack()
         .iter()
         .any(|stack| stack.kind() == Some(UiKind::ScrollArea))
+}
+
+fn dragged_with_scroll_button(response: &Response) -> bool {
+    // Touches use the primary button. Other widgets, such as `Scene`,
+    // can opt into dragging with other buttons themselves.
+    response.dragged_by(PointerButton::Primary) || response.dragged_by(PointerButton::Secondary)
 }
 
 pub struct ScrollAreaOutput<R> {
@@ -940,7 +947,7 @@ impl ScrollArea {
 
             // Set the desired mouse cursors.
             if let Some(response) = &content_response_option {
-                if response.dragged()
+                if dragged_with_scroll_button(response)
                     && let Some(cursor) = on_drag_cursor
                 {
                     ui.set_cursor_icon(cursor);
@@ -958,7 +965,7 @@ impl ScrollArea {
 
         if background_drag_response
             .as_ref()
-            .is_some_and(|response| response.dragged())
+            .is_some_and(dragged_with_scroll_button)
         {
             let pointer_delta = ui.input(|input| input.pointer.delta());
             for d in 0..2 {
@@ -973,10 +980,13 @@ impl ScrollArea {
             }
         } else {
             // Apply the cursor velocity to the scroll area when the user releases the drag.
-            if background_drag_response
-                .as_ref()
-                .is_some_and(|response| response.drag_stopped())
-            {
+            if background_drag_response.as_ref().is_some_and(|response| {
+                response.drag_stopped()
+                    && ui.input(|input| {
+                        input.pointer.button_released(PointerButton::Primary)
+                            || input.pointer.button_released(PointerButton::Secondary)
+                    })
+            }) {
                 // Offset has an inverted coordinate system compared to the pointer:
                 state.vel =
                     -(direction_enabled.to_vec2() * ui.input(|input| input.pointer.velocity()));
@@ -1317,7 +1327,7 @@ impl Prepared {
         // Drag-to-scroll?
         let is_dragging_background = background_drag_response
             .as_ref()
-            .is_some_and(|r| r.dragged());
+            .is_some_and(dragged_with_scroll_button);
 
         let is_hovering_outer_rect = ui.rect_contains_pointer(outer_rect)
             && ui.ctx().dragged_id().is_none()
