@@ -903,6 +903,13 @@ pub struct Row {
     /// One for each `char`.
     pub glyphs: Vec<Glyph>,
 
+    /// Glyphs the shaper made beyond one per `char`, painted with the glyph
+    /// they belong to but never counted as characters.
+    ///
+    /// Only used during layout, then emptied: the mesh holds them after that.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub(crate) extra_glyphs: Vec<ExtraGlyph>,
+
     /// Logical size based on font heights etc.
     /// Includes leading and trailing whitespace.
     pub size: Vec2,
@@ -994,6 +1001,24 @@ pub struct Glyph {
     pub first_vertex: u32,
 }
 
+/// A glyph of a shaped cluster that has more glyphs than characters, such as
+/// the two halves of Bengali "ো" drawn on either side of its consonant.
+///
+/// [`Row::glyphs`] keeps one glyph per character, which every cursor and
+/// selection computation counts on, so these are painted right after the
+/// glyph that starts their cluster, and nothing else ever sees them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Deserialize, serde::Serialize))]
+pub(crate) struct ExtraGlyph {
+    /// Index in [`Row::glyphs`] of the glyph this one is painted with.
+    pub owner: u32,
+
+    /// Where it is in the font texture, with an offset from the owner's
+    /// position rather than its own, so it follows the owner wherever layout
+    /// moves it.
+    pub uv_rect: UvRect,
+}
+
 impl Glyph {
     #[inline]
     pub fn size(&self) -> Vec2 {
@@ -1039,9 +1064,13 @@ impl Row {
 
     /// Closest char at the desired x coordinate in row-relative coordinates.
     /// Returns something in the range `[0, char_count_excluding_newline()]`.
+    ///
+    /// Never inside a cluster: the zero-width stand-ins for a ligature's or a
+    /// multi-glyph cluster's other characters are skipped.
     pub fn char_at(&self, desired_x: f32) -> CharIndex {
         for (i, glyph) in self.glyphs.iter().enumerate() {
-            if desired_x < glyph.logical_rect().center().x {
+            let continues = 0 < i && glyph.advance_width == 0.0 && glyph.uv_rect.is_nothing();
+            if !continues && desired_x < glyph.logical_rect().center().x {
                 return CharIndex(i);
             }
         }
