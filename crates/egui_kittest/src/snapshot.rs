@@ -599,7 +599,10 @@ fn try_image_snapshot_options_impl(
         return Ok(()); // Difference below threshold
     };
 
-    let below_threshold = num_wrong_pixels as i64 <= *max_failed_pixels as i64;
+    // `num_wrong_pixels` is a non-negative count, so compare it in `usize`.
+    // Casting both sides to `i64` wraps for `max_failed_pixels > i64::MAX`,
+    // making e.g. `usize::MAX` (no limit) reject every difference.
+    let below_threshold = num_wrong_pixels as usize <= *max_failed_pixels;
 
     if !below_threshold {
         diff_image
@@ -1083,6 +1086,45 @@ The SnapshotResult was constructed at {}
                     self.location
                 );
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{Rgba, RgbaImage};
+
+    /// Save a snapshot and return an image that differs from it by one pixel.
+    fn one_pixel_diff(dir: &Path) -> RgbaImage {
+        let previous = RgbaImage::from_pixel(4, 4, Rgba([255, 255, 255, 255]));
+        let mut new = previous.clone();
+        new.put_pixel(1, 1, Rgba([250, 250, 250, 255]));
+        previous.save(dir.join("snapshot.png")).unwrap();
+        new
+    }
+
+    #[test]
+    fn max_failed_pixels_is_compared_over_its_whole_range() {
+        let dir = tempfile::tempdir().unwrap();
+        let new = one_pixel_diff(dir.path());
+
+        for (max_failed_pixels, should_pass) in [
+            (0, false),
+            (1, true),
+            (i64::MAX as usize, true),
+            (usize::MAX, true),
+        ] {
+            let options = SnapshotOptions::new()
+                .output_path(dir.path())
+                .threshold(0.0)
+                .max_failed_pixels(max_failed_pixels);
+            let result = try_image_snapshot_options(&new, "snapshot", &options);
+            assert_eq!(
+                result.is_ok(),
+                should_pass,
+                "max_failed_pixels = {max_failed_pixels}: {result:?}"
+            );
         }
     }
 }
