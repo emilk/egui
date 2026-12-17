@@ -1,4 +1,5 @@
 use core::cell::RefCell;
+use core::sync::atomic::{AtomicU64, Ordering};
 use std::rc::Rc;
 
 use wasm_bindgen::prelude::*;
@@ -11,6 +12,27 @@ use super::{
     text_agent::TextAgent,
 };
 
+static NEXT_RUNNER_ID: AtomicU64 = AtomicU64::new(1);
+
+thread_local! {
+    static WAKE_RUNNERS: RefCell<Vec<(u64, WebRunner)>> = const { RefCell::new(Vec::new()) };
+}
+
+pub(crate) fn wake_runner(id: u64, when: f64) {
+    let runner = WAKE_RUNNERS.with(|runners| {
+        runners
+            .borrow()
+            .iter()
+            .find(|(runner_id, _)| *runner_id == id)
+            .map(|(_, runner)| runner.clone())
+    });
+    if let Some(runner) = runner
+        && !runner.has_panicked()
+    {
+        let _ = runner.schedule_repaint(when);
+    }
+}
+
 /// This is how `eframe` runs your web application
 ///
 /// This is cheap to clone.
@@ -18,6 +40,8 @@ use super::{
 /// See [the crate level docs](crate) for an example.
 #[derive(Clone)]
 pub struct WebRunner {
+    runner_id: u64,
+
     /// Have we ever panicked?
     panic_handler: PanicHandler,
 
@@ -43,6 +67,7 @@ impl WebRunner {
         let panic_handler = PanicHandler::install();
 
         Self {
+            runner_id: NEXT_RUNNER_ID.fetch_add(1, Ordering::Relaxed),
             panic_handler,
             app_runner: Rc::new(RefCell::new(None)),
             events_to_unsubscribe: Rc::new(RefCell::new(Default::default())),
@@ -82,9 +107,21 @@ impl WebRunner {
         {
             // First set up the app runner:
             let text_agent = TextAgent::attach(self, &canvas)?;
-            let app_runner =
-                AppRunner::new(canvas.clone(), web_options, app_creator, text_agent).await?;
+            let app_runner = AppRunner::new(
+                canvas.clone(),
+                web_options,
+                app_creator,
+                text_agent,
+                self.runner_id,
+            )
+            .await?;
             self.app_runner.replace(Some(app_runner));
+            WAKE_RUNNERS.with(|runners| {
+                let mut runners = runners.borrow_mut();
+                if !runners.iter().any(|(id, _)| *id == self.runner_id) {
+                    runners.push((self.runner_id, self.clone()));
+                }
+            });
         }
 
         {
@@ -114,6 +151,10 @@ impl WebRunner {
     }
 
     fn unsubscribe_from_all_events(&self) {
+        WAKE_RUNNERS.with(|runners| {
+            runners.borrow_mut().retain(|(id, _)| *id != self.runner_id);
+        });
+
         let events_to_unsubscribe: Vec<_> =
             core::mem::take(&mut *self.events_to_unsubscribe.borrow_mut());
 
@@ -212,6 +253,9 @@ impl WebRunner {
                 // Cast the event to the expected event type
                 let event = event.unchecked_into::<E>();
                 closure(event, &mut runner_lock, &web_runner);
+                let when = runner_lock.next_wake_time();
+                drop(runner_lock);
+                let _ = web_runner.schedule_repaint(when);
             }
         }) as Box<dyn FnMut(web_sys::Event)>);
 
@@ -237,47 +281,55 @@ impl WebRunner {
         Ok(())
     }
 
-    /// Request an animation frame from the browser in which we can perform a paint.
+    /// Schedule the next paint for `when` (in [`super::now_sec`] seconds), or stay idle when
+    /// `when` is `+inf` (nothing needs repainting or auto-saving).
     ///
-    /// It is safe to call `request_animation_frame` multiple times in quick succession,
-    /// this function guarantees that only one animation frame is scheduled at a time.
-    ///
-    /// A hidden browser tab (e.g. a backgrounded tab) does not receive
-    /// `requestAnimationFrame` callbacks, which would otherwise stop our paint loop
-    /// and prevent `App::update` from running in response to `request_repaint`.
-    /// To keep running in that case, we fall back to `setTimeout`, which keeps firing
-    /// while hidden (the browser throttles it to roughly once per second).
-    pub(crate) fn request_animation_frame(&self) -> Result<(), wasm_bindgen::JsValue> {
-        if self.frame.borrow().is_some() {
-            // there is already an animation frame in flight
+    /// Uses `requestAnimationFrame` when visible and due within one frame, and `setTimeout`
+    /// for delayed repaints or while the tab is hidden.
+    pub(crate) fn schedule_repaint(&self, when: f64) -> Result<(), wasm_bindgen::JsValue> {
+        if when.is_nan() || when == f64::INFINITY {
             return Ok(());
         }
 
         let window = web_sys::window().unwrap();
+
+        if let Some(existing) = self.frame.borrow().as_ref()
+            && (matches!(existing.kind, AnimationFrameKind::AnimationFrame)
+                || when >= existing.target_time - 0.001)
+        {
+            return Ok(());
+        }
+        if let Some(existing) = self.frame.borrow_mut().take() {
+            existing.cancel(&window);
+        }
+
         let closure = Closure::once({
             let web_runner = self.clone();
             move || {
-                // We can paint now, so clear the animation frame.
-                // This drops the `closure` and allows another
-                // animation frame to be scheduled
                 let _ = web_runner.frame.take();
                 events::paint_and_schedule(&web_runner)
             }
         });
 
         let hidden = window.document().is_some_and(|document| document.hidden());
+        let delay_ms = ((when - super::now_sec()).max(0.0) * 1000.0)
+            .ceil()
+            .min(i32::MAX as f64) as i32;
 
-        let request = if hidden {
-            // The tab is hidden: `requestAnimationFrame` would not fire, so use a timer instead.
+        let request = if hidden || delay_ms > 16 {
+            let timeout = if hidden {
+                delay_ms.max(10)
+            } else {
+                delay_ms.max(1)
+            };
             let id = window.set_timeout_with_callback_and_timeout_and_arguments_0(
                 closure.as_ref().unchecked_ref(),
-                // Browsers clamp background timers to ~1s, so the exact value has little effect
-                // while hidden, but keeps us responsive right after the tab is hidden:
-                10,
+                timeout,
             )?;
             AnimationFrameRequest {
                 id,
                 kind: AnimationFrameKind::Timeout,
+                target_time: when,
                 _closure: closure,
             }
         } else {
@@ -285,6 +337,7 @@ impl WebRunner {
             AnimationFrameRequest {
                 id,
                 kind: AnimationFrameKind::AnimationFrame,
+                target_time: when,
                 _closure: closure,
             }
         };
@@ -294,17 +347,15 @@ impl WebRunner {
         Ok(())
     }
 
-    /// Cancel any in-flight frame request and schedule a fresh one.
+    /// Cancel any in-flight frame request and schedule a fresh one for `when`.
     ///
     /// Called on `visibilitychange` so we switch between `requestAnimationFrame` (visible)
-    /// and `setTimeout` (hidden) scheduling. This is necessary because an in-flight
-    /// `requestAnimationFrame` is paused while the tab is hidden, which would otherwise
-    /// stall the paint loop and stop `App::update` from running while hidden.
-    pub(crate) fn reschedule_frame(&self) -> Result<(), wasm_bindgen::JsValue> {
+    /// and `setTimeout` (hidden) scheduling.
+    pub(crate) fn reschedule_frame(&self, when: f64) -> Result<(), wasm_bindgen::JsValue> {
         if let Some(frame) = self.frame.borrow_mut().take() {
             frame.cancel(&web_sys::window().unwrap());
         }
-        self.request_animation_frame()
+        self.schedule_repaint(when)
     }
 }
 
@@ -317,6 +368,9 @@ struct AnimationFrameRequest {
 
     /// How the frame was scheduled, so we know how to cancel it.
     kind: AnimationFrameKind,
+
+    /// Target repaint time in [`super::now_sec`] seconds.
+    target_time: f64,
 
     /// The callback given to `request_animation_frame`, stored here both to prevent it
     /// from being canceled, and from having to `.forget()` it.
