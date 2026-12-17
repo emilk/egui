@@ -1594,6 +1594,22 @@ impl Prepared {
                 }
             }
 
+            // A scroll bar is a range widget: tell assistive technologies which axis it
+            // scrolls and how far along the content the view is, so the node is not an
+            // inert `ScrollBar` with no value.
+            let bar_max = max_offset[d].max(0.0);
+            let bar_value = state.offset[d].clamp(0.0, bar_max);
+            ui.ctx().accesskit_node_builder(response.id, |node| {
+                node.set_orientation(if d == 0 {
+                    accesskit::Orientation::Horizontal
+                } else {
+                    accesskit::Orientation::Vertical
+                });
+                node.set_min_numeric_value(0.0);
+                node.set_max_numeric_value(f64::from(bar_max));
+                node.set_numeric_value(f64::from(bar_value));
+            });
+
             if ui.is_rect_visible(outer_scroll_bar_rect) {
                 // Avoid frame-delay by calculating a new handle rect:
                 let handle_rect = calculate_handle_rect(d, &state.offset);
