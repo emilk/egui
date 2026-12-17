@@ -335,6 +335,9 @@ pub struct InputState {
     /// In-order events received this frame
     pub events: Vec<Event>,
 
+    // Range occupied by the navigation Tab in `events`. It becomes empty if consumed.
+    pub(crate) tab_event: Option<core::ops::Range<usize>>,
+
     /// Input state management configuration.
     ///
     /// This gets copied from `egui::Options` at the start of each frame for convenience.
@@ -365,6 +368,7 @@ impl Default for InputState {
             modifiers: Default::default(),
             keys_down: Default::default(),
             events: Default::default(),
+            tab_event: None,
             options: Default::default(),
         }
     }
@@ -500,6 +504,7 @@ impl InputState {
             modifiers,
             keys_down,
             events: new.events.clone(), // TODO(emilk): remove clone() and use raw.events
+            tab_event: None,
             raw: new,
             options,
         }
@@ -719,18 +724,28 @@ impl InputState {
     /// i.e. check for `Cmd-Shift-S` ("Save as…") before `Cmd-S` ("Save"),
     /// so that a user pressing `Cmd-Shift-S` won't trigger the wrong command!
     pub fn count_and_consume_key(&mut self, modifiers: Modifiers, logical_key: Key) -> usize {
+        self.count_and_consume_key_in_range(modifiers, logical_key, 0..self.events.len())
+    }
+
+    pub(crate) fn count_and_consume_key_in_range(
+        &mut self,
+        modifiers: Modifiers,
+        logical_key: Key,
+        range: core::ops::Range<usize>,
+    ) -> usize {
         let mut count = 0usize;
 
-        self.events.retain(|event| {
-            let is_match = matches!(
-                event,
-                Event::Key {
-                    key: ev_key,
-                    modifiers: ev_mods,
-                    pressed: true,
-                    ..
-                } if *ev_key == logical_key && ev_mods.matches_logically(modifiers)
-            );
+        self.retain_events(|index, event| {
+            let is_match = range.contains(&index)
+                && matches!(
+                    event,
+                    Event::Key {
+                        key: ev_key,
+                        modifiers: ev_mods,
+                        pressed: true,
+                        ..
+                    } if *ev_key == logical_key && ev_mods.matches_logically(modifiers)
+                );
 
             count += is_match as usize;
 
@@ -738,6 +753,33 @@ impl InputState {
         });
 
         count
+    }
+
+    fn retain_events(&mut self, mut retain: impl FnMut(usize, &Event) -> bool) {
+        let tab_event = self.tab_event.clone();
+        let mut index = 0;
+        self.events.retain(|event| {
+            let keep = retain(index, event);
+            if !keep && let (Some(original), Some(current)) = (&tab_event, &mut self.tab_event) {
+                current.start -= usize::from(index < original.start);
+                current.end -= usize::from(index < original.end);
+            }
+            index += 1;
+            keep
+        });
+    }
+
+    pub(crate) fn keyboard_event_range(&self, before_tab: bool) -> core::ops::Range<usize> {
+        match &self.tab_event {
+            Some(tab) if before_tab => 0..tab.start,
+            Some(tab) => tab.end..self.events.len(),
+            None => 0..self.events.len(),
+        }
+    }
+
+    pub(crate) fn keyboard_events(&self, before_tab: bool) -> impl Iterator<Item = &Event> {
+        let range = self.keyboard_event_range(before_tab);
+        self.events.iter().take(range.end).skip(range.start)
     }
 
     /// Check for a key press. If found, `true` is returned and the key pressed is consumed, so that this will only return `true` once.
@@ -912,7 +954,7 @@ impl InputState {
         mut consume: impl FnMut(&accesskit::ActionRequest) -> bool,
     ) {
         let accesskit_id = id.accesskit_id();
-        self.events.retain(|event| {
+        self.retain_events(|_, event| {
             if let Event::AccessKitActionRequest(request) = event
                 && request.target_node == accesskit_id
                 && request.target_tree == accesskit::TreeId::ROOT
@@ -1694,6 +1736,7 @@ impl InputState {
             modifiers,
             keys_down,
             events,
+            tab_event: _,
             options: _,
         } = self;
 

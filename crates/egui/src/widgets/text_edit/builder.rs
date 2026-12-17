@@ -626,6 +626,10 @@ impl<'t> TextEdit<'t> {
         let mut cursor_range = None;
         let mut prev_cursor_range = None;
 
+        // Text layout handles input before the widget is registered for interaction.
+        if interactive && ui.is_enabled() {
+            ui.memory_mut(|mem| mem.offer_pending_tab_focus(id, ui.layer_id()));
+        }
         let owns_ime_events = ui.memory(|mem| mem.owns_ime_events(id));
         if !owns_ime_events {
             state.cursor_purpose = TextEditCursorPurpose::Selection;
@@ -663,7 +667,7 @@ impl<'t> TextEdit<'t> {
                 text_changed = true;
             }
 
-            if interactive && ui.memory(|mem| mem.has_focus(id)) {
+            if interactive && ui.memory(|mem| mem.has_focus(id) || mem.had_focus_before_tab(id)) {
                 ui.memory_mut(|mem| mem.set_focus_lock_filter(id, event_filter));
 
                 let default_cursor_range = if cursor_at_end {
@@ -1251,7 +1255,14 @@ fn events(
 
     let mut any_change = false;
 
-    let events = ui.input(|i| i.filtered_events(&event_filter));
+    let before_tab = ui.memory(|mem| mem.had_focus_before_tab(id));
+    let events: Vec<_> = ui.input(|input| {
+        input
+            .keyboard_events(before_tab)
+            .filter(|event| event_filter.matches(event))
+            .cloned()
+            .collect()
+    });
 
     enum CursorMutation {
         Selection(CCursorRange),

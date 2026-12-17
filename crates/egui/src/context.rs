@@ -16,13 +16,13 @@ use epaint::{
 };
 
 use crate::{
-    Align2, CursorIcon, DeferredViewportUiCallback, FontDefinitions, FontProvider, GlyphRasterizer,
-    Grid, Id, ImmediateViewport, ImmediateViewportRendererCallback, Key, KeyboardShortcut, Label,
-    LayerId, Memory, MissingGlyphPolicy, ModifierNames, Modifiers, NumExt as _, Order, Painter,
-    RawInput, Response, RichText, SafeAreaInsets, ScrollArea, Sense, Style, TextStyle,
-    TextureHandle, TextureOptions, Ui, UiBuilder, ViewportBuilder, ViewportCommand, ViewportId,
-    ViewportIdMap, ViewportIdPair, ViewportIdSet, ViewportOutput, Visuals, Widget as _, WidgetRect,
-    WidgetText,
+    Align2, CursorIcon, DeferredViewportUiCallback, Event, FontDefinitions, FontProvider,
+    GlyphRasterizer, Grid, Id, ImmediateViewport, ImmediateViewportRendererCallback, Key,
+    KeyboardShortcut, Label, LayerId, Memory, MissingGlyphPolicy, ModifierNames, Modifiers,
+    NumExt as _, Order, Painter, RawInput, Response, RichText, SafeAreaInsets, ScrollArea, Sense,
+    Style, TextStyle, TextureHandle, TextureOptions, Ui, UiBuilder, ViewportBuilder,
+    ViewportCommand, ViewportId, ViewportIdMap, ViewportIdPair, ViewportIdSet, ViewportOutput,
+    Visuals, Widget as _, WidgetRect, WidgetText,
     animation_manager::AnimationManager,
     containers::{self, area::AreaState},
     data::output::PlatformOutput,
@@ -532,6 +532,7 @@ impl ContextImpl {
             pixels_per_point,
             self.memory.options.input_options,
         );
+        viewport.input.tab_event = self.memory.tab_event_index().map(|index| index..index + 1);
         let repaint_after = viewport.input.wants_repaint_after();
 
         let content_rect = viewport.input.content_rect();
@@ -1786,11 +1787,21 @@ impl Context {
 
             let input = &viewport.input;
             let memory = &mut ctx.memory;
+            let before_tab = memory.had_focus_before_tab(id);
 
             if enabled
                 && sense.senses_click()
-                && memory.has_focus(id)
-                && (input.key_pressed(Key::Space) || input.key_pressed(Key::Enter))
+                && (memory.has_focus(id) || before_tab)
+                && input.keyboard_events(before_tab).any(|event| {
+                    matches!(
+                        event,
+                        Event::Key {
+                            key: Key::Space | Key::Enter,
+                            pressed: true,
+                            ..
+                        }
+                    )
+                })
             {
                 // Space/enter works like a primary click for e.g. selected buttons
                 res.flags.set(Flags::FAKE_PRIMARY_CLICKED, true);

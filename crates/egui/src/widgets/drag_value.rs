@@ -451,10 +451,12 @@ impl Widget for DragValue<'_> {
         // it is immediately rendered in edit mode, rather than being rendered
         // in button mode for just one frame. This is important for
         // screen readers.
+        let before_tab =
+            ui.memory(|mem| mem.had_focus_before_tab(id) && mem.allows_interaction(ui.layer_id()));
         let is_kb_editing = ui.is_enabled()
             && ui.memory_mut(|mem| {
                 mem.interested_in_focus(id, ui.layer_id());
-                mem.has_focus(id)
+                mem.has_focus(id) || before_tab
             });
 
         if ui.memory_mut(|mem| mem.gained_focus(id)) {
@@ -485,8 +487,12 @@ impl Widget for DragValue<'_> {
                 // assume this behavior, so having a separate mode for incrementing
                 // and decrementing, that supports all arrow keys, would be
                 // problematic.
-                change += input.count_and_consume_key(Modifiers::NONE, Key::ArrowUp) as f64
-                    - input.count_and_consume_key(Modifiers::NONE, Key::ArrowDown) as f64;
+                let range = input.keyboard_event_range(before_tab);
+                let up = input.count_and_consume_key_in_range(Modifiers::NONE, Key::ArrowUp, range);
+                let range = input.keyboard_event_range(before_tab);
+                let down =
+                    input.count_and_consume_key_in_range(Modifiers::NONE, Key::ArrowDown, range);
+                change += up as f64 - down as f64;
             }
 
             use accesskit::Action;
@@ -529,7 +535,7 @@ impl Widget for DragValue<'_> {
 
         let text_style = ui.style().drag_value_text_style.clone();
 
-        if ui.memory(|mem| mem.lost_focus(id)) {
+        if !is_kb_editing && ui.memory(|mem| mem.lost_focus(id)) {
             // Forget the text even when the edit was cancelled: `lost_focus` holds for
             // one more frame, in which Escape is no longer pressed.
             let edit_state = ui.data_mut(|data| data.remove_temp::<EditState>(id));
@@ -600,7 +606,9 @@ impl Widget for DragValue<'_> {
                 text: value_text,
                 value: get(&mut get_set_value),
             };
-            ui.data_mut(|data| data.insert_temp(id, edit_state));
+            if !before_tab || !response.lost_focus() {
+                ui.data_mut(|data| data.insert_temp(id, edit_state));
+            }
             response
         } else {
             atoms.map_atoms(|atom| {

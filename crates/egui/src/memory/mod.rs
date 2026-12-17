@@ -527,6 +527,9 @@ pub(crate) struct Focus {
     /// Set when looking for widget with navigational keys like arrows, tab, shift+tab.
     focus_direction: FocusDirection,
 
+    /// The owner and position of a forward Tab that splits this pass's keyboard input.
+    tab_navigation: Option<(Option<Id>, usize)>,
+
     /// The top-most modal layer from the previous frame.
     top_modal_layer: Option<LayerId>,
 
@@ -591,10 +594,11 @@ impl Focus {
         let event_filter = self.focused_widget.map(|w| w.filter).unwrap_or_default();
 
         self.focus_direction = FocusDirection::None;
+        self.tab_navigation = None;
 
         let mut focus_requested_by_accesskit = None;
 
-        for event in &new_input.events {
+        for (index, event) in new_input.events.iter().enumerate() {
             if !event_filter.matches(event)
                 && let crate::Event::Key {
                     key,
@@ -620,6 +624,8 @@ impl Focus {
                 }
             {
                 self.focus_direction = cardinality;
+                self.tab_navigation =
+                    (cardinality == FocusDirection::Next).then(|| (self.focused(), index));
             }
 
             if let crate::Event::AccessKitActionRequest(accesskit::ActionRequest {
@@ -642,6 +648,7 @@ impl Focus {
                 .copied()
         });
         if let Some(id) = newly_focused {
+            self.tab_navigation = None;
             self.focused_widget = Some(FocusWidget::new(id));
             self.give_to_next = false;
             self.reset_focus();
@@ -913,6 +920,24 @@ impl Memory {
     #[inline(always)]
     pub fn has_focus(&self, id: Id) -> bool {
         self.focused() == Some(id)
+    }
+
+    pub(crate) fn tab_event_index(&self) -> Option<usize> {
+        self.focus()?.tab_navigation.map(|(_, index)| index)
+    }
+
+    pub(crate) fn had_focus_before_tab(&self, id: Id) -> bool {
+        self.focus()
+            .and_then(|focus| focus.tab_navigation)
+            .is_some_and(|(owner, _)| owner == Some(id))
+    }
+
+    pub(crate) fn offer_pending_tab_focus(&mut self, id: Id, layer_id: LayerId) {
+        if self.focus().is_some_and(|focus| {
+            focus.tab_navigation.is_some() && (focus.give_to_next || focus.focused().is_none())
+        }) {
+            self.interested_in_focus(id, layer_id);
+        }
     }
 
     /// Which widget has keyboard focus?
