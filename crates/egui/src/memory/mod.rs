@@ -1421,11 +1421,13 @@ impl Areas {
         }
     }
 
-    /// The top-most layer of the given [`Order`], ignoring sublayers.
+    /// The top-most visible layer of the given [`Order`], ignoring sublayers.
     pub fn top_layer_id(&self, order: Order) -> Option<LayerId> {
         self.order
             .iter()
-            .rfind(|layer| layer.order == order && !self.is_sublayer(layer))
+            .rfind(|layer| {
+                layer.order == order && !self.is_sublayer(layer) && self.is_visible(layer)
+            })
             .copied()
     }
 
