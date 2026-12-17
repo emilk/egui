@@ -33,6 +33,20 @@ impl FullKey {
         self.physical = Some(physical);
         self
     }
+
+    /// Whether these keys refer to the same keyboard key.
+    ///
+    /// Compares physical keys if both are known; otherwise compares logical keys.
+    /// egui uses this to pair releases with presses when the logical key changes,
+    /// for example when Shift changes a number into a symbol.
+    /// Without a physical key, such changes cannot be matched.
+    #[inline]
+    pub fn is_same_key(&self, other: &Self) -> bool {
+        match (self.physical, other.physical) {
+            (Some(a), Some(b)) => a == b,
+            _ => self.logical == other.logical,
+        }
+    }
 }
 
 impl PartialEq<Key> for FullKey {
