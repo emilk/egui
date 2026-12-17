@@ -112,6 +112,26 @@ pub enum HardwareAcceleration {
     Off,
 }
 
+/// Mimic of [`glutin_winit::ApiPreference`], to avoid importing full crate.
+///
+/// This is only a subset of all possible API settings, as the minimal setting exposed in [`glutin_winit`].
+/// For full documentation, see [`glutin::display::DisplayApiPreference`]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GlutinApiPreference {
+    /// Prefer using EGL backend. Newer api, but may have less support.
+    ///
+    /// Equivlent to [`glutin_winit::ApiPreference::PreferEgl`]
+    /// Translates to [`glutin::display::DisplayApiPreference::EglThenGlx`]
+    PreferEgl,
+
+    /// Prefer GLX native backend, lacking new apis, but having better support.
+    ///
+    /// Equivlent to [`glutin_winit::ApiPreference::FallbackEgl`]
+    /// Translates to [`glutin::display::DisplayApiPreference::GlxThenEgl`]
+    #[default]
+    FallbackEgl,
+}
+
 /// Configuration for using glow with eframe or the egui-glow winit feature.
 #[derive(Clone)]
 pub struct GlowConfiguration {
@@ -120,7 +140,7 @@ pub struct GlowConfiguration {
     /// On Wayland, eframe always paces frames by the compositor's frame callbacks instead,
     /// so this has no effect there.
     ///
-    /// The default is `true`.
+    /// Default: [true](prim@bool).
     #[cfg(not(target_arch = "wasm32"))]
     pub vsync: bool,
 
@@ -134,7 +154,14 @@ pub struct GlowConfiguration {
     /// See <https://github.com/emilk/egui/pull/1993>.
     ///
     /// For OpenGL ES 2.0: set this to [`ShaderVersion::Es100`] to solve blank texture problem (by using the "fallback shader").
+    /// Default: [`Option::None`]
     pub shader_version: Option<ShaderVersion>,
+
+    /// Specify if a Glow API prefrence is needed, allowing for more reliable use of EGL apis
+    ///
+    /// The justification for [`GlutinApiPreference::FallbackEgl`] over [`GlutinApiPreference::PreferEgl`] is at <https://github.com/emilk/egui/pull/2526#issuecomment-1400229576>.
+    /// Default: [`GlutinApiPreference::FallbackEgl`]
+    pub api_preference: GlutinApiPreference,
 }
 
 #[cfg_attr(target_arch = "wasm32", expect(clippy::derivable_impls))]
@@ -146,6 +173,7 @@ impl Default for GlowConfiguration {
             #[cfg(not(target_arch = "wasm32"))]
             hardware_acceleration: HardwareAcceleration::Preferred,
             shader_version: None,
+            api_preference: GlutinApiPreference::FallbackEgl,
         }
     }
 }
