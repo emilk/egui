@@ -1110,6 +1110,30 @@ pub fn drag_value_should_discard_typed_text_on_escape_without_update_while_editi
     );
 }
 
+/// Arrow keys must step an integer `DragValue`, even though integers are shown
+/// without decimals and drag at a quarter per point.
+#[test]
+pub fn drag_value_arrow_keys_should_step_integer_values() {
+    let mut harness = Harness::new_ui_state(
+        |ui, value: &mut i32| {
+            ui.add(egui::DragValue::new(value)).on_hover_text("Value");
+        },
+        0,
+    );
+
+    // Focus the `DragValue`, putting it in text-edit mode.
+    harness.key_press(egui::Key::Tab);
+    harness.run();
+
+    harness.key_press(egui::Key::ArrowUp);
+    harness.run();
+    assert_eq!(harness.state(), &1, "ArrowUp should increment by one");
+
+    harness.key_press(egui::Key::ArrowDown);
+    harness.run();
+    assert_eq!(harness.state(), &0, "ArrowDown should decrement by one");
+}
+
 /// <https://github.com/emilk/egui/issues/8620>
 #[test]
 pub fn scene_with_zero_rect_and_unbounded_zoom_should_not_produce_nan() {
