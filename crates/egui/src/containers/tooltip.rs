@@ -400,7 +400,7 @@ impl Tooltip<'_> {
             }
         } else if !response
             .ctx
-            .rect_contains_pointer(response.layer_id, response.rect)
+            .rect_contains_pointer(response.layer_id, response.interact_rect)
         {
             return false;
         }
