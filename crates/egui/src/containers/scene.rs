@@ -179,7 +179,13 @@ impl Scene {
         if ret.response.changed() {
             // Only update if changed, both to avoid numeric drift,
             // and to avoid expanding the scene rect unnecessarily.
-            *scene_rect = to_global.inverse() * outer_rect;
+            // `to_global` is now composed with the parent layer transform (see
+            // `show_global_transform`), so `outer_rect` must be too.
+            let parent_to_global = parent_ui
+                .ctx()
+                .layer_transform_to_global(parent_ui.layer_id())
+                .unwrap_or_default();
+            *scene_rect = to_global.inverse() * (parent_to_global * outer_rect);
         }
 
         if !scene_rect_was_good {
@@ -210,6 +216,16 @@ impl Scene {
             .ctx()
             .set_sublayer(parent_ui.layer_id(), scene_layer_id);
 
+        // `to_global` maps scene coordinates to the coordinates of the parent layer.
+        // A layer transform is defined as layer-space to global space, so compose it with the
+        // parent's: nested transformed layers (e.g. a `Scene` inside a `Scene`) would otherwise
+        // be painted and interacted with as if the parent had no transform.
+        let parent_to_global = parent_ui
+            .ctx()
+            .layer_transform_to_global(parent_ui.layer_id())
+            .unwrap_or_default();
+        *to_global = parent_to_global * *to_global;
+
         let mut local_ui = parent_ui.new_child(
             UiBuilder::new()
                 .layer_id(scene_layer_id)
@@ -224,7 +240,9 @@ impl Scene {
 
         // Set a correct global clip rect. Intersected with the parent's clip rect so a tighter
         // clip (for instance, from window collapse) isn't overridden.
-        local_ui.set_clip_rect(to_global.inverse() * outer_rect.intersect(parent_ui.clip_rect()));
+        local_ui.set_clip_rect(
+            to_global.inverse() * (parent_to_global * outer_rect.intersect(parent_ui.clip_rect())),
+        );
 
         // Tell egui to apply the transform on the layer:
         local_ui
@@ -235,7 +253,8 @@ impl Scene {
         let ret = add_contents(&mut local_ui);
 
         // This ensures we catch clicks/drags/pans anywhere on the background.
-        local_ui.force_set_min_rect((to_global.inverse() * outer_rect).round_ui());
+        local_ui
+            .force_set_min_rect((to_global.inverse() * (parent_to_global * outer_rect)).round_ui());
 
         InnerResponse {
             response: pan_response,
