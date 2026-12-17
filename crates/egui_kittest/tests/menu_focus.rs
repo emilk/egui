@@ -91,6 +91,32 @@ fn submenu_navigation() {
 }
 
 #[test]
+fn a_stationary_pointer_does_not_reopen_a_submenu_closed_by_keyboard() {
+    let mut harness = navigation_menu(false);
+    // Open with the pointer so that nothing has keyboard focus yet.
+    harness.get_by_label("Menu").click();
+    harness.run();
+
+    // Hover the submenu open, leaving the pointer on its button.
+    harness.get_by_label("Submenu").hover();
+    harness.run();
+    assert!(is_shown(&harness, "First child"));
+
+    // Left closes it and moves focus to its button. The pointer has not moved,
+    // so it must not open the submenu again.
+    press(&mut harness, Key::ArrowLeft);
+    assert!(is_focused(&harness, "Submenu"));
+    assert!(!is_shown(&harness, "First child"));
+
+    // Moving the pointer away and back opens it again.
+    harness.get_by_label("First item").hover();
+    harness.run();
+    harness.get_by_label("Submenu").hover();
+    harness.run();
+    assert!(is_shown(&harness, "First child"));
+}
+
+#[test]
 fn menu_controls_keep_their_arrow_keys() {
     let mut harness = Harness::new_ui_state(
         |ui, (text, value)| {
