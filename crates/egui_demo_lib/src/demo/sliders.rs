@@ -73,6 +73,10 @@ impl crate::View for Sliders {
         } = self;
 
         ui.label("You can click a slider value to edit it with the keyboard.");
+        ui.hyperlink_to(
+            "Slider API reference",
+            "https://docs.rs/egui/latest/egui/widgets/struct.Slider.html",
+        );
 
         let (type_min, type_max) = if *integer {
             ((i32::MIN as f64), (i32::MAX as f64))
