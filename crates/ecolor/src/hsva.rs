@@ -147,11 +147,14 @@ impl Hsva {
     #[inline]
     pub fn to_srgba_unmultiplied(&self) -> [u8; 4] {
         let [r, g, b, a] = self.to_rgba_unmultiplied();
+        // A negative alpha is the additive-color sentinel. Additive colors have
+        // no opacity, so they are `alpha = 0` in sRGBA, just like in `Color32`.
+        let a = a.max(0.0);
         [
             gamma_u8_from_linear_f32(r),
             gamma_u8_from_linear_f32(g),
             gamma_u8_from_linear_f32(b),
-            linear_u8_from_linear_f32(a.abs()),
+            linear_u8_from_linear_f32(a),
         ]
     }
 }
@@ -240,5 +243,27 @@ fn test_hsv_roundtrip() {
                 assert_eq!(srgba, Color32::from(hsva));
             }
         }
+    }
+}
+
+#[test]
+fn additive_colors_have_no_opacity() {
+    // Additive colors are stored with a negative alpha sentinel, but in sRGBA
+    // they have no opacity (alpha = 0), just like in `Color32` and `Rgba`.
+    for [r, g, b] in [
+        [255, 0, 0],
+        [0, 0, 255],
+        [10, 20, 30],
+        [128, 128, 128],
+        [255, 255, 255],
+    ] {
+        let color = Color32::from_rgb_additive(r, g, b);
+        let hsva = Hsva::from(color);
+        assert!(hsva.a < 0.0, "{color:?} should be additive: {hsva:?}");
+        assert_eq!(
+            hsva.to_srgba_unmultiplied(),
+            color.to_srgba_unmultiplied(),
+            "{color:?} -> {hsva:?} changed the color"
+        );
     }
 }
