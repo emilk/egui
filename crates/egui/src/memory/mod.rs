@@ -946,7 +946,17 @@ impl Memory {
         // callers do that every frame (e.g. `TextEdit` while dragging), and on Android an
         // interrupt means hiding and re-showing the soft keyboard.
         let focus_changed = !self.has_focus(id);
-        self.focus_mut().focused_widget = Some(FocusWidget::new(id));
+        let focus = self.focus_mut();
+        // Keep the event filter of a widget that already has focus: e.g. a
+        // `TextEdit` locks the arrow keys while focused, and re-requesting
+        // focus must not unlock them.
+        let filter = match focus.focused_widget {
+            Some(widget) if widget.id == id => widget.filter,
+            _ => EventFilter::default(),
+        };
+        let mut widget = FocusWidget::new(id);
+        widget.filter = filter;
+        focus.focused_widget = Some(widget);
         if focus_changed {
             self.interrupt_ime();
         }
