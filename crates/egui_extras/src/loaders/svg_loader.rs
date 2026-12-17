@@ -16,7 +16,7 @@ struct Entry {
 struct State {
     pass_index: u64,
     cache: HashMap<String, HashMap<SizeHint, Entry>>,
-    options: resvg::usvg::Options<'static>,
+    options: resvg::usvg::Options,
 }
 
 pub struct SvgLoader {
@@ -33,18 +33,11 @@ fn is_supported(uri: &str) -> bool {
 
 impl Default for SvgLoader {
     fn default() -> Self {
-        // opt is mutated when `svg_text` feature flag is enabled
-        #[allow(clippy::allow_attributes, unused_mut)]
-        let mut options = resvg::usvg::Options::default();
-
-        #[cfg(feature = "svg_text")]
-        options.fontdb_mut().load_system_fonts();
-
         Self {
             state: Mutex::new(State {
                 pass_index: 0,
                 cache: HashMap::default(),
-                options,
+                options: resvg::usvg::Options::default(),
             }),
         }
     }

@@ -55,7 +55,9 @@ impl SvgGlyph {
     /// On invalid SVG.
     pub fn from_bytes(svg_bytes: &[u8]) -> Result<Self, String> {
         let options = resvg::usvg::Options::default();
-        let tree = Tree::from_data(svg_bytes, &options).map_err(|err| err.to_string())?;
+        let resolvers = resvg::usvg::Resolvers::default();
+        let tree =
+            Tree::from_data(svg_bytes, &options, &resolvers).map_err(|err| err.to_string())?;
         Ok(Self::from_tree(tree))
     }
 
