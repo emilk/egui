@@ -3,12 +3,11 @@ use std::sync::Arc;
 use egui::ScreenshotCallback;
 use egui_wgpu::{RenderState, SurfaceErrorAction, capture::CaptureState};
 use wasm_bindgen::JsValue;
-use web_sys::HtmlCanvasElement;
 
-use super::web_painter::WebPainter;
+use super::{WebCanvas, web_painter::WebPainter};
 
 pub(crate) struct WebPainterWgpu {
-    canvas: HtmlCanvasElement,
+    canvas: WebCanvas,
     instance: wgpu::Instance,
     surface: wgpu::Surface<'static>,
     surface_configuration: wgpu::SurfaceConfiguration,
@@ -72,9 +71,17 @@ impl WebPainterWgpu {
         })
     }
 
+    /// The wgpu surface target for a canvas.
+    fn surface_target(canvas: &WebCanvas) -> wgpu::SurfaceTarget<'static> {
+        match canvas {
+            WebCanvas::Html(canvas) => wgpu::SurfaceTarget::Canvas(canvas.clone()),
+            WebCanvas::Offscreen(canvas) => wgpu::SurfaceTarget::OffscreenCanvas(canvas.clone()),
+        }
+    }
+
     pub async fn new(
         ctx: egui::Context,
-        canvas: web_sys::HtmlCanvasElement,
+        canvas: WebCanvas,
         options: &crate::WebOptions,
     ) -> Result<Self, String> {
         log::debug!("Creating wgpu painter");
@@ -91,7 +98,7 @@ impl WebPainterWgpu {
 
         let instance = wgpu_options.wgpu_setup.new_instance().await;
         let surface = instance
-            .create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))
+            .create_surface(Self::surface_target(&canvas))
             .map_err(|err| format!("failed to create wgpu surface: {err}"))?;
 
         let depth_stencil_format = egui_wgpu::depth_format_from_bits(options.depth_buffer, 0);
@@ -140,10 +147,6 @@ impl WebPainterWgpu {
 }
 
 impl WebPainter for WebPainterWgpu {
-    fn canvas(&self) -> &HtmlCanvasElement {
-        &self.canvas
-    }
-
     fn max_texture_side(&self) -> usize {
         self.render_state.as_ref().map_or(0, |state| {
             state.device.limits().max_texture_dimension_2d as _
@@ -174,7 +177,7 @@ impl WebPainter for WebPainterWgpu {
             self.needs_recreate = false;
             match self
                 .instance
-                .create_surface(wgpu::SurfaceTarget::Canvas(self.canvas.clone()))
+                .create_surface(Self::surface_target(&self.canvas))
             {
                 Ok(new_surface) => {
                     new_surface.configure(&render_state.device, &self.surface_configuration);

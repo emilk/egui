@@ -67,7 +67,11 @@ pub(crate) fn install_event_handlers(runner_ref: &WebRunner) -> Result<(), JsVal
         let runner = runner_ref.try_lock().unwrap();
         (
             runner.canvas().clone(),
-            runner.web_embedded_views.input_element().cloned(),
+            runner
+                .web_embedded_views
+                .as_ref()
+                .and_then(|v| v.input_element())
+                .cloned(),
         )
     };
 
@@ -175,7 +179,7 @@ fn install_keydown(runner_ref: &WebRunner, target: &EventTarget) -> Result<(), J
             if !modifiers.ctrl
                 && !modifiers.command
                 // When text agent is focused, it is responsible for handling input events
-                && !runner.text_agent.has_focus()
+                && !runner.text_agent.as_ref().is_some_and(|t| t.has_focus())
                 && let Some(text) = text_from_keyboard_event(&event)
             {
                 let egui_event = egui::Event::Text(text);
@@ -276,7 +280,7 @@ fn should_prevent_default_for_key(
         }
     }
 
-    if egui_key == egui::Key::Space && !runner.text_agent.has_focus() {
+    if egui_key == egui::Key::Space && !runner.text_agent.as_ref().is_some_and(|t| t.has_focus()) {
         // Space scrolls the web page, but we don't want that while canvas has focus
         // However, don't prevent it if text agent has focus, or we can't type space!
         return true;
@@ -295,6 +299,30 @@ fn should_prevent_default_for_key(
         // Also, cmd-left is "back" on Mac (https://github.com/emilk/egui/issues/58)
         | egui::Key::ArrowDown | egui::Key::ArrowLeft | egui::Key::ArrowRight |  egui::Key::ArrowUp
     )
+}
+
+/// When pressing Cmd+A (select all) or Ctrl+C (copy), chromium does not fire a `keyup` for the
+/// letter key. This leads to stuck keys, unless we release every key when Cmd or Ctrl is released.
+/// See <https://github.com/emilk/egui/issues/4724>
+pub(crate) fn release_keys_on_command_keyup(
+    runner: &AppRunner,
+    key: &str,
+    modifiers: egui::Modifiers,
+) -> Vec<egui::Event> {
+    if key != "Meta" && key != "Control" {
+        return Vec::new();
+    }
+    let keys_down = runner.egui_ctx().input(|i| i.keys_down.clone());
+    keys_down
+        .into_iter()
+        .map(|key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: false,
+            repeat: false,
+            modifiers,
+        })
+        .collect()
 }
 
 fn install_keyup(runner_ref: &WebRunner, target: &EventTarget) -> Result<(), JsValue> {
@@ -323,26 +351,9 @@ pub(crate) fn on_keyup(event: web_sys::KeyboardEvent, runner: &mut AppRunner) {
         runner.input.raw.events.push(egui_event);
     }
 
-    if event.key() == "Meta" || event.key() == "Control" {
-        // When pressing Cmd+A (select all) or Ctrl+C (copy),
-        // chromium will not fire a `keyup` for the letter key.
-        // This leads to stuck keys, unless we do this hack.
-        // See https://github.com/emilk/egui/issues/4724
-
-        let keys_down = runner.egui_ctx().input(|i| i.keys_down.clone());
-
-        #[expect(clippy::iter_over_hash_type)]
-        for key in keys_down {
-            let egui_event = egui::Event::Key {
-                key,
-                physical_key: None,
-                pressed: false,
-                repeat: false,
-                modifiers,
-            };
-            should_stop_propagation &= (runner.web_options.should_stop_propagation)(&egui_event);
-            runner.input.raw.events.push(egui_event);
-        }
+    for egui_event in release_keys_on_command_keyup(runner, &event.key(), modifiers) {
+        should_stop_propagation &= (runner.web_options.should_stop_propagation)(&egui_event);
+        runner.input.raw.events.push(egui_event);
     }
 
     runner.needs_repaint.repaint_asap();
@@ -670,7 +681,11 @@ fn install_pointerup(runner_ref: &WebRunner, target: &EventTarget) -> Result<(),
                 // the keys have to reach egui again. As long as egui's focus
                 // stays on the view's widget, the view keeps the browser's
                 // too, so that a drag to scroll doesn't close its keyboard.
-                if runner.web_embedded_views.has_focus() && !runner.egui_focus_is_on_embedded_view()
+                if runner
+                    .web_embedded_views
+                    .as_ref()
+                    .is_some_and(|v| v.has_focus())
+                    && !runner.egui_focus_is_on_embedded_view()
                 {
                     super::focus_without_scroll(runner.canvas()).ok();
                 }
@@ -705,7 +720,10 @@ fn is_interested_in_pointer_event(runner: &AppRunner, pos: egui::Pos2) -> bool {
         None
     };
 
-    let input_element = runner.web_embedded_views.input_element();
+    let input_element = runner
+        .web_embedded_views
+        .as_ref()
+        .and_then(|v| v.input_element());
     let is_hovering_canvas = element_at_point.is_some_and(|element| {
         element.eq(runner.canvas())
             // The input element takes the input through its children.
@@ -871,9 +889,11 @@ fn install_touchend(runner_ref: &WebRunner, target: &EventTarget) -> Result<(), 
 
             // Fix virtual keyboard IOS
             // Need call focus at the same time of event
-            if runner.text_agent.has_focus() {
-                runner.text_agent.set_focus(false);
-                runner.text_agent.set_focus(true);
+            if let Some(text_agent) = &runner.text_agent
+                && text_agent.has_focus()
+            {
+                text_agent.set_focus(false);
+                text_agent.set_focus(true);
             }
         }
     })
