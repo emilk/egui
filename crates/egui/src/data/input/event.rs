@@ -117,6 +117,12 @@ pub enum Event {
         modifiers: Modifiers,
     },
 
+    /// The integration lost the pointer grab, so pending presses can no longer complete.
+    ///
+    /// Cancels pointer interactions without generating clicks or releases. Unlike
+    /// [`Self::PointerGone`], this ends an active drag even if the pointer is still visible.
+    PointerCancelled,
+
     /// The mouse left the screen, or the last/primary touch input disappeared.
     ///
     /// This means there is no longer a cursor on the screen for hovering etc.

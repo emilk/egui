@@ -81,8 +81,7 @@ impl EguiGlow {
         }
         for (_, ViewportOutput { commands, .. }) in viewport_output {
             let mut actions_requested = Default::default();
-            egui_winit::process_viewport_commands(
-                &self.egui_ctx,
+            self.egui_winit.process_viewport_commands(
                 &mut self.viewport_info,
                 commands,
                 window,

@@ -132,6 +132,7 @@ pub(crate) fn interact(
 
     let mut clicked = None;
     let mut dragged = prev_snapshot.dragged;
+    let mut drag_cancelled = false;
     let mut long_touched = None;
 
     if input.key_pressed(Key::Escape) {
@@ -171,8 +172,8 @@ pub(crate) fn interact(
                 }
             }
 
-            PointerEvent::Released { click, button: _ } => {
-                if click.is_some()
+            PointerEvent::Released { .. } | PointerEvent::Cancelled => {
+                if matches!(pointer_event, PointerEvent::Released { click: Some(_), .. })
                     && !input.pointer.is_decidedly_dragging()
                     && let Some(widget) = interaction
                         .potential_click_id
@@ -181,6 +182,9 @@ pub(crate) fn interact(
                     clicked = Some(widget.id);
                 }
 
+                if matches!(pointer_event, PointerEvent::Cancelled) {
+                    drag_cancelled |= dragged.is_some();
+                }
                 interaction.potential_drag_id = None;
                 interaction.potential_click_id = None;
                 dragged = None;
@@ -237,7 +241,7 @@ pub(crate) fn interact(
 
     // ------------------------------------------------------------------------
 
-    let drag_changed = dragged != prev_snapshot.dragged;
+    let drag_changed = drag_cancelled || dragged != prev_snapshot.dragged;
     let drag_stopped = drag_changed.then_some(prev_snapshot.dragged).flatten();
     let drag_started = drag_changed.then_some(dragged).flatten();
 

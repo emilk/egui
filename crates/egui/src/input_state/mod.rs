@@ -986,6 +986,7 @@ pub(crate) enum PointerEvent {
         click: Option<Click>,
         button: PointerButton,
     },
+    Cancelled,
 }
 
 impl PointerEvent {
@@ -1206,6 +1207,11 @@ impl PointerState {
                     let pressed = *pressed;
                     let modifiers = *modifiers;
 
+                    // The window system may still deliver a release after cancelling a press.
+                    if !pressed && !self.button_down(button) {
+                        continue;
+                    }
+
                     self.latest_pos = Some(pos);
                     self.interact_pos = Some(pos);
 
@@ -1257,6 +1263,15 @@ impl PointerState {
                     }
 
                     self.down[button as usize] = pressed; // must be done after the above call to `could_any_button_be_click`
+                }
+                Event::PointerCancelled => {
+                    self.down.fill(false);
+                    self.press_origin = None;
+                    self.press_start_time = None;
+                    self.press_click_count = 0;
+                    self.has_moved_too_much_for_a_click = false;
+                    self.pos_history.clear();
+                    self.pointer_events.push(PointerEvent::Cancelled);
                 }
                 Event::PointerGone => {
                     self.latest_pos = None;

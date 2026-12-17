@@ -169,16 +169,11 @@ impl Viewport {
     }
 
     /// Apply the commands, or defer them until we have a window.
-    fn process_commands(
-        &mut self,
-        egui_ctx: &egui::Context,
-        mut commands: Vec<egui::ViewportCommand>,
-    ) {
+    fn process_commands(&mut self, mut commands: Vec<egui::ViewportCommand>) {
         self.deferred_commands.append(&mut commands);
 
-        if let Some(window) = &self.window {
-            egui_winit::process_viewport_commands(
-                egui_ctx,
+        if let (Some(window), Some(egui_winit)) = (&self.window, &mut self.egui_winit) {
+            egui_winit.process_viewport_commands(
                 &mut self.info,
                 core::mem::take(&mut self.deferred_commands),
                 window,
@@ -741,7 +736,7 @@ impl GlowWinitRunning<'_> {
                 }
                 for (id, commands) in viewport_commands {
                     if let Some(viewport) = glutin.viewports.get_mut(&id) {
-                        viewport.process_commands(&self.integration.egui_ctx, commands);
+                        viewport.process_commands(commands);
                     }
                 }
             }
@@ -978,7 +973,7 @@ impl GlowWinitRunning<'_> {
             }
         }
 
-        glutin.handle_viewport_output(event_loop, &integration.egui_ctx, &viewport_output);
+        glutin.handle_viewport_output(event_loop, &viewport_output);
 
         integration.report_frame_time(frame_timer.total_time_sec()); // don't count auto-save time as part of regular frame time
 
@@ -1572,7 +1567,6 @@ impl GlutinWindowContext {
     fn handle_viewport_output(
         &mut self,
         event_loop: &ActiveEventLoop,
-        egui_ctx: &egui::Context,
         viewport_output: &OrderedViewportIdMap<ViewportOutput>,
     ) {
         profiling::function_scope!();
@@ -1602,7 +1596,7 @@ impl GlutinWindowContext {
 
             let old_inner_size = viewport.window.as_ref().map(|window| window.inner_size());
 
-            viewport.process_commands(egui_ctx, commands);
+            viewport.process_commands(commands);
 
             // For Wayland : https://github.com/emilk/egui/issues/4196
             if cfg!(target_os = "linux")
@@ -1874,7 +1868,7 @@ fn render_immediate_viewport(
     egui_winit.handle_platform_output(window, platform_output);
 
     event_loop_context::with_current_event_loop(|event_loop| {
-        glutin.handle_viewport_output(event_loop, egui_ctx, &viewport_output);
+        glutin.handle_viewport_output(event_loop, &viewport_output);
     });
 }
 
