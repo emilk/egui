@@ -649,7 +649,11 @@ impl Focus {
     }
 
     pub(crate) fn end_pass(&mut self, used_ids: &IdMap<Rect>) {
+        // The focused widget may have installed its event filter after the key was
+        // handled (e.g. when focus was requested after the widget was shown), so
+        // check the filter as it is now instead of the one `begin_pass` saw.
         if self.focus_direction.is_cardinal()
+            && !self.focus_direction_locked_by_filter()
             && let Some(found_widget) = self.find_widget_in_direction(used_ids)
         {
             self.focused_widget = Some(FocusWidget::new(found_widget).via(self.focus_direction));
@@ -666,6 +670,18 @@ impl Focus {
         }
 
         self.top_modal_layer = self.top_modal_layer_current_frame.take();
+    }
+
+    /// Does the focused widget's event filter lock the current focus direction?
+    fn focus_direction_locked_by_filter(&self) -> bool {
+        let Some(filter) = self.focused_widget.map(|widget| widget.filter) else {
+            return false;
+        };
+        match self.focus_direction {
+            FocusDirection::Up | FocusDirection::Down => filter.vertical_arrows,
+            FocusDirection::Left | FocusDirection::Right => filter.horizontal_arrows,
+            FocusDirection::Next | FocusDirection::Previous | FocusDirection::None => false,
+        }
     }
 
     pub(crate) fn had_focus_last_frame(&self, id: Id) -> bool {
