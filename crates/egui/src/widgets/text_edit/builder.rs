@@ -1159,11 +1159,19 @@ impl<'t> TextEdit<'t> {
             }
         });
 
+        // AccessKit bounds are in the coordinate space of the nearest ancestor with a
+        // transform, which is the root (scaled by `pixels_per_point`): global space.
+        // `galley_pos` is in the layer space, so apply the layer transform.
+        let global_from_galley = ui
+            .ctx()
+            .layer_transform_to_global(ui.layer_id())
+            .unwrap_or_default()
+            * TSTransform::from_translation(galley_pos.to_vec2());
         crate::text_selection::accesskit_text::update_accesskit_for_text_widget(
             ui.ctx(),
             id,
             cursor_range,
-            TSTransform::from_translation(galley_pos.to_vec2()),
+            global_from_galley,
             &galley,
         );
 
