@@ -1,4 +1,4 @@
-use crate::Key;
+use crate::{FullKey, Key};
 
 use super::{ModifierNames, Modifiers};
 
@@ -6,6 +6,8 @@ use super::{ModifierNames, Modifiers};
 ///
 /// Can be used with [`crate::InputState::consume_shortcut`]
 /// and [`crate::Context::format_shortcut`].
+///
+/// See [`Self::matches`] for how a key press is matched against a shortcut.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Deserialize, serde::Serialize))]
 pub struct KeyboardShortcut {
@@ -20,6 +22,25 @@ impl KeyboardShortcut {
             modifiers,
             logical_key,
         }
+    }
+
+    /// Whether pressing `key` while holding `modifiers` is exactly this shortcut:
+    /// the key matches, and no modifiers other than the shortcut's are held.
+    ///
+    /// See [`Modifiers::matches_exact`] for how modifiers are matched.
+    ///
+    /// Use [`Self::matches_logically`] to ignore extra Shift and Alt modifiers.
+    pub fn matches(&self, key: &FullKey, modifiers: Modifiers) -> bool {
+        *key == self.logical_key && modifiers.matches_exact(self.modifiers)
+    }
+
+    /// Like [`Self::matches`], but ignores extra Shift and Alt modifiers,
+    /// as [`Modifiers::matches_logically`] does.
+    ///
+    /// For example, `Cmd+Shift+S` also matches `Cmd` + `S`,
+    /// so check for the most specific shortcut first.
+    pub fn matches_logically(&self, key: &FullKey, modifiers: Modifiers) -> bool {
+        *key == self.logical_key && modifiers.matches_logically(self.modifiers)
     }
 
     pub fn format(&self, names: &ModifierNames<'_>, is_mac: bool) -> String {
