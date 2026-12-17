@@ -521,6 +521,13 @@ pub(crate) struct Focus {
     /// Probably because the user pressed Tab.
     give_to_next: bool,
 
+    /// The widget that had focus at the start of this pass, after applying
+    /// [`Self::widget_next_frame`].
+    ///
+    /// Unlike [`Self::id_previous_frame`] this is not the widget that had focus in the
+    /// previous pass, which matters when the focus moved with a one-pass delay.
+    focus_at_pass_start: Option<Id>,
+
     /// The last widget interested in focus.
     last_interested: Option<Id>,
 
@@ -588,6 +595,7 @@ impl Focus {
         if let Some(widget) = self.widget_next_frame.take() {
             self.focused_widget = Some(widget);
         }
+        self.focus_at_pass_start = self.focused();
         let event_filter = self.focused_widget.map(|w| w.filter).unwrap_or_default();
 
         self.focus_direction = FocusDirection::None;
@@ -668,17 +676,13 @@ impl Focus {
         self.top_modal_layer = self.top_modal_layer_current_frame.take();
     }
 
-    pub(crate) fn had_focus_last_frame(&self, id: Id) -> bool {
-        self.id_previous_frame == Some(id)
-    }
-
     fn interested_in_focus(&mut self, id: Id) {
         // The rect is updated at the end of the frame.
         self.focus_widgets_cache
             .entry(id)
             .or_insert(Rect::EVERYTHING);
 
-        if self.give_to_next && !self.had_focus_last_frame(id) {
+        if self.give_to_next && self.focus_at_pass_start != Some(id) {
             self.focused_widget = Some(FocusWidget::new(id).via(FocusDirection::Next));
             self.give_to_next = false;
         } else if self.focused() == Some(id) {
