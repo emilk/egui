@@ -535,6 +535,12 @@ impl<'t> TextEdit<'t> {
             mut classes,
         } = self;
 
+        // A disabled widget must not accept input or advertise editing actions,
+        // even if it still has keyboard focus this pass (focus is released when a
+        // widget is disabled, but only after the widget has run). Keep `sense` on
+        // `interactive` below so the disabled widget is painted as before:
+        let accepts_input = interactive && ui.is_enabled();
+
         let id = id.unwrap_or_else(|| {
             if let Some(id_salt) = id_salt {
                 ui.make_persistent_id(id_salt)
@@ -649,7 +655,7 @@ impl<'t> TextEdit<'t> {
             // Assistive technologies set the whole value without focusing the field first
             // (e.g. UI Automation's `ValuePattern.SetValue`), so this can't wait for focus
             // like the keyboard events below.
-            if interactive
+            if accepts_input
                 && text.is_mutable()
                 && let Some(value) = accesskit_set_text_request(ui, id)
             {
@@ -663,7 +669,7 @@ impl<'t> TextEdit<'t> {
                 text_changed = true;
             }
 
-            if interactive && ui.memory(|mem| mem.has_focus(id)) {
+            if accepts_input && ui.memory(|mem| mem.has_focus(id)) {
                 ui.memory_mut(|mem| mem.set_focus_lock_filter(id, event_filter));
 
                 let default_cursor_range = if cursor_at_end {
@@ -857,7 +863,7 @@ impl<'t> TextEdit<'t> {
         let text_clip_rect = inner_rect;
         let painter = ui.painter_at(text_clip_rect.expand(1.0)); // expand to avoid clipping cursor
 
-        if interactive && let Some(pointer_pos) = response.interact_pointer_pos() {
+        if accepts_input && let Some(pointer_pos) = response.interact_pointer_pos() {
             if response.hovered() && text.is_mutable() {
                 ui.output_mut(|o| o.mutable_text_under_cursor = true);
             }
@@ -906,8 +912,7 @@ impl<'t> TextEdit<'t> {
         }
 
         // Middle-click pastes the X11/Wayland PRIMARY selection where you click:
-        if interactive
-            && ui.is_enabled()
+        if accepts_input
             && text.is_mutable()
             && response.contains_pointer()
             && let Some((pos, pasted)) = ui.input(|i| {
@@ -947,7 +952,7 @@ impl<'t> TextEdit<'t> {
             ui.ctx().request_repaint(); // The galley is now stale
         }
 
-        if interactive && response.hovered() {
+        if accepts_input && response.hovered() {
             ui.set_cursor_icon(CursorIcon::Text);
         }
 
@@ -1028,7 +1033,7 @@ impl<'t> TextEdit<'t> {
                     ui.scroll_to_rect(primary_cursor_rect, None);
                 }
 
-                if text.is_mutable() && interactive {
+                if text.is_mutable() && accepts_input {
                     let now = ui.input(|i| i.time);
                     if response.changed() || selection_changed {
                         state.last_interaction_time = now;
@@ -1150,7 +1155,7 @@ impl<'t> TextEdit<'t> {
                 accesskit::Role::TextInput
             };
             builder.set_role(role);
-            if interactive && text.is_mutable() {
+            if accepts_input && text.is_mutable() {
                 builder.add_action(accesskit::Action::SetValue);
                 builder.add_action(accesskit::Action::ReplaceSelectedText);
             } else {
