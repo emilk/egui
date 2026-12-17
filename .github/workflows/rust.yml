@@ -93,6 +93,9 @@ jobs:
           # Only `main` writes to the cache, so PR caches can't evict it (10 GB repository limit).
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
+      - name: check wasm32 benchmarks
+        run: cargo check -p egui_demo_app -p egui_demo_lib -p epaint --bench benchmark --target wasm32-unknown-unknown --locked
+
       - name: clippy wasm32 egui_demo_app
         run: cargo clippy -p egui_demo_app --lib --target wasm32-unknown-unknown
 
