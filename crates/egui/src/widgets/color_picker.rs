@@ -528,15 +528,16 @@ struct ColorEditResult {
 ///
 /// Returns `true` on change.
 pub fn color_picker_hsva_2d(ui: &mut Ui, hsva: &mut Hsva, alpha: Alpha) -> bool {
-    let mut hsvag = HsvaGamma::from(*hsva);
+    let original_hsvag = HsvaGamma::from(*hsva);
+    let mut hsvag = original_hsvag;
     ui.vertical(|ui| {
         color_picker_hsvag_2d(ui, &mut hsvag, alpha);
     });
-    let new_hasva = Hsva::from(hsvag);
-    if *hsva == new_hasva {
+    // Compare in HsvaGamma: the Hsva round trip is lossy and would report false changes.
+    if hsvag == original_hsvag {
         false
     } else {
-        *hsva = new_hasva;
+        *hsva = Hsva::from(hsvag);
         true
     }
 }
@@ -633,4 +634,37 @@ fn color_cache_set(ctx: &Context, rgba: impl Into<Rgba>, hsva: Hsva) {
 // To ensure we keep hue slider when `srgba` is gray we store the full [`Hsva`] in a cache:
 fn use_color_cache<R>(ctx: &Context, f: impl FnOnce(&mut FixedCache<Rgba, Hsva>) -> R) -> R {
     ctx.data_mut(|d| f(d.get_temp_mut_or_default(Id::NULL)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Without any user input, the picker must not report a change,
+    /// even for colors that do not survive the `Hsva` -> `HsvaGamma` -> `Hsva` round trip.
+    #[test]
+    fn color_picker_hsva_2d_reports_no_change_without_input() {
+        let ctx = Context::default();
+        let steps = 7;
+        for h in 0..steps {
+            for s in 0..steps {
+                for v in 0..steps {
+                    let mut hsva = Hsva::new(
+                        (h as f32 + 0.5) / steps as f32,
+                        (s as f32 + 0.5) / steps as f32,
+                        (v as f32 + 0.5) / steps as f32,
+                        1.0,
+                    );
+                    let original = hsva;
+                    let mut changed = true;
+                    let mut output = ctx.run_ui(Default::default(), |ui| {
+                        changed = color_picker_hsva_2d(ui, &mut hsva, Alpha::OnlyBlend);
+                    });
+                    output.textures_delta.clear();
+                    assert!(!changed, "reported change for {original:?}");
+                    assert_eq!(hsva, original);
+                }
+            }
+        }
+    }
 }
