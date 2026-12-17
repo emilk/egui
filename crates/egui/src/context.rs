@@ -101,6 +101,15 @@ impl ContextImpl {
     fn begin_pass_repaint_logic(&mut self, viewport_id: ViewportId) {
         let viewport = self.viewports.entry(viewport_id).or_default();
 
+        viewport.repaint.woken_by_app = core::mem::take(&mut viewport.repaint.app_repaint_pending);
+        viewport.repaint.woken_by_pointer_move_settling =
+            if viewport.repaint.pointer_move_settling_passes > 0 {
+                viewport.repaint.pointer_move_settling_passes -= 1;
+                true
+            } else {
+                false
+            };
+
         core::mem::swap(
             &mut viewport.repaint.prev_causes,
             &mut viewport.repaint.causes,
@@ -126,7 +135,7 @@ impl ContextImpl {
     }
 
     fn request_repaint(&mut self, viewport_id: ViewportId, cause: RepaintCause) {
-        self.request_repaint_after(Duration::ZERO, viewport_id, cause);
+        self.request_repaint_after(Duration::ZERO, viewport_id, cause, true);
     }
 
     fn request_repaint_after(
@@ -134,8 +143,14 @@ impl ContextImpl {
         delay: Duration,
         viewport_id: ViewportId,
         cause: RepaintCause,
+        app_requested: bool,
     ) {
         let viewport = self.viewports.entry(viewport_id).or_default();
+
+        if app_requested {
+            viewport.repaint.app_repaint_pending = true;
+            viewport.repaint.pointer_move_settling_passes = 0;
+        }
 
         if delay == Duration::ZERO {
             // Each request results in two repaints, just to give some things time to settle.
@@ -270,6 +285,15 @@ pub struct ViewportState {
     /// Commands sent to this viewport this pass.
     pub commands: Vec<ViewportCommand>,
 
+    /// `true` when this pass was woken only by pointer motion, or by the
+    /// settling passes scheduled from one.
+    ///
+    /// Captured at the start of the pass, before widgets consume key events.
+    pointer_move_only: bool,
+
+    /// The last shape list passed to [`Context::tessellate`] for this viewport.
+    last_painted: Option<LastPainted>,
+
     // ----------------------
     // Cross-frame statistics:
     /// How many frames in a row used more than one pass.
@@ -285,6 +309,15 @@ pub struct ViewportState {
     ///
     /// Only set between [`Context::begin_pass`] and [`Context::end_pass`].
     root_ui: RootUi,
+}
+
+/// The picture last handed to the renderer.
+///
+/// Compared with the next frame's shapes before tessellation.
+struct LastPainted {
+    shapes: Vec<ClippedShape>,
+    pixels_per_point: f32,
+    viewport_rect: Rect,
 }
 
 /// What called [`Context::request_repaint`] or [`Context::request_discard`]?
@@ -363,6 +396,26 @@ struct ViewportRepaintInfo {
     /// While positive, keep requesting repaints. Decrement at the start of each pass.
     outstanding: u8,
 
+    /// The application, or a widget, asked for another frame.
+    ///
+    /// The repaint scheduled from input at the start of a pass does not set this.
+    /// A pointer move would otherwise count as an application repaint, and the
+    /// redraw skip would never run.
+    app_repaint_pending: bool,
+
+    /// [`Self::app_repaint_pending`] captured at the start of this pass.
+    woken_by_app: bool,
+
+    /// Remaining follow-up settling passes scheduled solely by a pointer-move-only frame.
+    ///
+    /// A pointer move schedules immediate settling passes via `wants_repaint_after` and
+    /// [`Self::outstanding`]. Those passes arrive with no new events, so without tracking
+    /// them they would look like unsolicited redraws and repaint after every pause.
+    pointer_move_settling_passes: u8,
+
+    /// `true` when this pass was woken by a pass counted in [`Self::pointer_move_settling_passes`].
+    woken_by_pointer_move_settling: bool,
+
     /// What caused repaints during this pass?
     causes: Vec<RepaintCause>,
 
@@ -388,6 +441,11 @@ impl Default for ViewportRepaintInfo {
 
             // Let's run a couple of frames at the start, because why not.
             outstanding: 1,
+
+            app_repaint_pending: false,
+            woken_by_app: false,
+            pointer_move_settling_passes: 0,
+            woken_by_pointer_move_settling: false,
 
             causes: Default::default(),
             prev_causes: Default::default(),
@@ -533,6 +591,18 @@ impl ContextImpl {
             self.memory.options.input_options,
         );
         let repaint_after = viewport.input.wants_repaint_after();
+        let no_file_events = viewport.input.raw.hovered_files.is_empty()
+            && viewport.input.raw.dropped_files.is_empty();
+        let is_pointer_move_only = no_file_events && pointer_move_only(&viewport.input.events);
+        let is_pointer_move_settling = no_file_events
+            && viewport.input.events.is_empty()
+            && repaint_after.is_none()
+            && viewport.repaint.woken_by_pointer_move_settling
+            && viewport.output.num_completed_passes == 0;
+
+        // Widgets consume key events later. The frame's reason is the events
+        // that arrived, read at the same point as `wants_repaint_after`.
+        viewport.pointer_move_only = is_pointer_move_only || is_pointer_move_settling;
 
         let content_rect = viewport.input.content_rect();
 
@@ -601,7 +671,32 @@ impl ContextImpl {
         self.update_fonts_mut();
 
         if let Some(delay) = repaint_after {
-            self.request_repaint_after(delay, viewport_id, RepaintCause::new());
+            // Input already woke this pass. Do not record it as an application
+            // repaint, or a pointer move could never skip the redraw.
+            self.request_repaint_after(delay, viewport_id, RepaintCause::new(), false);
+
+            if let Some(viewport) = self.viewports.get_mut(&viewport_id) {
+                if is_pointer_move_only
+                    && delay == Duration::ZERO
+                    && !viewport.repaint.woken_by_app
+                    && !viewport.repaint.app_repaint_pending
+                    && viewport.output.num_completed_passes == 0
+                {
+                    // `request_repaint_after(Duration::ZERO, ...)` schedules the next pass
+                    // plus `outstanding` additional passes (2 settling passes total).
+                    viewport.repaint.pointer_move_settling_passes =
+                        1 + viewport.repaint.outstanding;
+                } else {
+                    // Non-pointer-move input (e.g. a key press, click, scroll, or hovered file)
+                    // scheduled this repaint, so its follow-up frames are not pointer-move settling.
+                    viewport.repaint.pointer_move_settling_passes = 0;
+                }
+            }
+        } else if !is_pointer_move_settling
+            && let Some(viewport) = self.viewports.get_mut(&viewport_id)
+        {
+            // Any non-settling pass with no input repaint ends an earlier settling chain.
+            viewport.repaint.pointer_move_settling_passes = 0;
         }
     }
 
@@ -813,8 +908,11 @@ impl ContextImpl {
 ///         });
 ///     });
 ///     handle_platform_output(full_output.platform_output);
-///     let clipped_primitives = ctx.tessellate(full_output.shapes, full_output.pixels_per_point);
-///     paint(full_output.textures_delta, clipped_primitives);
+///     if !full_output.skip_redraw {
+///         let clipped_primitives =
+///             ctx.tessellate(full_output.shapes, full_output.pixels_per_point);
+///         paint(full_output.textures_delta, clipped_primitives);
+///     }
 /// }
 /// ```
 #[derive(Clone)]
@@ -1221,9 +1319,12 @@ impl Context {
             // Consume any outstanding repaint request, so that a new request from `logic`
             // reaches the integration instead of being considered already served:
             ctx.begin_pass_repaint_logic(viewport_id);
+            let viewport = ctx.viewport_for(viewport_id);
+            viewport.repaint.pointer_move_settling_passes = 0;
+            viewport.repaint.woken_by_pointer_move_settling = false;
 
             // Tell `logic` about the windows, but leave the ui input alone:
-            let raw = &mut ctx.viewport_for(viewport_id).input.raw;
+            let raw = &mut viewport.input.raw;
             raw.viewport_id = viewport_id;
             raw.viewports = new_input.viewports.clone();
             raw.focused = new_input.focused;
@@ -2253,7 +2354,7 @@ impl Context {
     #[track_caller]
     pub fn request_repaint_after_for(&self, duration: Duration, id: ViewportId) {
         let cause = RepaintCause::new();
-        self.write(|ctx| ctx.request_repaint_after(duration, id, cause));
+        self.write(|ctx| ctx.request_repaint_after(duration, id, cause, true));
     }
 
     /// Was a repaint requested last pass for the current viewport?
@@ -2352,7 +2453,11 @@ impl Context {
     #[track_caller]
     pub fn request_discard(&self, reason: impl Into<Cow<'static, str>>) {
         let cause = RepaintCause::new_reason(reason);
-        self.output_mut(|o| o.request_discard_reasons.push(cause));
+        self.write(|ctx| {
+            let viewport = ctx.viewport();
+            viewport.output.request_discard_reasons.push(cause);
+            viewport.repaint.pointer_move_settling_passes = 0;
+        });
 
         log::trace!(
             "request_discard: {}",
@@ -3388,13 +3493,115 @@ impl ContextImpl {
 
         platform_output.num_completed_passes += 1;
 
+        let skip_redraw = self
+            .viewports
+            .get(&ended_viewport_id)
+            .is_some_and(|viewport| {
+                let app_asked =
+                    viewport.repaint.woken_by_app || viewport.repaint.app_repaint_pending;
+                viewport.pointer_move_only
+                    && !app_asked
+                    && textures_delta.is_empty()
+                    && viewport.last_painted.as_ref().is_some_and(|painted| {
+                        painted.pixels_per_point == pixels_per_point
+                            && painted.viewport_rect == viewport.input.viewport_rect()
+                            && shapes_match_without_callbacks(&painted.shapes, &shapes)
+                    })
+            });
+
         FullOutput {
             platform_output,
             textures_delta,
             shapes,
             pixels_per_point,
+            skip_redraw,
             viewport_output,
         }
+    }
+}
+
+fn pointer_move_only(events: &[crate::Event]) -> bool {
+    !events.is_empty()
+        && events.iter().all(|event| {
+            matches!(
+                event,
+                crate::Event::PointerMoved(_) | crate::Event::MouseMoved(_)
+            )
+        })
+}
+
+fn shapes_have_callback(shapes: &[ClippedShape]) -> bool {
+    fn shape_has_callback(shape: &epaint::Shape) -> bool {
+        match shape {
+            epaint::Shape::Callback(_) => true,
+            epaint::Shape::Vec(shapes) => shapes.iter().any(shape_has_callback),
+            _ => false,
+        }
+    }
+
+    shapes
+        .iter()
+        .any(|clipped| shape_has_callback(&clipped.shape))
+}
+
+fn shapes_match_without_callbacks(a: &[ClippedShape], b: &[ClippedShape]) -> bool {
+    a.len() == b.len()
+        && core::iter::zip(a, b).all(|(a, b)| {
+            let ClippedShape {
+                clip_rect: a_clip_rect,
+                shape: a_shape,
+                transform_after_tessellation: a_transform,
+            } = a;
+            let ClippedShape {
+                clip_rect: b_clip_rect,
+                shape: b_shape,
+                transform_after_tessellation: b_transform,
+            } = b;
+            a_clip_rect == b_clip_rect
+                && a_transform == b_transform
+                && shape_matches_without_callback(a_shape, b_shape)
+        })
+}
+
+fn shape_matches_without_callback(a: &epaint::Shape, b: &epaint::Shape) -> bool {
+    match (a, b) {
+        (epaint::Shape::Callback(_), _) | (_, epaint::Shape::Callback(_)) => false,
+        (epaint::Shape::Vec(a), epaint::Shape::Vec(b)) => {
+            a.len() == b.len()
+                && core::iter::zip(a, b).all(|(a, b)| shape_matches_without_callback(a, b))
+        }
+        (epaint::Shape::Text(a), epaint::Shape::Text(b)) => {
+            // `Galley` is not `Eq` (it contains `f32`), so `Arc<Galley>::eq` cannot
+            // short-circuit on pointer identity. Check `Arc::ptr_eq` first so cached
+            // galleys compare in O(1) instead of scanning every glyph and row mesh.
+            let epaint::TextShape {
+                pos: a_pos,
+                galley: a_galley,
+                underline: a_underline,
+                fallback_color: a_fallback_color,
+                override_text_color: a_override_text_color,
+                opacity_factor: a_opacity_factor,
+                angle: a_angle,
+            } = a;
+            let epaint::TextShape {
+                pos: b_pos,
+                galley: b_galley,
+                underline: b_underline,
+                fallback_color: b_fallback_color,
+                override_text_color: b_override_text_color,
+                opacity_factor: b_opacity_factor,
+                angle: b_angle,
+            } = b;
+            a_pos == b_pos
+                && a_underline == b_underline
+                && a_fallback_color == b_fallback_color
+                && a_override_text_color == b_override_text_color
+                && a_opacity_factor == b_opacity_factor
+                && a_angle == b_angle
+                && (Arc::ptr_eq(a_galley, b_galley) || a_galley == b_galley)
+        }
+        (epaint::Shape::Mesh(a), epaint::Shape::Mesh(b)) => Arc::ptr_eq(a, b) || a == b,
+        _ => a == b,
     }
 }
 
@@ -3411,11 +3618,13 @@ impl Context {
     ) -> Vec<ClippedPrimitive> {
         profiling::function_scope!();
 
-        // A tempting optimization is to reuse the tessellation from last frame if the
-        // shapes are the same, but just comparing the shapes takes about 50% of the time
-        // it takes to tessellate them, so it is not a worth optimization.
+        // Comparing shapes to reuse the triangle lists is a poor trade: the
+        // compare is about half the cost of tessellation. Skipping the present
+        // is the other question, and [`FullOutput::skip_redraw`] answers it
+        // before this runs. Reaching `tessellate` means the integration is
+        // painting, so this list is the picture the next frame compares against.
 
-        self.write(|ctx| {
+        let (clipped_primitives, old_last_painted) = self.write(|ctx| {
             let tessellation_options = ctx.memory.options.tessellation_options;
             let texture_atlas = if let Some(fonts) = ctx.fonts.as_ref() {
                 fonts.texture_atlas()
@@ -3430,18 +3639,40 @@ impl Context {
 
             let paint_stats = PaintStats::from_shapes(&shapes);
             let clipped_primitives = {
-                profiling::scope!("tessellator::tessellate_shapes");
+                profiling::scope!("tessellator::tessellate_shapes_ref");
                 tessellator::Tessellator::new(
                     pixels_per_point,
                     tessellation_options,
                     texture_atlas.resolution(),
                     texture_atlas.prepared_discs(),
                 )
-                .tessellate_shapes(shapes)
+                .tessellate_shapes_ref(&shapes)
             };
             ctx.paint_stats = paint_stats.with_clipped_primitives(&clipped_primitives);
-            clipped_primitives
-        })
+
+            let old_last_painted = if let Some(viewport) = ctx.viewports.get_mut(&ctx.last_viewport)
+            {
+                let next_last_painted = if shapes_have_callback(&shapes) {
+                    // Callback frames can never be skipped, and dropping them avoids
+                    // retaining user callback closures and GPU resources while idle.
+                    None
+                } else {
+                    Some(LastPainted {
+                        shapes,
+                        pixels_per_point,
+                        viewport_rect: viewport.input.viewport_rect(),
+                    })
+                };
+                core::mem::replace(&mut viewport.last_painted, next_last_painted)
+            } else {
+                None
+            };
+
+            (clipped_primitives, old_last_painted)
+        });
+        drop(old_last_painted);
+
+        clipped_primitives
     }
 
     // ---------------------------------------------------------------------

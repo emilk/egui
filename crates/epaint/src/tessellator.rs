@@ -1473,17 +1473,39 @@ impl Tessellator {
     }
 
     /// Tessellate a clipped shape into a list of primitives.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "backwards-compatible public API"
+    )]
     pub fn tessellate_clipped_shape(
         &mut self,
         clipped_shape: ClippedShape,
         out_primitives: &mut Vec<ClippedPrimitive>,
     ) {
-        let ClippedShape {
-            clip_rect,
-            shape,
-            transform_after_tessellation: transform,
-        } = clipped_shape;
+        self.tessellate_clipped_shape_ref(&clipped_shape, out_primitives);
+    }
 
+    /// Tessellate a clipped shape into a list of primitives without taking ownership of it.
+    pub fn tessellate_clipped_shape_ref(
+        &mut self,
+        clipped_shape: &ClippedShape,
+        out_primitives: &mut Vec<ClippedPrimitive>,
+    ) {
+        self.tessellate_clipped_shape_parts(
+            clipped_shape.clip_rect,
+            &clipped_shape.shape,
+            clipped_shape.transform_after_tessellation,
+            out_primitives,
+        );
+    }
+
+    fn tessellate_clipped_shape_parts(
+        &mut self,
+        clip_rect: Rect,
+        shape: &Shape,
+        transform: TSTransform,
+        out_primitives: &mut Vec<ClippedPrimitive>,
+    ) {
         if !clip_rect.is_positive() {
             return; // skip empty clip rectangles
         }
@@ -1494,19 +1516,13 @@ impl Tessellator {
 
         if let Shape::Vec(shapes) = shape {
             for shape in shapes {
-                self.tessellate_clipped_shape(
-                    ClippedShape {
-                        clip_rect,
-                        shape,
-                        transform_after_tessellation: transform,
-                    },
-                    out_primitives,
-                );
+                self.tessellate_clipped_shape_parts(clip_rect, shape, transform, out_primitives);
             }
             return;
         }
 
-        if let Shape::Callback(mut callback) = shape {
+        if let Shape::Callback(callback) = shape {
+            let mut callback = callback.clone();
             callback.rect = transform * callback.rect;
             out_primitives.push(ClippedPrimitive {
                 clip_rect,
@@ -1518,7 +1534,7 @@ impl Tessellator {
         if let Shape::Clear(rect) = shape {
             out_primitives.push(ClippedPrimitive {
                 clip_rect,
-                primitive: Primitive::Clear(transform * rect),
+                primitive: Primitive::Clear(transform * *rect),
             });
             return;
         }
@@ -1543,13 +1559,12 @@ impl Tessellator {
             });
         }
 
-        #[expect(clippy::unwrap_used)] // it's never empty
-        let out = out_primitives.last_mut().unwrap();
-
-        if let Primitive::Mesh(out_mesh) = &mut out.primitive {
+        if let Some(out) = out_primitives.last_mut()
+            && let Primitive::Mesh(out_mesh) = &mut out.primitive
+        {
             if transform == TSTransform::IDENTITY {
                 self.clip_rect = clip_rect;
-                self.tessellate_shape(shape, out_mesh);
+                self.tessellate_shape_ref(shape, out_mesh);
             } else {
                 // Tessellate in the shape's own coordinate space, so that everything lands on the
                 // pixel grid there, and only then move the finished vertices into place.
@@ -1557,13 +1572,11 @@ impl Tessellator {
                 self.clip_rect = transform.inverse() * clip_rect;
 
                 let vertex_start = out_mesh.vertices.len();
-                self.tessellate_shape(shape, out_mesh);
+                self.tessellate_shape_ref(shape, out_mesh);
                 for vertex in &mut out_mesh.vertices[vertex_start..] {
                     vertex.pos = transform * vertex.pos;
                 }
             }
-        } else {
-            unreachable!();
         }
     }
 
@@ -1574,19 +1587,33 @@ impl Tessellator {
     /// For that, use [`Self::tessellate_clipped_shape`] instead.
     /// * `shape`: the shape to tessellate.
     /// * `out`: triangles are appended to this.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "backwards-compatible public API"
+    )]
     pub fn tessellate_shape(&mut self, shape: Shape, out: &mut Mesh) {
+        self.tessellate_shape_ref(&shape, out);
+    }
+
+    /// Tessellate a single [`Shape`] into a [`Mesh`] without taking ownership of it.
+    ///
+    /// This call panics if the given shape is a [`Shape::Callback`] or [`Shape::Clear`].
+    /// For that, use [`Self::tessellate_clipped_shape_ref`] instead.
+    /// * `shape`: the shape to tessellate.
+    /// * `out`: triangles are appended to this.
+    pub fn tessellate_shape_ref(&mut self, shape: &Shape, out: &mut Mesh) {
         match shape {
             Shape::Noop => {}
             Shape::Vec(vec) => {
                 for shape in vec {
-                    self.tessellate_shape(shape, out);
+                    self.tessellate_shape_ref(shape, out);
                 }
             }
             Shape::Circle(circle) => {
-                self.tessellate_circle(circle, out);
+                self.tessellate_circle(*circle, out);
             }
             Shape::Ellipse(ellipse) => {
-                self.tessellate_ellipse(ellipse, out);
+                self.tessellate_ellipse(*ellipse, out);
             }
             Shape::Mesh(mesh) => {
                 profiling::scope!("mesh");
@@ -1603,19 +1630,19 @@ impl Tessellator {
                     return;
                 }
 
-                out.append_ref(&mesh);
+                out.append_ref(mesh);
             }
             Shape::LineSegment { points, stroke } => {
-                self.tessellate_line_segment(points, stroke, out);
+                self.tessellate_line_segment(*points, *stroke, out);
             }
             Shape::Path(path_shape) => {
-                self.tessellate_path(&path_shape, out);
+                self.tessellate_path(path_shape, out);
             }
             Shape::Band(band_shape) => {
-                self.tessellate_band(&band_shape, out);
+                self.tessellate_band(band_shape, out);
             }
             Shape::Rect(rect_shape) => {
-                self.tessellate_rect(&rect_shape, out);
+                self.tessellate_rect(rect_shape, out);
             }
             Shape::Text(text_shape) => {
                 if self.options.debug_paint_text_rects {
@@ -1625,12 +1652,12 @@ impl Tessellator {
                         out,
                     );
                 }
-                self.tessellate_text(&text_shape, out);
+                self.tessellate_text(text_shape, out);
             }
             Shape::QuadraticBezier(quadratic_shape) => {
-                self.tessellate_quadratic_bezier(&quadratic_shape, out);
+                self.tessellate_quadratic_bezier(quadratic_shape, out);
             }
-            Shape::CubicBezier(cubic_shape) => self.tessellate_cubic_bezier(&cubic_shape, out),
+            Shape::CubicBezier(cubic_shape) => self.tessellate_cubic_bezier(cubic_shape, out),
             Shape::Callback(_) => {
                 panic!("Shape::Callback passed to Tessellator");
             }
@@ -2488,21 +2515,50 @@ impl Tessellator {
     ///
     /// ## Returns
     /// A list of clip rectangles with matching [`Mesh`].
-    #[allow(clippy::allow_attributes, unused_mut)]
-    pub fn tessellate_shapes(&mut self, mut shapes: Vec<ClippedShape>) -> Vec<ClippedPrimitive> {
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "backwards-compatible public API"
+    )]
+    pub fn tessellate_shapes(&mut self, shapes: Vec<ClippedShape>) -> Vec<ClippedPrimitive> {
+        self.tessellate_shapes_ref(&shapes)
+    }
+
+    /// Turns [`Shape`]s into sets of triangles without taking ownership of `shapes`.
+    ///
+    /// Like [`Self::tessellate_shapes`], but borrows the input slice so the caller can keep it.
+    pub fn tessellate_shapes_ref(&mut self, shapes: &[ClippedShape]) -> Vec<ClippedPrimitive> {
         profiling::function_scope!();
 
         #[cfg(feature = "rayon")]
-        if self.options.parallel_tessellation {
-            self.parallel_tessellation_of_large_shapes(&mut shapes);
-        }
+        let mut parallel_meshes = if self.options.parallel_tessellation {
+            self.parallel_tessellation_of_large_shapes(shapes)
+                .into_iter()
+                .peekable()
+        } else {
+            Vec::new().into_iter().peekable()
+        };
 
         let mut clipped_primitives: Vec<ClippedPrimitive> = Vec::default();
 
         {
             profiling::scope!("tessellate");
+            #[cfg(feature = "rayon")]
+            for (index, clipped_shape) in shapes.iter().enumerate() {
+                if let Some((_, mesh)) = parallel_meshes.next_if(|(i, _)| *i == index) {
+                    self.tessellate_clipped_shape_parts(
+                        clipped_shape.clip_rect,
+                        &Shape::Mesh(mesh.into()),
+                        clipped_shape.transform_after_tessellation,
+                        &mut clipped_primitives,
+                    );
+                } else {
+                    self.tessellate_clipped_shape_ref(clipped_shape, &mut clipped_primitives);
+                }
+            }
+
+            #[cfg(not(feature = "rayon"))]
             for clipped_shape in shapes {
-                self.tessellate_clipped_shape(clipped_shape, &mut clipped_primitives);
+                self.tessellate_clipped_shape_ref(clipped_shape, &mut clipped_primitives);
             }
         }
 
@@ -2535,9 +2591,9 @@ impl Tessellator {
     }
 
     /// Find large shapes and throw them on the rayon thread pool,
-    /// then replace the original shape with their tessellated meshes.
+    /// returning `(index, mesh)` pairs in index order.
     #[cfg(feature = "rayon")]
-    fn parallel_tessellation_of_large_shapes(&self, shapes: &mut [ClippedShape]) {
+    fn parallel_tessellation_of_large_shapes(&self, shapes: &[ClippedShape]) -> Vec<(usize, Mesh)> {
         profiling::function_scope!();
 
         use rayon::prelude::*;
@@ -2566,7 +2622,7 @@ impl Tessellator {
             }
         }
 
-        let tessellated: Vec<(usize, Mesh)> = shapes
+        shapes
             .par_iter()
             .enumerate()
             .filter(|(_, clipped_shape)| should_parallelize(&clipped_shape.shape))
@@ -2575,15 +2631,10 @@ impl Tessellator {
                 // TODO(emilk): reuse tessellator in a thread local
                 let mut tessellator = (*self).clone();
                 let mut mesh = Mesh::default();
-                tessellator.tessellate_shape(clipped_shape.shape.clone(), &mut mesh);
+                tessellator.tessellate_shape_ref(&clipped_shape.shape, &mut mesh);
                 (index, mesh)
             })
-            .collect();
-
-        profiling::scope!("distribute results", tessellated.len().to_string());
-        for (index, mesh) in tessellated {
-            shapes[index].shape = Shape::Mesh(mesh.into());
-        }
+            .collect()
     }
 
     fn add_clip_rects(
@@ -2961,4 +3012,53 @@ fn tessellate_band_stroke_kind() {
         tessellate(StrokeKind::Outside).calc_bounds().y_range(),
         -2.0..=12.0
     );
+}
+
+#[test]
+fn tessellate_shapes_ref_matches_tessellate_shapes() {
+    use crate::*;
+
+    let long_path: Vec<Pos2> = (0..40)
+        .map(|i| pos2(i as f32 * 2.0, (i as f32 * 0.25).sin() * 10.0))
+        .collect();
+    let clip = Rect::from_min_max(pos2(0.0, -20.0), pos2(100.0, 20.0));
+    let shapes = vec![
+        ClippedShape {
+            clip_rect: clip,
+            shape: Shape::rect_filled(
+                Rect::from_min_size(pos2(1.0, 1.0), vec2(10.0, 8.0)),
+                2.0,
+                Color32::RED,
+            ),
+            transform_after_tessellation: TSTransform::IDENTITY,
+        },
+        ClippedShape {
+            clip_rect: clip,
+            shape: PathShape::line(long_path, (1.5, Color32::WHITE)).into(),
+            transform_after_tessellation: TSTransform::from_translation(vec2(5.0, 3.0)),
+        },
+        ClippedShape {
+            clip_rect: clip,
+            shape: Shape::Vec(vec![
+                Shape::circle_filled(pos2(15.0, 5.0), 4.0, Color32::BLUE),
+                Shape::Clear(Rect::from_min_size(pos2(2.0, 2.0), vec2(3.0, 3.0))),
+            ]),
+            transform_after_tessellation: TSTransform::IDENTITY,
+        },
+    ];
+
+    let from_ref =
+        Tessellator::new(1.0, Default::default(), [1, 1], vec![]).tessellate_shapes_ref(&shapes);
+    let from_owned =
+        Tessellator::new(1.0, Default::default(), [1, 1], vec![]).tessellate_shapes(shapes);
+
+    assert_eq!(from_ref.len(), from_owned.len());
+    for (a, b) in core::iter::zip(&from_ref, &from_owned) {
+        assert_eq!(a.clip_rect, b.clip_rect);
+        match (&a.primitive, &b.primitive) {
+            (Primitive::Mesh(ma), Primitive::Mesh(mb)) => assert_eq!(ma, mb),
+            (Primitive::Clear(ra), Primitive::Clear(rb)) => assert_eq!(ra, rb),
+            _ => panic!("mismatched primitive variants"),
+        }
+    }
 }
