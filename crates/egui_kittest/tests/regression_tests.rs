@@ -1129,3 +1129,33 @@ pub fn scene_with_zero_rect_and_unbounded_zoom_should_not_produce_nan() {
         "scene_rect: {scene_rect:?}"
     );
 }
+
+/// Keys in a combination should be released in reverse order of being pressed,
+/// like a real keyboard chord (and like [`Harness::key_combination`]).
+#[test]
+fn key_combination_modifiers_releases_keys_in_reverse_order() {
+    let mut harness = Harness::new_ui_state(
+        |ui, released_order: &mut Vec<egui::Key>| {
+            for event in ui.input(|i| i.events.clone()) {
+                if let egui::Event::Key {
+                    key,
+                    pressed: false,
+                    ..
+                } = event
+                {
+                    released_order.push(key);
+                }
+            }
+        },
+        Vec::new(),
+    );
+
+    harness.key_combination_modifiers(Modifiers::COMMAND, &[egui::Key::A, egui::Key::B]);
+    harness.run();
+
+    assert_eq!(
+        *harness.state(),
+        [egui::Key::B, egui::Key::A],
+        "keys should be released last-pressed-first"
+    );
+}
