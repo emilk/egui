@@ -27,6 +27,7 @@ impl DatePickerPopupState {
 pub(crate) struct DatePickerPopup<'a> {
     pub selection: &'a mut Date,
     pub button_id: Id,
+    pub just_opened: bool,
     pub combo_boxes: bool,
     pub arrows: bool,
     pub calendar: bool,
@@ -45,6 +46,11 @@ impl DatePickerPopup<'_> {
         let mut popup_state = ui
             .data_mut(|data| data.get_persisted::<DatePickerPopupState>(id))
             .unwrap_or_default();
+        if self.just_opened {
+            // Start over from the selection, even if the last edit was dismissed without
+            // using the Cancel button (e.g. by pressing Escape or clicking elsewhere).
+            popup_state.setup = false;
+        }
         if !popup_state.setup {
             popup_state.year = self.selection.year();
             popup_state.month = self.selection.month();

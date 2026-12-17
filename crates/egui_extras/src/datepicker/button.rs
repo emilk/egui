@@ -149,7 +149,9 @@ impl Widget for DatePickerButton<'_> {
             button = button.fill(visuals.weak_bg_fill).stroke(visuals.bg_stroke);
         }
         let mut button_response = ui.add(button);
+        let mut just_opened = false;
         if button_response.clicked() {
+            just_opened = !button_state.picker_visible;
             button_state.picker_visible = true;
             ui.data_mut(|data| data.insert_persisted(id, button_state.clone()));
         }
@@ -186,6 +188,7 @@ impl Widget for DatePickerButton<'_> {
                             DatePickerPopup {
                                 selection: self.selection,
                                 button_id: id,
+                                just_opened,
                                 combo_boxes: self.combo_boxes,
                                 arrows: self.arrows,
                                 calendar: self.calendar,
