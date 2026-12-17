@@ -536,7 +536,13 @@ impl Area {
             size
         });
 
-        let constrain = constrain && !restored_without_size;
+        // We don't constrain during a sizing pass: the size is only a guess, and
+        // constraining with it would move the area to a position it keeps even
+        // after the real size is known (e.g. a window opened at the bottom of the
+        // screen would keep a gap to the bottom). The next frame constrains with
+        // the real size. This is the same reason we skip constraining a restored
+        // area whose size is not yet known.
+        let constrain = constrain && !restored_without_size && !sizing_pass;
 
         // We should never be interactable during a sizing pass, since then we are shown at a different
         // size which might interfere with hover state of the hovered widget causing popup feedback loops.
