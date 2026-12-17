@@ -45,11 +45,28 @@ pub enum PassMode {
     /// Run [`crate::App::logic`], plus the ui and painting if the viewport is visible.
     Full,
 
-    /// Run only [`crate::App::logic`]: no egui pass and no painting.
+    /// Run [`crate::App::logic`] without painting this viewport.
     ///
     /// Used when the window was asked to redraw, but the windowing system hasn't let it
-    /// (e.g. a Wayland compositor withholding frame callbacks from a hidden window).
+    /// (e.g. a Wayland compositor withholding frame callbacks from an occluded window).
+    /// If the viewport has visible descendant viewports, or is a deferred child viewport
+    /// with pending input/viewport events, its UI still runs without painting so those
+    /// descendants can be updated or closed and drained input events are not lost.
     LogicOnly,
+}
+
+/// Returns `true` when a deferred child viewport in [`PassMode::LogicOnly`] has already-drained
+/// input or viewport events that must be processed by a non-painting UI pass instead of being
+/// dropped.
+pub(crate) fn has_pending_deferred_logic_only_input(
+    mode: PassMode,
+    has_viewport_ui_cb: bool,
+    raw_input: &egui::RawInput,
+    viewport_info: &egui::ViewportInfo,
+) -> bool {
+    mode == PassMode::LogicOnly
+        && has_viewport_ui_cb
+        && (!raw_input.events.is_empty() || !viewport_info.events.is_empty())
 }
 
 /// Create an egui context, restoring it from storage if possible.
@@ -223,5 +240,65 @@ pub(crate) fn on_accesskit_window_event(
             // so there's no need to repaint.
             EventResult::Wait
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deferred_logic_only_pending_input_gating() {
+        let empty_raw = egui::RawInput::default();
+        let mut raw_with_key = egui::RawInput::default();
+        raw_with_key.events.push(egui::Event::Key {
+            key: egui::Key::ArrowRight,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+
+        let empty_info = egui::ViewportInfo::default();
+        let mut info_with_close = egui::ViewportInfo::default();
+        info_with_close.events.push(egui::ViewportEvent::Close);
+
+        // Deferred child in LogicOnly with pending raw or viewport events must run its UI pass.
+        assert!(has_pending_deferred_logic_only_input(
+            PassMode::LogicOnly,
+            true,
+            &raw_with_key,
+            &empty_info,
+        ));
+        assert!(has_pending_deferred_logic_only_input(
+            PassMode::LogicOnly,
+            true,
+            &empty_raw,
+            &info_with_close,
+        ));
+
+        // Deferred child in LogicOnly with no events stays idle.
+        assert!(!has_pending_deferred_logic_only_input(
+            PassMode::LogicOnly,
+            true,
+            &empty_raw,
+            &empty_info,
+        ));
+
+        // Root viewport uses App::logic (`update_logic_only`) instead.
+        assert!(!has_pending_deferred_logic_only_input(
+            PassMode::LogicOnly,
+            false,
+            &raw_with_key,
+            &info_with_close,
+        ));
+
+        // Full mode does not override hidden-window behavior.
+        assert!(!has_pending_deferred_logic_only_input(
+            PassMode::Full,
+            true,
+            &raw_with_key,
+            &info_with_close,
+        ));
     }
 }
