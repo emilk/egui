@@ -105,6 +105,8 @@ impl<'a> WidgetAtom<'a> {
             sense |= select_sense;
         }
         let id = id.unwrap_or_else(|| ui.next_auto_id());
+        let mut container = container;
+        container.id.get_or_insert(id);
         let container = container.measure(ui, available_size);
         SizedWidgetAtom {
             id,
