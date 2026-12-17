@@ -1,6 +1,6 @@
 use super::popup::DatePickerPopup;
 use core::ops::RangeInclusive;
-use egui::{Area, Button, Frame, InnerResponse, Key, Order, RichText, Ui, Widget};
+use egui::{Area, Button, Frame, InnerResponse, Key, LayerId, Order, RichText, Ui, Widget};
 use jiff::civil::Date;
 
 #[derive(Default, Clone)]
@@ -134,6 +134,18 @@ impl Widget for DatePickerButton<'_> {
         let mut button_state = ui
             .data_mut(|data| data.get_persisted::<DatePickerButtonState>(id))
             .unwrap_or_default();
+
+        // The popup is only drawn while the button is drawn. If the button was not shown
+        // last frame (e.g. it is in a closed window or a collapsed section), do not restore
+        // an old popup: it would reappear without the user opening it again.
+        let popup_layer_id = LayerId::new(Order::Foreground, id);
+        let popup_was_shown = ui
+            .ctx()
+            .memory(|mem| mem.areas().visible_last_frame(&popup_layer_id));
+        if button_state.picker_visible && !popup_was_shown {
+            button_state.picker_visible = false;
+            ui.data_mut(|data| data.insert_persisted(id, button_state.clone()));
+        }
 
         let mut text = if self.show_icon {
             RichText::new(format!("{} 📆", self.selection.strftime(&self.format)))
