@@ -29,6 +29,10 @@ pub(crate) struct AppRunner {
     // Output for the last run:
     textures_delta: TexturesDelta,
     clipped_primitives: Option<Vec<egui::ClippedPrimitive>>,
+
+    /// Did [`epi::App::logic`] run without [`epi::App::ui`] since the last paint,
+    /// because we were hidden?
+    pub(crate) ui_is_stale: bool,
 }
 
 impl Drop for AppRunner {
@@ -179,6 +183,7 @@ impl AppRunner {
             screenshot_commands_with_frame_delay: vec![],
             textures_delta: Default::default(),
             clipped_primitives: None,
+            ui_is_stale: false,
         };
 
         runner.input.raw.max_texture_side = Some(runner.painter.max_texture_side());
@@ -316,6 +321,7 @@ impl AppRunner {
             .unwrap_or(true);
 
         if is_visible {
+            self.ui_is_stale = false;
             let mut full_output = self.egui_ctx.run_ui(raw_input, |ui| {
                 self.app.logic(ui.ctx(), &mut self.frame);
                 self.app.ui(ui, &mut self.frame);
@@ -355,9 +361,13 @@ impl AppRunner {
             self.textures_delta.append(textures_delta);
             self.clipped_primitives = Some(self.egui_ctx.tessellate(shapes, pixels_per_point));
         } else {
-            // The tab is hidden, so we run no egui pass at all.
+            // We are hidden, so we run no egui pass at all.
             // That way all ui state is left untouched, and is still there
-            // when the tab is shown again.
+            // when we are shown again.
+
+            // We only notice being shown again if it is us who hid,
+            // and not `App::raw_input_hook`.
+            self.ui_is_stale = self.input.is_occluded();
 
             let egui::LogicOutput {
                 platform_output,

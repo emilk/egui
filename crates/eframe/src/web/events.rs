@@ -5,6 +5,7 @@ use super::{
     location_hash, modifiers_from_kb_event, modifiers_from_mouse_event, modifiers_from_wheel_event,
     native_pixels_per_point, pos_from_mouse_event, prefers_color_scheme, primary_touch_pos,
     push_touches, text_from_keyboard_event, translate_key,
+    web_runner::{ANIMATION_FRAME_TIMEOUT_MS, MIN_ANIMATION_TIMEOUT_MS},
 };
 
 use js_sys::Reflect;
@@ -28,7 +29,31 @@ pub(crate) fn paint_and_schedule(runner_ref: &WebRunner) -> Result<(), JsValue> 
     Ok(())
 }
 
+/// Called when the browser gave us no animation frame for [`ANIMATION_FRAME_TIMEOUT_MS`].
+///
+/// It will only call `App::logic` if needed, but will always schedule the next call,
+/// which comes sooner if a repaint is requested before that.
+pub(crate) fn logic_and_schedule(runner_ref: &WebRunner) -> Result<(), JsValue> {
+    if let Some(mut runner_lock) = runner_ref.try_lock() {
+        // Nothing we paint would be shown, so `paint_if_needed` only runs `App::logic`.
+        runner_lock.input.animation_frames_are_stalled = true;
+        paint_if_needed(&mut runner_lock);
+
+        let secs_until_repaint = runner_lock.needs_repaint.when_to_repaint() - super::now_sec();
+        let delay_ms = ((1000.0 * secs_until_repaint).ceil() as i32)
+            .clamp(MIN_ANIMATION_TIMEOUT_MS, ANIMATION_FRAME_TIMEOUT_MS);
+        drop(runner_lock);
+        runner_ref.schedule_timeout(delay_ms)?;
+    }
+    Ok(())
+}
+
 fn paint_if_needed(runner: &mut AppRunner) {
+    if runner.ui_is_stale && !runner.input.is_occluded() {
+        // We are shown again, and have things to show that were never painted.
+        runner.needs_repaint.repaint_asap();
+    }
+
     if runner.needs_repaint.needs_repaint() {
         if runner.has_outstanding_paint_data() {
             // We have already run the logic, e.g. in an on-click event,
@@ -132,32 +157,12 @@ fn install_blur_focus(runner_ref: &WebRunner, target: &EventTarget) -> Result<()
     // NOTE: because of the text agent we sometime miss 'blur' events,
     // so we also poll the focus state each frame in `AppRunner::logic`.
     for event_name in ["blur", "focus", "visibilitychange"] {
-        let closure =
-            move |_event: web_sys::MouseEvent, runner: &mut AppRunner, web_runner: &WebRunner| {
-                log::trace!("{} {event_name:?}", runner.canvas().id());
-                runner.update_focus();
+        let closure = move |_event: web_sys::MouseEvent, runner: &mut AppRunner| {
+            log::trace!("{} {event_name:?}", runner.canvas().id());
+            runner.update_focus();
+        };
 
-                if event_name == "visibilitychange" {
-                    // The tab was hidden or shown. An in-flight `requestAnimationFrame` is paused
-                    // while hidden, so reschedule the paint loop using the scheduling mechanism
-                    // (`setTimeout` vs `requestAnimationFrame`) appropriate for the new state.
-                    // This keeps `App::update` running while hidden, and switches back to smooth
-                    // animation frames once visible again.
-                    if let Err(err) = web_runner.reschedule_frame() {
-                        log::error!(
-                            "Failed to reschedule frame on visibility change: {}",
-                            super::string_from_js_value(&err)
-                        );
-                    }
-                }
-            };
-
-        runner_ref.add_event_listener_ex(
-            target,
-            event_name,
-            &web_sys::AddEventListenerOptions::default(),
-            closure,
-        )?;
+        runner_ref.add_event_listener(target, event_name, closure)?;
     }
     Ok(())
 }
@@ -1098,6 +1103,10 @@ impl ResizeObserverContext {
                 if DEBUG_RESIZE {
                     log::info!("ResizeObserverContext callback");
                 }
+                // The first frame can be slow, and the timeout of `WebRunner::start`
+                // must not take that for a stall:
+                runner_ref.clear_animation_stall();
+
                 // Only call the wrapped closure if the egui code has not panicked
                 if let Some(mut runner_lock) = runner_ref.try_lock() {
                     let canvas = runner_lock.canvas();
@@ -1194,4 +1203,52 @@ fn get_display_size(resize_observer_entries: &js_sys::Array) -> Result<(u32, u32
     }
 
     Ok(((width.round() * dpr) as u32, (height.round() * dpr) as u32))
+}
+
+/// An `IntersectionObserver` tells us when the canvas is scrolled out of view.
+///
+/// It also does when we are in an `<iframe>` that is scrolled out of view,
+/// even one of another origin.
+pub struct IntersectionObserverContext {
+    observer: web_sys::IntersectionObserver,
+
+    // Kept so it is not dropped until we are done with it.
+    _closure: Closure<dyn FnMut(js_sys::Array)>,
+}
+
+impl Drop for IntersectionObserverContext {
+    fn drop(&mut self) {
+        self.observer.disconnect();
+    }
+}
+
+impl IntersectionObserverContext {
+    pub fn new(
+        runner_ref: &WebRunner,
+        canvas: &web_sys::HtmlCanvasElement,
+    ) -> Result<Self, JsValue> {
+        let closure = Closure::wrap(Box::new({
+            let runner_ref = runner_ref.clone();
+            move |entries: js_sys::Array| {
+                // The last entry is the latest one.
+                let Ok(entry) = entries
+                    .at(-1)
+                    .dyn_into::<web_sys::IntersectionObserverEntry>()
+                else {
+                    return;
+                };
+                if let Some(mut runner_lock) = runner_ref.try_lock() {
+                    runner_lock.input.canvas_is_offscreen = !entry.is_intersecting();
+                }
+            }
+        }) as Box<dyn FnMut(js_sys::Array)>);
+
+        let observer = web_sys::IntersectionObserver::new(closure.as_ref().unchecked_ref())?;
+        observer.observe(canvas);
+
+        Ok(Self {
+            observer,
+            _closure: closure,
+        })
+    }
 }

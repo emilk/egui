@@ -261,6 +261,8 @@ web-sys = { workspace = true, features = [
   "HtmlInputElement",
   "InputEvent",
   "ImageData",
+  "IntersectionObserver",
+  "IntersectionObserverEntry",
   "KeyboardEvent",
   "Location",
   "MediaQueryList",

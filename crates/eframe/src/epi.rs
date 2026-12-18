@@ -169,6 +169,7 @@ pub trait App {
     ///
     /// While the window is hidden, `eframe` runs no egui pass at all (so that no ui state is
     /// disturbed), and calls this via [`egui::Context::run_logic`] instead.
+    /// On web, that is while the browser tab is hidden or the canvas is scrolled out of view.
     /// You can then still tell that the window is hidden with
     /// [`egui::InputState::viewport`], but the rest of [`egui::Context::input`]
     /// (events, time, …) is that of the last shown frame.
