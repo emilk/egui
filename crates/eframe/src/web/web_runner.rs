@@ -17,6 +17,11 @@ use super::{
 /// Also how often we then check if a repaint has been requested.
 pub(crate) const ANIMATION_FRAME_TIMEOUT_MS: i32 = 100;
 
+/// The shortest time between two calls to [`App::logic`] without an animation frame.
+///
+/// A lower bound, so that a busy but hidden app leaves time for the rest of the page.
+pub(crate) const MIN_ANIMATION_TIMEOUT_MS: i32 = 10;
+
 /// This is how `eframe` runs your web application
 ///
 /// This is cheap to clone.

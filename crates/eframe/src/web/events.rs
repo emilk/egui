@@ -4,7 +4,8 @@ use super::{
     AppRunner, Closure, DEBUG_RESIZE, JsCast as _, JsValue, WebRunner, button_from_mouse_event,
     location_hash, modifiers_from_kb_event, modifiers_from_mouse_event, modifiers_from_wheel_event,
     native_pixels_per_point, pos_from_mouse_event, prefers_color_scheme, primary_touch_pos,
-    push_touches, text_from_keyboard_event, translate_key, web_runner::ANIMATION_FRAME_TIMEOUT_MS,
+    push_touches, text_from_keyboard_event, translate_key,
+    web_runner::{ANIMATION_FRAME_TIMEOUT_MS, MIN_ANIMATION_TIMEOUT_MS},
 };
 
 use js_sys::Reflect;
@@ -33,9 +34,6 @@ pub(crate) fn paint_and_schedule(runner_ref: &WebRunner) -> Result<(), JsValue> 
 /// It will only call `App::logic` if needed, but will always schedule the next call,
 /// which comes sooner if a repaint is requested before that.
 pub(crate) fn logic_and_schedule(runner_ref: &WebRunner) -> Result<(), JsValue> {
-    // A lower bound, so that a busy but hidden app leaves time for the rest of the page.
-    const MIN_DELAY_MS: i32 = 10;
-
     if let Some(mut runner_lock) = runner_ref.try_lock() {
         // Nothing we paint would be shown, so `paint_if_needed` only runs `App::logic`.
         runner_lock.input.animation_frames_are_stalled = true;
@@ -43,7 +41,7 @@ pub(crate) fn logic_and_schedule(runner_ref: &WebRunner) -> Result<(), JsValue> 
 
         let secs_until_repaint = runner_lock.needs_repaint.when_to_repaint() - super::now_sec();
         let delay_ms = ((1000.0 * secs_until_repaint).ceil() as i32)
-            .clamp(MIN_DELAY_MS, ANIMATION_FRAME_TIMEOUT_MS);
+            .clamp(MIN_ANIMATION_TIMEOUT_MS, ANIMATION_FRAME_TIMEOUT_MS);
         drop(runner_lock);
         runner_ref.schedule_timeout(delay_ms)?;
     }
