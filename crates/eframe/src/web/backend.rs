@@ -54,15 +54,16 @@ impl WebInput {
             .or_default();
         viewport.native_pixels_per_point = Some(super::native_pixels_per_point());
 
-        viewport.occluded = Some(self.is_hidden());
+        viewport.occluded = Some(self.is_occluded());
 
         raw_input
     }
 
     /// Would nothing we paint be shown?
     ///
-    /// A hidden canvas is effectively occluded.
-    pub fn is_hidden(&self) -> bool {
+    /// That is so in a hidden tab, when the canvas is scrolled out of view,
+    /// and when the browser gives us no animation frames.
+    pub fn is_occluded(&self) -> bool {
         let tab_is_hidden = web_sys::window()
             .and_then(|w| w.document())
             .is_some_and(|doc| doc.hidden());

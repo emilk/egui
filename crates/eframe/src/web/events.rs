@@ -51,7 +51,7 @@ pub(crate) fn logic_and_schedule(runner_ref: &WebRunner) -> Result<(), JsValue> 
 }
 
 fn paint_if_needed(runner: &mut AppRunner) {
-    if runner.ui_is_stale && !runner.input.is_hidden() {
+    if runner.ui_is_stale && !runner.input.is_occluded() {
         // We are shown again, and have things to show that were never painted.
         runner.needs_repaint.repaint_asap();
     }

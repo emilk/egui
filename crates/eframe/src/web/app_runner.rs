@@ -367,7 +367,7 @@ impl AppRunner {
 
             // We only notice being shown again if it is us who hid,
             // and not `App::raw_input_hook`.
-            self.ui_is_stale = self.input.is_hidden();
+            self.ui_is_stale = self.input.is_occluded();
 
             let egui::LogicOutput {
                 platform_output,
