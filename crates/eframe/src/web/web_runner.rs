@@ -11,7 +11,8 @@ use super::{
     text_agent::TextAgent,
 };
 
-/// How long we wait for an animation frame before we run [`App::logic`] without one.
+/// How long we wait for an animation frame after calling `requestAnimationFrame`
+/// before we run [`App::logic`] without one.
 ///
 /// Also how often we then check if a repaint has been requested.
 pub(crate) const ANIMATION_FRAME_TIMEOUT_MS: i32 = 100;
