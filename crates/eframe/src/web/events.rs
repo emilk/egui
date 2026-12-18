@@ -1153,6 +1153,10 @@ impl ResizeObserverContext {
                 if DEBUG_RESIZE {
                     log::info!("ResizeObserverContext callback");
                 }
+                // The first frame can be slow, and the timeout of `WebRunner::start`
+                // must not take that for a stall:
+                runner_ref.clear_animation_stall();
+
                 // Only call the wrapped closure if the egui code has not panicked
                 if let Some(mut runner_lock) = runner_ref.try_lock() {
                     let canvas = runner_lock.canvas();

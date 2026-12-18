@@ -286,12 +286,7 @@ impl WebRunner {
                 // This drops the `closure` and allows another
                 // animation frame to be scheduled
                 let _ = web_runner.frame.take();
-                if let Some(timeout) = web_runner.animation_timeout.take() {
-                    timeout.cancel(&web_sys::window().unwrap());
-                }
-                if let Some(mut runner) = web_runner.try_lock() {
-                    runner.input.animation_frames_are_stalled = false;
-                }
+                web_runner.clear_animation_stall();
                 events::paint_and_schedule(&web_runner)
             }
         });
@@ -304,6 +299,19 @@ impl WebRunner {
         });
 
         Ok(())
+    }
+
+    /// The browser is rendering us, so our animation frames are not stalled.
+    ///
+    /// Call this first in each callback that the browser only makes while it renders us.
+    /// That way slow work in the callback does not count as waiting for an animation frame.
+    pub(crate) fn clear_animation_stall(&self) {
+        if let Some(timeout) = self.animation_timeout.take() {
+            timeout.cancel(&web_sys::window().unwrap());
+        }
+        if let Some(mut runner) = self.try_lock() {
+            runner.input.animation_frames_are_stalled = false;
+        }
     }
 
     /// Call [`events::logic_and_schedule`] in `delay_ms`, unless an animation frame comes first.
