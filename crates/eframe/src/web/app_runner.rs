@@ -33,6 +33,11 @@ pub(crate) struct AppRunner {
     /// Did [`epi::App::logic`] run without [`epi::App::ui`] since the last paint,
     /// because we were hidden?
     pub(crate) ui_is_stale: bool,
+
+    /// Run [`epi::App::ui`] and paint the next frame, even if we are hidden.
+    ///
+    /// See [`ViewportCommand::RequestPaintWhileHidden`].
+    paint_while_hidden: bool,
 }
 
 impl Drop for AppRunner {
@@ -184,6 +189,7 @@ impl AppRunner {
             textures_delta: Default::default(),
             clipped_primitives: None,
             ui_is_stale: false,
+            paint_while_hidden: false,
         };
 
         runner.input.raw.max_texture_side = Some(runner.painter.max_texture_side());
@@ -320,7 +326,12 @@ impl AppRunner {
             .and_then(|v| v.visible())
             .unwrap_or(true);
 
-        if is_visible {
+        // Nothing we paint while hidden is shown, but someone may want the pixels anyway,
+        // e.g. to screenshot an app that is scrolled out of view:
+        let wants_paint = core::mem::take(&mut self.paint_while_hidden)
+            || !self.screenshot_commands_with_frame_delay.is_empty();
+
+        if is_visible || wants_paint {
             self.ui_is_stale = false;
             let mut full_output = self.egui_ctx.run_ui(raw_input, |ui| {
                 self.app.logic(ui.ctx(), &mut self.frame);
@@ -390,6 +401,12 @@ impl AppRunner {
                 ViewportCommand::Screenshot(callback) => {
                     self.screenshot_commands_with_frame_delay
                         .push((callback, 1));
+                    // A hidden canvas is not painted again by itself:
+                    self.needs_repaint.repaint_asap();
+                }
+                ViewportCommand::RequestPaintWhileHidden => {
+                    self.paint_while_hidden = true;
+                    self.needs_repaint.repaint_asap();
                 }
                 ViewportCommand::SetTheme(_) => {
                     // Web has no window decorations to theme, egui visuals follow the configured theme.
