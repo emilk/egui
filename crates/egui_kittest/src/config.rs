@@ -41,6 +41,13 @@ pub struct Config {
     /// Default is `true`.
     check_painted_vertical_alignment: bool,
 
+    /// Should [`crate::Harness::run`] wait for the ui to stop loading?
+    ///
+    /// See [`crate::HarnessBuilder::with_wait_for_loading`].
+    ///
+    /// Default is `true`.
+    wait_for_loading: bool,
+
     windows: OsConfig,
     mac: OsConfig,
     linux: OsConfig,
@@ -54,6 +61,7 @@ impl Default for Config {
             max_failed_pixels: 0,
             diagnostic_max_steps: 100,
             check_painted_vertical_alignment: true,
+            wait_for_loading: true,
             windows: Default::default(),
             mac: Default::default(),
             linux: Default::default(),
@@ -163,6 +171,15 @@ impl Config {
     /// Default is 100.
     pub fn diagnostic_max_steps(&self) -> u64 {
         self.diagnostic_max_steps
+    }
+
+    /// Should [`crate::Harness::run`] wait for the ui to stop loading?
+    ///
+    /// See [`crate::HarnessBuilder::with_wait_for_loading`].
+    ///
+    /// Default is `true`.
+    pub fn wait_for_loading(&self) -> bool {
+        self.wait_for_loading
     }
 }
 

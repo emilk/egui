@@ -59,6 +59,9 @@ diagnostic_max_steps = 100
 # check for nearly centered rows of painted shapes before taking a snapshot
 check_painted_vertical_alignment = true
 
+# `Harness::run` waits for widgets that are marked as busy (e.g. a spinner) to go away
+wait_for_loading = true
+
 [windows]
 threshold = 0.6
 max_failed_pixels = 0

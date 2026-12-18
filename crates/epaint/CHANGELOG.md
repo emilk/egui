@@ -5,6 +5,11 @@ This file is updated upon each release.
 Changes since the last release can be found at <https://github.com/emilk/egui/compare/latest...HEAD> or by running the `scripts/generate_changelog.py` script.
 
 
+## 0.38.1 - 2026-12-14
+* Speed up text rendering when mixing font sizes [#8911](https://github.com/emilk/egui/pull/8911) by [@lucasmerlin](https://github.com/lucasmerlin)
+* Tint monochrome EBDT/CBDT mask bitmaps with the text color [#9033](https://github.com/emilk/egui/pull/9033) by [@O1sumitkumar](https://github.com/O1sumitkumar)
+
+
 ## 0.38.0 - 2026-12-01
 ### ⭐ Added
 * Add `LayoutSection::wrap_indent` for hanging indents [#8939](https://github.com/emilk/egui/pull/8939) by [@emilk](https://github.com/emilk)
