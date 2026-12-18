@@ -40,7 +40,7 @@ pub struct WebRunner {
     frame: Rc<RefCell<Option<AnimationFrameRequest>>>,
 
     /// Fires if the browser does not give us the animation frame of [`Self::frame`] in time.
-    timeout: Rc<RefCell<Option<AnimationFrameRequest>>>,
+    animation_timeout: Rc<RefCell<Option<AnimationFrameRequest>>>,
 
     resize_observer: Rc<RefCell<Option<ResizeObserverContext>>>,
 
@@ -58,7 +58,7 @@ impl WebRunner {
             app_runner: Rc::new(RefCell::new(None)),
             events_to_unsubscribe: Rc::new(RefCell::new(Default::default())),
             frame: Default::default(),
-            timeout: Default::default(),
+            animation_timeout: Default::default(),
             resize_observer: Default::default(),
             intersection_observer: Default::default(),
         }
@@ -157,7 +157,7 @@ impl WebRunner {
         self.unsubscribe_from_all_events();
 
         let window = web_sys::window().unwrap();
-        for request in [self.frame.take(), self.timeout.take()]
+        for request in [self.frame.take(), self.animation_timeout.take()]
             .into_iter()
             .flatten()
         {
@@ -286,7 +286,7 @@ impl WebRunner {
                 // This drops the `closure` and allows another
                 // animation frame to be scheduled
                 let _ = web_runner.frame.take();
-                if let Some(timeout) = web_runner.timeout.take() {
+                if let Some(timeout) = web_runner.animation_timeout.take() {
                     timeout.cancel(&web_sys::window().unwrap());
                 }
                 if let Some(mut runner) = web_runner.try_lock() {
@@ -310,14 +310,14 @@ impl WebRunner {
     ///
     /// Does nothing if there is already a timeout in flight.
     pub(crate) fn schedule_timeout(&self, delay_ms: i32) -> Result<(), wasm_bindgen::JsValue> {
-        if self.timeout.borrow().is_some() {
+        if self.animation_timeout.borrow().is_some() {
             return Ok(());
         }
 
         let closure = Closure::once({
             let web_runner = self.clone();
             move || {
-                let _ = web_runner.timeout.take();
+                let _ = web_runner.animation_timeout.take();
                 events::logic_and_schedule(&web_runner)
             }
         });
@@ -328,11 +328,13 @@ impl WebRunner {
                 closure.as_ref().unchecked_ref(),
                 delay_ms,
             )?;
-        self.timeout.borrow_mut().replace(AnimationFrameRequest {
-            id,
-            kind: AnimationFrameKind::Timeout,
-            _closure: closure,
-        });
+        self.animation_timeout
+            .borrow_mut()
+            .replace(AnimationFrameRequest {
+                id,
+                kind: AnimationFrameKind::Timeout,
+                _closure: closure,
+            });
 
         Ok(())
     }
