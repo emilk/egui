@@ -1097,54 +1097,6 @@ impl Drop for ResizeObserverContext {
     }
 }
 
-/// An `IntersectionObserver` tells us when the canvas is scrolled out of view.
-///
-/// It also does when we are in an `<iframe>` that is scrolled out of view,
-/// even one of another origin.
-pub struct IntersectionObserverContext {
-    observer: web_sys::IntersectionObserver,
-
-    // Kept so it is not dropped until we are done with it.
-    _closure: Closure<dyn FnMut(js_sys::Array)>,
-}
-
-impl Drop for IntersectionObserverContext {
-    fn drop(&mut self) {
-        self.observer.disconnect();
-    }
-}
-
-impl IntersectionObserverContext {
-    pub fn new(
-        runner_ref: &WebRunner,
-        canvas: &web_sys::HtmlCanvasElement,
-    ) -> Result<Self, JsValue> {
-        let closure = Closure::wrap(Box::new({
-            let runner_ref = runner_ref.clone();
-            move |entries: js_sys::Array| {
-                // The last entry is the latest one.
-                let Ok(entry) = entries
-                    .at(-1)
-                    .dyn_into::<web_sys::IntersectionObserverEntry>()
-                else {
-                    return;
-                };
-                if let Some(mut runner_lock) = runner_ref.try_lock() {
-                    runner_lock.input.canvas_is_offscreen = !entry.is_intersecting();
-                }
-            }
-        }) as Box<dyn FnMut(js_sys::Array)>);
-
-        let observer = web_sys::IntersectionObserver::new(closure.as_ref().unchecked_ref())?;
-        observer.observe(canvas);
-
-        Ok(Self {
-            observer,
-            _closure: closure,
-        })
-    }
-}
-
 impl ResizeObserverContext {
     pub fn new(runner_ref: &WebRunner) -> Result<Self, JsValue> {
         let closure = Closure::wrap(Box::new({
@@ -1253,4 +1205,52 @@ fn get_display_size(resize_observer_entries: &js_sys::Array) -> Result<(u32, u32
     }
 
     Ok(((width.round() * dpr) as u32, (height.round() * dpr) as u32))
+}
+
+/// An `IntersectionObserver` tells us when the canvas is scrolled out of view.
+///
+/// It also does when we are in an `<iframe>` that is scrolled out of view,
+/// even one of another origin.
+pub struct IntersectionObserverContext {
+    observer: web_sys::IntersectionObserver,
+
+    // Kept so it is not dropped until we are done with it.
+    _closure: Closure<dyn FnMut(js_sys::Array)>,
+}
+
+impl Drop for IntersectionObserverContext {
+    fn drop(&mut self) {
+        self.observer.disconnect();
+    }
+}
+
+impl IntersectionObserverContext {
+    pub fn new(
+        runner_ref: &WebRunner,
+        canvas: &web_sys::HtmlCanvasElement,
+    ) -> Result<Self, JsValue> {
+        let closure = Closure::wrap(Box::new({
+            let runner_ref = runner_ref.clone();
+            move |entries: js_sys::Array| {
+                // The last entry is the latest one.
+                let Ok(entry) = entries
+                    .at(-1)
+                    .dyn_into::<web_sys::IntersectionObserverEntry>()
+                else {
+                    return;
+                };
+                if let Some(mut runner_lock) = runner_ref.try_lock() {
+                    runner_lock.input.canvas_is_offscreen = !entry.is_intersecting();
+                }
+            }
+        }) as Box<dyn FnMut(js_sys::Array)>);
+
+        let observer = web_sys::IntersectionObserver::new(closure.as_ref().unchecked_ref())?;
+        observer.observe(canvas);
+
+        Ok(Self {
+            observer,
+            _closure: closure,
+        })
+    }
 }
