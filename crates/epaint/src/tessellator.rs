@@ -19,6 +19,8 @@ use crate::{
 
 // ----------------------------------------------------------------------------
 
+mod gaussian;
+
 #[expect(clippy::approx_constant)]
 mod precomputed_vertices {
     // fn main() {
@@ -552,7 +554,7 @@ impl Path {
 pub mod path {
     //! Helpers for constructing paths
     use crate::{CornerRadiusF32, RoundedRect};
-    use emath::{Pos2, pos2};
+    use emath::{Pos2, Vec2, pos2};
 
     /// overwrites existing points
     pub fn rounded_rectangle(path: &mut Vec<Pos2>, rounded_rect: RoundedRect) {
@@ -620,34 +622,41 @@ pub mod path {
     //   - quadrant 3: right top
     // * angle 4 * TAU / 4 = right
     pub fn add_circle_quadrant(path: &mut Vec<Pos2>, center: Pos2, radius: f32, quadrant: f32) {
-        use super::precomputed_vertices::{CIRCLE_8, CIRCLE_16, CIRCLE_32, CIRCLE_64, CIRCLE_128};
-
-        // These cutoffs are based on a high-dpi display. TODO(emilk): use pixels_per_point here?
-        // same cutoffs as in add_circle
-
         if radius <= 0.0 {
             path.push(center);
-        } else if radius <= 2.0 {
-            let offset = quadrant as usize * 2;
-            let quadrant_vertices = &CIRCLE_8[offset..=offset + 2];
-            path.extend(quadrant_vertices.iter().map(|&n| center + radius * n));
-        } else if radius <= 5.0 {
-            let offset = quadrant as usize * 4;
-            let quadrant_vertices = &CIRCLE_16[offset..=offset + 4];
-            path.extend(quadrant_vertices.iter().map(|&n| center + radius * n));
-        } else if radius < 18.0 {
-            let offset = quadrant as usize * 8;
-            let quadrant_vertices = &CIRCLE_32[offset..=offset + 8];
-            path.extend(quadrant_vertices.iter().map(|&n| center + radius * n));
-        } else if radius < 50.0 {
-            let offset = quadrant as usize * 16;
-            let quadrant_vertices = &CIRCLE_64[offset..=offset + 16];
-            path.extend(quadrant_vertices.iter().map(|&n| center + radius * n));
         } else {
-            let offset = quadrant as usize * 32;
-            let quadrant_vertices = &CIRCLE_128[offset..=offset + 32];
-            path.extend(quadrant_vertices.iter().map(|&n| center + radius * n));
+            let arc = quadrant_vertices(radius, quadrant as usize, 0.0);
+            path.extend(arc.iter().map(|&n| center + radius * n));
         }
+    }
+
+    /// Clockwise unit vectors for one quadrant (0..4), including both endpoints.
+    /// Concentric arcs can share the outermost arc's sampling to connect matching vertices.
+    /// A positive tolerance permits a coarser arc if its maximum inward error fits
+    /// the blur budget. Zero retains the usual circle resolution.
+    pub(super) fn quadrant_vertices(
+        radius: f32,
+        quadrant: usize,
+        tolerance: f32,
+    ) -> &'static [Vec2] {
+        use super::precomputed_vertices::{CIRCLE_8, CIRCLE_16, CIRCLE_32, CIRCLE_64, CIRCLE_128};
+
+        // The midpoint error of a chord is radius * (1 - cos(PI / segments)).
+        // Round the factors up. Only 32 and 64 segments can save work here:
+        // even a zero-radius corner has an outer radius of half the blur width.
+        let circle: &[Vec2] = if radius <= 2.0 {
+            &CIRCLE_8
+        } else if radius <= 5.0 {
+            &CIRCLE_16
+        } else if radius < 18.0 || radius * 0.004816 <= tolerance {
+            &CIRCLE_32
+        } else if radius < 50.0 || radius * 0.001205 <= tolerance {
+            &CIRCLE_64
+        } else {
+            &CIRCLE_128
+        };
+        let steps = (circle.len() - 1) / 4;
+        &circle[quadrant * steps..=(quadrant + 1) * steps]
     }
 }
 
@@ -1480,7 +1489,7 @@ impl Tessellator {
     ) {
         let ClippedShape {
             clip_rect,
-            shape,
+            mut shape,
             transform_after_tessellation: transform,
         } = clipped_shape;
 
@@ -1521,6 +1530,29 @@ impl Tessellator {
                 primitive: Primitive::Clear(transform * rect),
             });
             return;
+        }
+
+        // A mesh has a single texture. Draw the image first so its texels cannot tint
+        // the independently colored stroke or its blur.
+        if let Shape::Rect(rect) = &mut shape
+            && rect.blur_width > 0.0
+            && rect.brush.is_some()
+            && !rect.stroke.is_empty()
+        {
+            if rect.fill != Color32::TRANSPARENT {
+                let mut image = rect.clone();
+                image.stroke = Stroke::NONE;
+                self.tessellate_clipped_shape(
+                    ClippedShape {
+                        clip_rect,
+                        shape: Shape::Rect(image),
+                        transform_after_tessellation: transform,
+                    },
+                    out_primitives,
+                );
+            }
+            rect.brush = None;
+            rect.fill = Color32::TRANSPARENT;
         }
 
         let start_new_mesh = match out_primitives.last() {
@@ -2005,25 +2037,22 @@ impl Tessellator {
             return;
         }
 
-        let brush = rect_shape.brush.as_ref();
+        let brush = rect_shape.brush.as_deref();
+        let mut stroke = rect_shape.effective_stroke();
         let RectShape {
             mut rect,
             corner_radius,
             mut fill,
-            mut stroke,
+            stroke: _,
             mut stroke_kind,
             round_to_pixels,
-            mut blur_width,
+            blur_width,
             brush: _, // brush is extracted on its own, because it is not Copy
             angle,
         } = *rect_shape;
 
         let mut corner_radius = CornerRadiusF32::from(corner_radius);
         let round_to_pixels = round_to_pixels.unwrap_or(self.options.round_rects_to_pixels);
-
-        if stroke.width == 0.0 {
-            stroke.color = Color32::TRANSPARENT;
-        }
 
         // It is common to (sometimes accidentally) create an infinitely sized rectangle.
         // Make sure we can handle that:
@@ -2051,7 +2080,13 @@ impl Tessellator {
             }
         }
 
-        if angle == 0.0 && stroke.is_empty() && out.texture_id == TextureId::default() {
+        // A narrower fade can miss every pixel center on a thin outline. Rotated and
+        // textured strips cannot use the line fallback, so keep their Gaussian contours
+        // at least as wide as the antialiasing fringe.
+        let thin_fill = stroke.is_empty() && rect.size().min_elem() <= 2.0 * self.feathering;
+        let use_gaussian = blur_width > 0.0
+            && (blur_width >= self.feathering || (thin_fill && (angle != 0.0 || brush.is_some())));
+        if !use_gaussian && angle == 0.0 && thin_fill && out.texture_id == TextureId::default() {
             // Approximate thin rectangles with line segments.
             // This is important so that thin rectangles look good.
             if rect.width() <= 2.0 * self.feathering {
@@ -2072,6 +2107,7 @@ impl Tessellator {
 
         // Important: round to pixels BEFORE modifying/applying stroke_kind
         if round_to_pixels {
+            let unsnapped = rect;
             // The rounding is aware of the stroke kind.
             // It is designed to be clever in trying to divine the intentions of the user.
             match stroke_kind {
@@ -2103,23 +2139,17 @@ impl Tessellator {
                     rect = rect.round_to_pixels(self.pixels_per_point);
                 }
             }
-        }
 
-        let old_feathering = self.feathering;
-
-        if self.feathering < blur_width {
-            // We accomplish the blur by using a larger-than-normal feathering.
-            // Feathering is usually used to make the edges of a shape softer for anti-aliasing.
-
-            // The tessellator can't handle blurring/feathering larger than the smallest side of the rect.
-            let eps = 0.1; // avoid numerical problems
-            blur_width = blur_width
-                .at_most(rect.size().min_elem() - eps - 2.0 * stroke.width)
-                .at_least(0.0);
-
-            corner_radius += 0.5 * blur_width;
-
-            self.feathering = self.feathering.max(blur_width);
+            // Snapping both edges of a subpixel strip can erase it or make it a full
+            // pixel wide. Keep its fractional thickness and still snap the long axis.
+            if use_gaussian {
+                for axis in 0..2 {
+                    if unsnapped.size()[axis] * self.pixels_per_point < 1.0 {
+                        rect.min[axis] = unsnapped.min[axis];
+                        rect.max[axis] = unsnapped.max[axis];
+                    }
+                }
+            }
         }
 
         {
@@ -2142,6 +2172,19 @@ impl Tessellator {
             }
 
             stroke_kind = StrokeKind::Inside;
+
+            // Blurred contours handle collapsing corners without the sharp path's radius tweaks.
+            if use_gaussian {
+                return gaussian::tessellate(
+                    RoundedRect::new(rect, corner_radius),
+                    fill,
+                    stroke,
+                    blur_width.max(self.feathering),
+                    brush,
+                    angle,
+                    out,
+                );
+            }
 
             // A small corner_radius is incompatible with a wide stroke,
             // because the small bend will be extruded inwards and cross itself.
@@ -2213,7 +2256,7 @@ impl Tessellator {
                 let crate::Brush {
                     fill_texture_id,
                     uv,
-                } = **brush;
+                } = *brush;
                 let uv_from_pos = |p: Pos2| {
                     pos2(
                         remap(p.x, rect.x_range(), uv.x_range()),
@@ -2230,8 +2273,6 @@ impl Tessellator {
             // Stroke and maybe fill
             path.fill_and_stroke(self.feathering, fill, &path_stroke, out);
         }
-
-        self.feathering = old_feathering; // restore
     }
 
     /// Tessellate a single [`TextShape`] into a [`Mesh`].
@@ -2566,10 +2607,30 @@ impl Tessellator {
             }
         }
 
+        /// Each parallel job writes a single mesh. Leave groups that need a texture
+        /// change or a separate primitive to the regular clipped-shape batcher.
+        fn fits_one_mesh(shape: &Shape, texture: &mut Option<TextureId>) -> bool {
+            match shape {
+                Shape::Vec(shapes) => shapes.iter().all(|s| fits_one_mesh(s, texture)),
+                Shape::Noop => true,
+                Shape::Callback(_) | Shape::Clear(_) => false,
+                // A brush's texture ID alone cannot predict the batches. An outline or
+                // the thin-line fallback can also require the default texture.
+                Shape::Rect(rect) if rect.brush.is_some() => false,
+                _ => {
+                    let id = shape.texture_id();
+                    *texture.get_or_insert(id) == id
+                }
+            }
+        }
+
         let tessellated: Vec<(usize, Mesh)> = shapes
             .par_iter()
             .enumerate()
-            .filter(|(_, clipped_shape)| should_parallelize(&clipped_shape.shape))
+            .filter(|(_, clipped_shape)| {
+                let shape = &clipped_shape.shape;
+                should_parallelize(shape) && fits_one_mesh(shape, &mut None)
+            })
             .map(|(index, clipped_shape)| {
                 profiling::scope!("tessellate_big_shape");
                 // TODO(emilk): reuse tessellator in a thread local

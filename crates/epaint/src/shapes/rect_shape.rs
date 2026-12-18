@@ -41,12 +41,11 @@ pub struct RectShape {
     /// If `None`, [`crate::TessellationOptions::round_rects_to_pixels`] will be used.
     pub round_to_pixels: Option<bool>,
 
-    /// If larger than zero, the edges of the rectangle
-    /// (for both fill and stroke) will be blurred.
+    /// Width in points of the approximate Gaussian fade across fill and stroke edges.
     ///
-    /// This can be used to produce shadows and glow effects.
-    ///
-    /// The blur is currently implemented using a simple linear blur in sRGBA gamma space.
+    /// Half the fade extends outside the rectangle. Zero keeps the edges sharp.
+    /// This blurs the outline of a textured fill, leaving the texture itself in focus.
+    /// Blurs narrower than the antialiasing fringe use normal edge antialiasing.
     pub blur_width: f32,
 
     /// Controls texturing, if any.
@@ -139,12 +138,7 @@ impl RectShape {
         self
     }
 
-    /// If larger than zero, the edges of the rectangle
-    /// (for both fill and stroke) will be blurred.
-    ///
-    /// This can be used to produce shadows and glow effects.
-    ///
-    /// The blur is currently implemented using a simple linear blur in `sRGBA` gamma space.
+    /// Set the Gaussian edge [`Self::blur_width`] in points for shadows and glows.
     #[inline]
     pub fn with_blur_width(mut self, blur_width: f32) -> Self {
         self.blur_width = blur_width;
@@ -180,16 +174,27 @@ impl RectShape {
         self
     }
 
+    /// Keep the geometry used for culling and painting in sync. Sharp rectangles can
+    /// reserve space with a transparent stroke, but it must not cut into a blurred fill.
+    pub(crate) fn effective_stroke(&self) -> Stroke {
+        if self.stroke.width == 0.0 || (self.blur_width > 0.0 && self.stroke.is_empty()) {
+            Stroke::NONE
+        } else {
+            self.stroke
+        }
+    }
+
     /// The visual bounding rectangle (includes stroke width)
     #[inline]
     pub fn visual_bounding_rect(&self) -> Rect {
-        if self.fill == Color32::TRANSPARENT && self.stroke.is_empty() {
+        let stroke = self.effective_stroke();
+        if self.fill == Color32::TRANSPARENT && stroke.is_empty() {
             Rect::NOTHING
         } else {
             let expand = match self.stroke_kind {
                 StrokeKind::Inside => 0.0,
-                StrokeKind::Middle => self.stroke.width * 0.5,
-                StrokeKind::Outside => self.stroke.width,
+                StrokeKind::Middle => stroke.width * 0.5,
+                StrokeKind::Outside => stroke.width,
             };
             let expanded = self.rect.expand(expand + self.blur_width * 0.5);
             if self.angle == 0.0 {
