@@ -172,6 +172,14 @@ impl WheelState {
                         MouseWheelUnit::Line | MouseWheelUnit::Page => false,
                     };
 
+                // A small reversal (e.g. a fraction of a wheel notch) should move
+                // immediately, even if a larger step is still being smoothed.
+                for d in 0..2 {
+                    if delta[d] * self.unprocessed_wheel_delta[d] < 0.0 {
+                        self.unprocessed_wheel_delta[d] = 0.0;
+                    }
+                }
+
                 if is_smooth {
                     self.smooth_wheel_delta += delta;
                 } else {
@@ -314,6 +322,53 @@ mod tests {
         });
         output.drop_without_applying_deltas();
         result.unwrap_or_default()
+    }
+
+    fn scroll_lines(state: &mut super::WheelState, frame: u32, lines: Vec2) -> Vec2 {
+        let time = f64::from(frame) * 0.016;
+        state.smooth_wheel_delta = Vec2::ZERO;
+        if lines != Vec2::ZERO {
+            state.on_wheel_event(
+                emath::Rect::ZERO,
+                &crate::InputOptions {
+                    line_scroll_speed: 40.0,
+                    ..Default::default()
+                },
+                time,
+                MouseWheelUnit::Line,
+                lines,
+                TouchPhase::Move,
+                MouseWheelSource::Unknown,
+                Modifiers::NONE,
+            );
+        }
+        state.after_events(time, 0.016);
+        state.smooth_wheel_delta
+    }
+
+    #[test]
+    fn fractional_wheel_steps_accumulate() {
+        let mut state = super::WheelState::default();
+        let mut distance = 0.0;
+        for frame in 0..8 {
+            let delta = scroll_lines(&mut state, frame, vec2(0.0, 0.125));
+            assert!(delta.y > 0.0);
+            distance += delta.y;
+        }
+        for frame in 8..28 {
+            distance += scroll_lines(&mut state, frame, Vec2::ZERO).y;
+        }
+        assert_eq!(state.unprocessed_wheel_delta, Vec2::ZERO);
+        assert!((distance - 40.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn fractional_reversal_only_stops_the_reversed_axis() {
+        let mut state = super::WheelState::default();
+        scroll_lines(&mut state, 0, vec2(1.0, 1.0));
+        let delta = scroll_lines(&mut state, 1, vec2(0.0, -0.125));
+        assert!(delta.x > 0.0);
+        assert!(delta.y < 0.0);
     }
 
     /// winit on Wayland sends `TouchPhase::Start` for some mouse wheels, but never `TouchPhase::End`.
