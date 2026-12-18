@@ -37,10 +37,10 @@ pub struct WebRunner {
     events_to_unsubscribe: Rc<RefCell<Vec<EventToUnsubscribe>>>,
 
     /// Current animation frame in flight.
-    frame: Rc<RefCell<Option<AnimationFrameRequest>>>,
+    frame: Rc<RefCell<Option<ScheduledCallback>>>,
 
     /// Fires if the browser does not give us the animation frame of [`Self::frame`] in time.
-    animation_timeout: Rc<RefCell<Option<AnimationFrameRequest>>>,
+    animation_timeout: Rc<RefCell<Option<ScheduledCallback>>>,
 
     resize_observer: Rc<RefCell<Option<ResizeObserverContext>>>,
 
@@ -156,13 +156,14 @@ impl WebRunner {
     pub fn destroy(&self) {
         self.unsubscribe_from_all_events();
 
-        let window = web_sys::window().unwrap();
-        for request in [self.frame.take(), self.animation_timeout.take()]
-            .into_iter()
-            .flatten()
-        {
-            request.cancel(&window);
+        if let Some(frame) = self.frame.take() {
+            // We are shutting down, so a failure to cancel changes nothing.
+            web_sys::window()
+                .unwrap()
+                .cancel_animation_frame(frame.id)
+                .ok();
         }
+        self.cancel_animation_timeout();
 
         if let Some(runner) = self.app_runner.replace(None) {
             runner.destroy();
@@ -292,9 +293,8 @@ impl WebRunner {
         });
 
         let id = window.request_animation_frame(closure.as_ref().unchecked_ref())?;
-        self.frame.borrow_mut().replace(AnimationFrameRequest {
+        self.frame.borrow_mut().replace(ScheduledCallback {
             id,
-            kind: AnimationFrameKind::AnimationFrame,
             _closure: closure,
         });
 
@@ -306,11 +306,17 @@ impl WebRunner {
     /// Call this first in each callback that the browser only makes while it renders us.
     /// That way slow work in the callback does not count as waiting for an animation frame.
     pub(crate) fn clear_animation_stall(&self) {
-        if let Some(timeout) = self.animation_timeout.take() {
-            timeout.cancel(&web_sys::window().unwrap());
-        }
+        self.cancel_animation_timeout();
         if let Some(mut runner) = self.try_lock() {
             runner.input.animation_frames_are_stalled = false;
+        }
+    }
+
+    fn cancel_animation_timeout(&self) {
+        if let Some(timeout) = self.animation_timeout.take() {
+            web_sys::window()
+                .unwrap()
+                .clear_timeout_with_handle(timeout.id);
         }
     }
 
@@ -338,9 +344,8 @@ impl WebRunner {
             )?;
         self.animation_timeout
             .borrow_mut()
-            .replace(AnimationFrameRequest {
+            .replace(ScheduledCallback {
                 id,
-                kind: AnimationFrameKind::Timeout,
                 _closure: closure,
             });
 
@@ -351,39 +356,14 @@ impl WebRunner {
 // ----------------------------------------------------------------------------
 
 // https://rustwasm.github.io/wasm-bindgen/api/wasm_bindgen/closure/struct.Closure.html#using-fnonce-and-closureonce-with-requestanimationframe
-struct AnimationFrameRequest {
-    /// Represents the ID of a frame in flight.
+/// A callback we have asked the browser to make once: an animation frame, or a timeout.
+struct ScheduledCallback {
+    /// What `requestAnimationFrame` or `setTimeout` returned. Used to cancel the callback.
     id: i32,
 
-    /// How the frame was scheduled, so we know how to cancel it.
-    kind: AnimationFrameKind,
-
-    /// The callback given to `request_animation_frame`, stored here both to prevent it
+    /// The callback given to the browser, stored here both to prevent it
     /// from being canceled, and from having to `.forget()` it.
     _closure: Closure<dyn FnMut() -> Result<(), JsValue>>,
-}
-
-impl AnimationFrameRequest {
-    /// Cancel the in-flight frame request, using the API matching how it was scheduled.
-    fn cancel(&self, window: &web_sys::Window) {
-        match self.kind {
-            AnimationFrameKind::AnimationFrame => {
-                window.cancel_animation_frame(self.id).ok();
-            }
-            AnimationFrameKind::Timeout => {
-                window.clear_timeout_with_handle(self.id);
-            }
-        }
-    }
-}
-
-/// How an [`AnimationFrameRequest`] was scheduled.
-enum AnimationFrameKind {
-    /// Scheduled with `requestAnimationFrame`.
-    AnimationFrame,
-
-    /// Scheduled with `setTimeout`.
-    Timeout,
 }
 
 struct TargetEvent {
