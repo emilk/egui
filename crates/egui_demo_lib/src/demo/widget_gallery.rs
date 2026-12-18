@@ -337,6 +337,7 @@ mod tests {
                     .with_pixels_per_point(pixels_per_point as f32)
                     .with_theme(theme)
                     .with_size(Vec2::new(380.0, 550.0))
+                    .with_wait_for_loading(false) // The spinner never goes away
                     .build_ui(|ui| {
                         egui_extras::install_image_loaders(ui.ctx());
                         demo.ui(ui);

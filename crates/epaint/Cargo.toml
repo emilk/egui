@@ -114,8 +114,10 @@ epaint_default_fonts = { workspace = true, optional = true }
 
 [dev-dependencies]
 criterion.workspace = true
-mimalloc.workspace = true
 similar-asserts.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+mimalloc.workspace = true
 
 
 [[bench]]
