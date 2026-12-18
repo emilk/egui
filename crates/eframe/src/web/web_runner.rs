@@ -7,9 +7,14 @@ use crate::{App, epi};
 
 use super::{
     AppRunner, PanicHandler,
-    events::{self, ResizeObserverContext},
+    events::{self, IntersectionObserverContext, ResizeObserverContext},
     text_agent::TextAgent,
 };
+
+/// How long we wait for an animation frame before we run [`App::logic`] without one.
+///
+/// Also how often we then check if a repaint has been requested.
+pub(crate) const ANIMATION_FRAME_TIMEOUT_MS: i32 = 100;
 
 /// This is how `eframe` runs your web application
 ///
@@ -33,7 +38,12 @@ pub struct WebRunner {
     /// Current animation frame in flight.
     frame: Rc<RefCell<Option<AnimationFrameRequest>>>,
 
+    /// Fires if the browser does not give us the animation frame of [`Self::frame`] in time.
+    timeout: Rc<RefCell<Option<AnimationFrameRequest>>>,
+
     resize_observer: Rc<RefCell<Option<ResizeObserverContext>>>,
+
+    intersection_observer: Rc<RefCell<Option<IntersectionObserverContext>>>,
 }
 
 impl WebRunner {
@@ -47,7 +57,9 @@ impl WebRunner {
             app_runner: Rc::new(RefCell::new(None)),
             events_to_unsubscribe: Rc::new(RefCell::new(Default::default())),
             frame: Default::default(),
+            timeout: Default::default(),
             resize_observer: Default::default(),
+            intersection_observer: Default::default(),
         }
     }
 
@@ -94,7 +106,13 @@ impl WebRunner {
             resize_observer.observe(&canvas);
 
             self.resize_observer.replace(Some(resize_observer));
+
+            // A canvas that starts out hidden may never get that first animation frame.
+            self.schedule_timeout(ANIMATION_FRAME_TIMEOUT_MS)?;
         }
+
+        self.intersection_observer
+            .replace(Some(IntersectionObserverContext::new(self, &canvas)?));
 
         events::install_event_handlers(self)?;
 
@@ -130,14 +148,19 @@ impl WebRunner {
         }
 
         self.resize_observer.replace(None);
+        self.intersection_observer.replace(None);
     }
 
     /// Shut down eframe and clean up resources.
     pub fn destroy(&self) {
         self.unsubscribe_from_all_events();
 
-        if let Some(frame) = self.frame.take() {
-            frame.cancel(&web_sys::window().unwrap());
+        let window = web_sys::window().unwrap();
+        for request in [self.frame.take(), self.timeout.take()]
+            .into_iter()
+            .flatten()
+        {
+            request.cancel(&window);
         }
 
         if let Some(runner) = self.app_runner.replace(None) {
@@ -242,12 +265,13 @@ impl WebRunner {
     /// It is safe to call `request_animation_frame` multiple times in quick succession,
     /// this function guarantees that only one animation frame is scheduled at a time.
     ///
-    /// A hidden browser tab (e.g. a backgrounded tab) does not receive
-    /// `requestAnimationFrame` callbacks, which would otherwise stop our paint loop
-    /// and prevent `App::update` from running in response to `request_repaint`.
-    /// To keep running in that case, we fall back to `setTimeout`, which keeps firing
-    /// while hidden (the browser throttles it to roughly once per second).
+    /// The browser gives us no animation frame while it shows nothing of us,
+    /// e.g. in a hidden tab, or in an `<iframe>` that is scrolled out of view.
+    /// The frame then stays in flight until we are shown again,
+    /// and a timer calls [`App::logic`] in the meantime.
     pub(crate) fn request_animation_frame(&self) -> Result<(), wasm_bindgen::JsValue> {
+        self.schedule_timeout(ANIMATION_FRAME_TIMEOUT_MS)?;
+
         if self.frame.borrow().is_some() {
             // there is already an animation frame in flight
             return Ok(());
@@ -261,50 +285,55 @@ impl WebRunner {
                 // This drops the `closure` and allows another
                 // animation frame to be scheduled
                 let _ = web_runner.frame.take();
+                if let Some(timeout) = web_runner.timeout.take() {
+                    timeout.cancel(&web_sys::window().unwrap());
+                }
+                if let Some(mut runner) = web_runner.try_lock() {
+                    runner.input.animation_frames_are_stalled = false;
+                }
                 events::paint_and_schedule(&web_runner)
             }
         });
 
-        let hidden = window.document().is_some_and(|document| document.hidden());
-
-        let request = if hidden {
-            // The tab is hidden: `requestAnimationFrame` would not fire, so use a timer instead.
-            let id = window.set_timeout_with_callback_and_timeout_and_arguments_0(
-                closure.as_ref().unchecked_ref(),
-                // Browsers clamp background timers to ~1s, so the exact value has little effect
-                // while hidden, but keeps us responsive right after the tab is hidden:
-                10,
-            )?;
-            AnimationFrameRequest {
-                id,
-                kind: AnimationFrameKind::Timeout,
-                _closure: closure,
-            }
-        } else {
-            let id = window.request_animation_frame(closure.as_ref().unchecked_ref())?;
-            AnimationFrameRequest {
-                id,
-                kind: AnimationFrameKind::AnimationFrame,
-                _closure: closure,
-            }
-        };
-
-        self.frame.borrow_mut().replace(request);
+        let id = window.request_animation_frame(closure.as_ref().unchecked_ref())?;
+        self.frame.borrow_mut().replace(AnimationFrameRequest {
+            id,
+            kind: AnimationFrameKind::AnimationFrame,
+            _closure: closure,
+        });
 
         Ok(())
     }
 
-    /// Cancel any in-flight frame request and schedule a fresh one.
+    /// Call [`events::logic_and_schedule`] in `delay_ms`, unless an animation frame comes first.
     ///
-    /// Called on `visibilitychange` so we switch between `requestAnimationFrame` (visible)
-    /// and `setTimeout` (hidden) scheduling. This is necessary because an in-flight
-    /// `requestAnimationFrame` is paused while the tab is hidden, which would otherwise
-    /// stall the paint loop and stop `App::update` from running while hidden.
-    pub(crate) fn reschedule_frame(&self) -> Result<(), wasm_bindgen::JsValue> {
-        if let Some(frame) = self.frame.borrow_mut().take() {
-            frame.cancel(&web_sys::window().unwrap());
+    /// Does nothing if there is already a timeout in flight.
+    pub(crate) fn schedule_timeout(&self, delay_ms: i32) -> Result<(), wasm_bindgen::JsValue> {
+        if self.timeout.borrow().is_some() {
+            return Ok(());
         }
-        self.request_animation_frame()
+
+        let closure = Closure::once({
+            let web_runner = self.clone();
+            move || {
+                let _ = web_runner.timeout.take();
+                events::logic_and_schedule(&web_runner)
+            }
+        });
+
+        let id = web_sys::window()
+            .unwrap()
+            .set_timeout_with_callback_and_timeout_and_arguments_0(
+                closure.as_ref().unchecked_ref(),
+                delay_ms,
+            )?;
+        self.timeout.borrow_mut().replace(AnimationFrameRequest {
+            id,
+            kind: AnimationFrameKind::Timeout,
+            _closure: closure,
+        });
+
+        Ok(())
     }
 }
 
@@ -339,10 +368,10 @@ impl AnimationFrameRequest {
 
 /// How an [`AnimationFrameRequest`] was scheduled.
 enum AnimationFrameKind {
-    /// Scheduled with `requestAnimationFrame` (visible tab).
+    /// Scheduled with `requestAnimationFrame`.
     AnimationFrame,
 
-    /// Scheduled with `setTimeout` (hidden tab).
+    /// Scheduled with `setTimeout`.
     Timeout,
 }
 

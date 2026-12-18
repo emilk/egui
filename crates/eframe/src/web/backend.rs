@@ -28,6 +28,17 @@ pub(crate) struct WebInput {
 
     /// The raw input to `egui`.
     pub raw: egui::RawInput,
+
+    /// Is the canvas scrolled out of view?
+    ///
+    /// Also set when we are in an `<iframe>` that is scrolled out of view.
+    pub canvas_is_offscreen: bool,
+
+    /// Has the browser stopped giving us animation frames?
+    ///
+    /// It does so when it shows nothing of us, e.g. in a hidden tab,
+    /// or in an `<iframe>` that is scrolled out of view.
+    pub animation_frames_are_stalled: bool,
 }
 
 impl WebInput {
@@ -43,13 +54,19 @@ impl WebInput {
             .or_default();
         viewport.native_pixels_per_point = Some(super::native_pixels_per_point());
 
-        // A hidden browser tab is effectively occluded.
-        let hidden = web_sys::window()
-            .and_then(|w| w.document())
-            .is_some_and(|doc| doc.hidden());
-        viewport.occluded = Some(hidden);
+        viewport.occluded = Some(self.is_hidden());
 
         raw_input
+    }
+
+    /// Would nothing we paint be shown?
+    ///
+    /// A hidden canvas is effectively occluded.
+    pub fn is_hidden(&self) -> bool {
+        let tab_is_hidden = web_sys::window()
+            .and_then(|w| w.document())
+            .is_some_and(|doc| doc.hidden());
+        tab_is_hidden || self.canvas_is_offscreen || self.animation_frames_are_stalled
     }
 
     /// On alt-tab, or user clicking another HTML element.
