@@ -31,7 +31,9 @@ use crate::{
     App, AppCreator, CreationContext, NativeOptions, Result, Storage,
     native::{
         epi_integration::EpiIntegration,
-        winit_integration::{EventResult, PassMode, sleep_if_invisible_or_minimized},
+        winit_integration::{
+            EventResult, PassMode, on_window_occluded, sleep_if_invisible_or_minimized,
+        },
     },
 };
 
@@ -1040,7 +1042,7 @@ impl WgpuWinitRunning<'_> {
                 if let Some(viewport_id) = viewport_id
                     && let Some(viewport) = shared.viewports.get_mut(&viewport_id)
                 {
-                    viewport.info.occluded = Some(*is_occluded);
+                    on_window_occluded(&mut viewport.info, *is_occluded);
                 }
             }
 

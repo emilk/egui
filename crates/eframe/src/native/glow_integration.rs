@@ -43,7 +43,10 @@ use super::{
 use crate::epaint::textures::TexturesDelta;
 use crate::{
     App, AppCreator, CreationContext, NativeOptions, Result, Storage,
-    native::{epi_integration::EpiIntegration, winit_integration::sleep_if_invisible_or_minimized},
+    native::{
+        epi_integration::EpiIntegration,
+        winit_integration::{on_window_occluded, sleep_if_invisible_or_minimized},
+    },
 };
 
 // ----------------------------------------------------------------------------
@@ -1073,7 +1076,7 @@ impl GlowWinitRunning<'_> {
                 if let Some(viewport_id) = viewport_id
                     && let Some(viewport) = glutin.viewports.get_mut(&viewport_id)
                 {
-                    viewport.info.occluded = Some(*is_occluded);
+                    on_window_occluded(&mut viewport.info, *is_occluded);
                 }
             }
 
