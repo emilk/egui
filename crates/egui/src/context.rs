@@ -588,6 +588,11 @@ impl ContextImpl {
             use crate::pass_state::AccessKitPassState;
             let id = crate::accesskit_root_id();
             let mut root_node = accesskit::Node::new(accesskit::Role::Window);
+            if let Some(title) = &viewport.input.viewport().title
+                && !title.is_empty()
+            {
+                root_node.set_label(title.clone());
+            }
             let pixels_per_point = viewport.input.pixels_per_point();
             root_node.set_transform(accesskit::Affine::scale(pixels_per_point.into()));
             let mut nodes = IdMap::default();

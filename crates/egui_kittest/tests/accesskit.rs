@@ -1,7 +1,7 @@
 //! Tests the accesskit accessibility output of egui.
 
 use egui::{
-    CentralPanel, Context, Panel, RawInput, Ui, Window,
+    CentralPanel, Context, Panel, RawInput, Ui, ViewportId, ViewportInfo, Window,
     accesskit::{Action, NodeId, Orientation, Role, TreeUpdate},
     containers::menu::MenuButton,
 };
@@ -41,6 +41,41 @@ fn empty_ui_should_return_tree_with_only_root_window() {
 
     assert_eq!(*id, output.tree.unwrap().root);
     assert_eq!(root.role(), Role::Window);
+}
+
+/// The root window node should carry the viewport title as its name,
+/// so screen readers announce the window by its title.
+/// <https://github.com/emilk/egui/issues/9328>
+#[test]
+fn root_node_is_named_after_the_viewport_title() {
+    let ctx = Context::default();
+    ctx.enable_accesskit();
+
+    let mut input = RawInput::default();
+    input.viewports.insert(
+        ViewportId::ROOT,
+        ViewportInfo {
+            title: Some("My App".to_owned()),
+            ..Default::default()
+        },
+    );
+
+    let mut output = ctx.run_ui(input, |_ui| {});
+    output.textures_delta.clear();
+    let output = output
+        .platform_output
+        .accesskit_update
+        .expect("Missing accesskit update");
+
+    let root_id = output.tree.as_ref().map(|tree| tree.root).unwrap();
+    let (_, root) = output
+        .nodes
+        .iter()
+        .find(|(id, _)| *id == root_id)
+        .expect("Root node should exist in the accesskit output");
+
+    assert_eq!(root.role(), Role::Window);
+    assert_eq!(root.label(), Some("My App"));
 }
 
 #[test]
