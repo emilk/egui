@@ -249,7 +249,10 @@ impl<'app> WgpuWinitApp<'app> {
             },
         ));
 
-        let mut viewport_info = ViewportInfo::default();
+        let mut viewport_info = ViewportInfo {
+            title: builder.title.clone(),
+            ..Default::default()
+        };
         egui_winit::update_viewport_info(&mut viewport_info, &egui_ctx, &window, true);
 
         {
@@ -1447,12 +1450,16 @@ fn initialize_or_update_viewport<'a>(
                 builder.transparent = root_transparent;
             }
             log::debug!("Creating new viewport {:?} ({:?})", ids.this, builder.title);
+            let info = ViewportInfo {
+                title: builder.title.clone(),
+                ..Default::default()
+            };
             entry.insert(Viewport {
                 ids,
                 class,
                 builder,
                 deferred_commands: vec![],
-                info: Default::default(),
+                info,
                 actions_requested: Vec::new(),
                 viewport_ui_cb,
                 window: None,

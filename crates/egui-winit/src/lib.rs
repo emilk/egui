@@ -1511,7 +1511,10 @@ pub fn update_viewport_info(
         }
     };
 
-    viewport_info.title = Some(window.title());
+    let title = window.title();
+    if !title.is_empty() {
+        viewport_info.title = Some(title);
+    }
     viewport_info.native_pixels_per_point = Some(window.scale_factor() as f32);
 
     viewport_info.monitor_size = monitor_size;
@@ -2028,6 +2031,7 @@ fn process_viewport_command(
         }
         ViewportCommand::Title(title) => {
             window.set_title(&title);
+            info.title = Some(title);
         }
         ViewportCommand::Transparent(v) => window.set_transparent(v),
         ViewportCommand::Visible(v) => window.set_visible(v),

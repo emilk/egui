@@ -232,7 +232,10 @@ fn create_window_for_viewport(
     };
     egui_winit::apply_viewport_builder_to_window(egui_ctx, &window, builder);
 
-    let mut viewport_info = ViewportInfo::default();
+    let mut viewport_info = ViewportInfo {
+        title: builder.title.clone(),
+        ..Default::default()
+    };
     egui_winit::update_viewport_info(&mut viewport_info, egui_ctx, &window, true);
     Ok((Arc::new(window), viewport_info))
 }
@@ -1307,7 +1310,10 @@ impl GlutinWindowContext {
 
         let mut viewport_from_window = HashMap::default();
         let mut window_from_viewport = OrderedViewportIdMap::default();
-        let mut viewport_info = ViewportInfo::default();
+        let mut viewport_info = ViewportInfo {
+            title: viewport_builder.title.clone(),
+            ..Default::default()
+        };
         if let Some(window) = &window {
             viewport_from_window.insert(window.id(), ViewportId::ROOT);
             window_from_viewport.insert(ViewportId::ROOT, window.id());
@@ -1654,12 +1660,16 @@ fn initialize_or_update_viewport<'a>(
                 builder.transparent = root_transparent;
             }
             log::debug!("Creating new viewport {:?} ({:?})", ids.this, builder.title);
+            let info = ViewportInfo {
+                title: builder.title.clone(),
+                ..Default::default()
+            };
             entry.insert(Viewport {
                 ids,
                 class,
                 builder,
                 deferred_commands: vec![],
-                info: Default::default(),
+                info,
                 actions_requested: Default::default(),
                 pending_delta: Default::default(),
                 viewport_ui_cb,
