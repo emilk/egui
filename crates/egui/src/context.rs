@@ -3228,14 +3228,39 @@ impl ContextImpl {
         {
             profiling::scope!("accesskit");
             let state = viewport.this_pass.accesskit_state.take();
-            if let Some(state) = state {
-                let root_id = crate::accesskit_root_id().accesskit_id();
+            if let Some(mut state) = state {
+                let root_id = crate::accesskit_root_id();
                 // A widget can have focus without a node, e.g. if it requested focus while invisible.
                 let focus_id = self
                     .memory
                     .focused()
                     .filter(|id| state.nodes.contains_key(id))
-                    .map_or(root_id, |id| id.accesskit_id());
+                    .unwrap_or(root_id)
+                    .accesskit_id();
+                if let Some(root) = state.nodes.get(&root_id)
+                    && root.children().len() > 1
+                {
+                    let layers: std::collections::HashMap<_, _> = state
+                        .nodes
+                        .keys()
+                        .filter_map(|id| {
+                            let widget = viewport.this_pass.widgets.get(*id)?;
+                            Some((id.accesskit_id(), widget.layer_id))
+                        })
+                        .collect();
+                    let mut children = root.children().to_vec();
+                    let background = LayerId::background();
+                    // AccessKit hit-tests the last child first. Keep floating areas in paint order.
+                    children.sort_by(|a, b| {
+                        self.memory.areas().compare_order(
+                            layers.get(a).copied().unwrap_or(background),
+                            layers.get(b).copied().unwrap_or(background),
+                        )
+                    });
+                    if let Some(root) = state.nodes.get_mut(&root_id) {
+                        root.set_children(children);
+                    }
+                }
                 // The `(id, node)` pairs of the coming `accesskit::TreeUpdate`:
                 let mut nodes: Vec<(accesskit::NodeId, accesskit::Node)> = state
                     .nodes
@@ -3245,7 +3270,7 @@ impl ContextImpl {
                 flatten_labelled_by(&mut nodes);
                 platform_output.accesskit_update = Some(accesskit::TreeUpdate {
                     nodes,
-                    tree: Some(accesskit::TreeInfo::new(root_id)),
+                    tree: Some(accesskit::TreeInfo::new(root_id.accesskit_id())),
                     tree_id: accesskit::TreeId::ROOT,
                     focus: focus_id,
                 });

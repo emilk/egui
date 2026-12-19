@@ -366,7 +366,8 @@ impl<'a> Popup<'a> {
 
     /// The widget this popup belongs to.
     ///
-    /// The popup is nested under it in the accessibility tree.
+    /// Tooltips are nested under it in the accessibility tree. Other popups
+    /// link to it without being nested, so hit testing sees them above regular content.
     /// Set automatically by [`Self::from_response`] and everything built on it.
     #[inline]
     pub fn anchor_widget(mut self, widget_id: Id) -> Self {
@@ -642,7 +643,9 @@ impl<'a> Popup<'a> {
         if let Some(width) = width {
             area = area.default_width(width);
         }
-        if let Some(anchor_widget) = anchor_widget {
+        if let Some(anchor_widget) = anchor_widget
+            && kind == PopupKind::Tooltip
+        {
             area = area.accessibility_parent(anchor_widget);
         }
         if let Some(label) = accessibility_label {
@@ -650,6 +653,14 @@ impl<'a> Popup<'a> {
         }
 
         let mut response = area.show(&ctx, |ui| {
+            if let Some(anchor_widget) = anchor_widget
+                && kind != PopupKind::Tooltip
+                && ctx.has_accesskit_node(anchor_widget)
+            {
+                ctx.accesskit_node_builder(ui.unique_id(), |node| {
+                    node.set_popup_for(anchor_widget.accesskit_id());
+                });
+            }
             style.apply(ui.style_mut());
             let frame = frame.unwrap_or_else(|| Frame::popup(ui.style()));
             let inner = frame.show(ui, content).inner;

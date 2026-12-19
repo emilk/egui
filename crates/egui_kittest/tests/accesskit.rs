@@ -1,8 +1,9 @@
 //! Tests the accesskit accessibility output of egui.
 
+use accesskit_consumer::common_filter_with_root_exception;
 use egui::{
     CentralPanel, Context, Panel, RawInput, Ui, Window,
-    accesskit::{Action, NodeId, Orientation, Role, TreeUpdate},
+    accesskit::{Action, NodeId, Orientation, Point, Role, TreeUpdate},
     containers::menu::MenuButton,
 };
 use egui_kittest::{
@@ -232,9 +233,8 @@ fn central_panel_is_a_pane() {
     );
 }
 
-/// A menu hangs under the button that opened it.
 #[test]
-fn menu_hangs_under_its_button() {
+fn menu_links_to_the_button_that_opened_it() {
     let mut harness = Harness::new_ui(|ui| {
         MenuButton::new("File").ui(ui, |ui| {
             let _ = ui.button("Open");
@@ -245,7 +245,74 @@ fn menu_hangs_under_its_button() {
     harness.run();
 
     let button = harness.get_by_role_and_label(Role::Button, "File");
-    button.get_by_role(Role::Menu).get_by_label("Open");
+    let menu = harness.get_by_role(Role::Menu);
+    assert_eq!(
+        menu.accesskit_node().data().popup_for(),
+        Some(button.accesskit_node().locate().0)
+    );
+    menu.get_by_label("Open");
+}
+
+#[test]
+fn hit_testing_prefers_a_menu_item_over_the_button_behind_it() {
+    let mut harness = Harness::new_ui(|ui| {
+        MenuButton::new("File").ui(ui, |ui| {
+            let _ = ui.button("Open");
+        });
+        let _ = ui.add_sized([160.0, 24.0], egui::Button::new("Toolbar action"));
+    });
+
+    harness.get_by_label("File").click();
+    harness.run();
+
+    let item = harness.get_by_label("Open");
+    let toolbar = harness.get_by_label("Toolbar action");
+    let point = item.rect().center();
+    assert!(toolbar.rect().contains(point));
+    let hit = harness
+        .kittest_state()
+        .root()
+        .node_at_point(
+            Point::new(point.x.into(), point.y.into()),
+            &common_filter_with_root_exception,
+        )
+        .expect("there are two buttons at this point");
+    assert_eq!(hit.label().as_deref(), Some("Open"));
+}
+
+#[test]
+fn hit_testing_prefers_a_menu_over_an_area_shown_after_it() {
+    let mut harness = Harness::new_ui(|ui| {
+        MenuButton::new("File").ui(ui, |ui| {
+            let _ = ui.button("Open");
+        });
+        egui::Area::new(egui::Id::unique("toolbar"))
+            .fixed_pos(egui::pos2(0.0, 20.0))
+            .show(ui, |ui| {
+                let _ = ui.add_sized([160.0, 50.0], egui::Button::new("Toolbar action"));
+            });
+    });
+
+    harness.get_by_label("File").click();
+    harness.run();
+
+    let item = harness.get_by_label("Open");
+    let point = item.rect().center();
+    assert!(
+        harness
+            .get_by_label("Toolbar action")
+            .rect()
+            .contains(point)
+    );
+    let hit = harness
+        .kittest_state()
+        .root()
+        .node_at_point(
+            Point::new(point.x.into(), point.y.into()),
+            &common_filter_with_root_exception,
+        )
+        .expect("there are two buttons at this point");
+    assert_eq!(hit.id(), item.accesskit_node().id());
 }
 
 #[test]
