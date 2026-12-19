@@ -424,6 +424,7 @@ mod tests {
 
             let mut harness = HarnessBuilder::default()
                 .with_size(Vec2::splat(2048.0))
+                .with_wait_for_loading(false) // The spinner in the Scene demo never goes away
                 .build_ui(|ui| {
                     egui_extras::install_image_loaders(ui);
                     demo.show(ui, &mut true);

@@ -68,12 +68,8 @@ impl EmbeddedViews {
     /// Creates embedded views that aren't attached to a window, for tests.
     pub(crate) fn detached() -> Self {
         cfg_select! {
-            target_arch = "wasm32" => {
-                Self { canvas: None }
-            }
-            _ => {
-                Self::new(Err(raw_window_handle::HandleError::NotSupported))
-            }
+            target_arch = "wasm32" => Self { canvas: None },
+            _ => Self::new(Err(raw_window_handle::HandleError::NotSupported)),
         }
     }
 

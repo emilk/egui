@@ -448,6 +448,22 @@ pub struct NativeOptions {
     /// Defaults to true.
     pub clipboard_shortcuts: bool,
 
+    /// On Windows, run any due win32 timers (`WM_TIMER`) right before each repaint.
+    ///
+    /// Windows delivers the inertia of a precision touchpad flick through such a timer,
+    /// but timers only run once nothing else, not even a repaint, is pending.
+    /// Without this, the inertia stalls while egui animates the scroll,
+    /// and then arrives all at once, as one big jump.
+    /// See <https://github.com/emilk/egui/issues/4350>.
+    ///
+    /// The touchpad timer can't be singled out, so this runs the due timers of
+    /// all windows on the thread. Turn this off if that causes problems.
+    ///
+    /// Has no effect on other platforms.
+    ///
+    /// Defaults to true.
+    pub dispatch_timers_before_paint: bool,
+
     /// Android application for `winit`'s event loop.
     ///
     /// This value is required on Android to correctly create the event loop. See
@@ -526,6 +542,8 @@ impl Default for NativeOptions {
             dithering: true,
 
             clipboard_shortcuts: true,
+
+            dispatch_timers_before_paint: true,
 
             #[cfg(target_os = "android")]
             android_app: None,

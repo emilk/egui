@@ -1,6 +1,6 @@
 use core::fmt::Display;
 use std::io::ErrorKind;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use image::ImageError;
 
@@ -299,6 +299,15 @@ pub enum SnapshotError {
         /// The error that occurred
         err: String,
     },
+
+    /// Painted rows that are almost vertically centered.
+    PaintedVerticalAlignment {
+        /// Name of the snapshot.
+        name: String,
+
+        /// Alignment diagnostics in paint order within each clip rect.
+        issues: Vec<String>,
+    },
 }
 
 const HOW_TO_UPDATE_SCREENSHOTS: &str =
@@ -374,6 +383,13 @@ impl Display for SnapshotError {
             }
             Self::RenderError { err } => {
                 write!(f, "Error rendering image: {err}")
+            }
+            Self::PaintedVerticalAlignment { name, issues } => {
+                write!(
+                    f,
+                    "'{name}' has painted rows that are ALMOST vertically centered, but not quite:\n{}",
+                    issues.join("\n")
+                )
             }
         }
     }
@@ -713,16 +729,16 @@ impl<State> Harness<'_, State> {
     ///
     /// # Errors
     /// Returns a [`SnapshotError`] if the image does not match the snapshot, if there was an
-    /// error reading or writing the snapshot, if the rendering fails or if no default renderer is available.
+    /// error reading or writing the snapshot, if the rendering fails, if no default renderer is
+    /// available, or if the painted vertical alignment check finds an issue.
     pub fn try_snapshot_options(
         &mut self,
         name: impl Into<String>,
         options: &SnapshotOptions,
     ) -> SnapshotResult {
-        let image = self
-            .render()
-            .map_err(|err| SnapshotError::RenderError { err })?;
-        try_image_snapshot_options(&image, name.into(), options)
+        let name = name.into();
+        let image = self.render_snapshot(&name, Some(&options.output_path))?;
+        try_image_snapshot_options(&image, name, options)
     }
 
     /// Render an image using the setup [`crate::TestRenderer`] and compare it to the snapshot.
@@ -735,15 +751,64 @@ impl<State> Harness<'_, State> {
     ///
     /// # Errors
     /// Returns a [`SnapshotError`] if the image does not match the snapshot, if there was an
-    /// error reading or writing the snapshot, if the rendering fails or if no default renderer is available.
+    /// error reading or writing the snapshot, if the rendering fails, if no default renderer is
+    /// available, or if the painted vertical alignment check finds an issue.
     pub fn try_snapshot(&mut self, name: impl Into<String>) -> SnapshotResult {
         if self.check_accessibility {
             self.check_accessibility();
         }
-        let image = self
-            .render()
-            .map_err(|err| SnapshotError::RenderError { err })?;
-        try_image_snapshot_options(&image, name.into(), &self.default_snapshot_options)
+        let name = name.into();
+        let image = self.render_snapshot(&name, None)?;
+        try_image_snapshot_options(&image, name, &self.default_snapshot_options)
+    }
+
+    /// Validate the frame and save a crop of each alignment issue.
+    fn render_snapshot(
+        &mut self,
+        name: &str,
+        output_path: Option<&Path>,
+    ) -> Result<image::RgbaImage, SnapshotError> {
+        if self.check_painted_vertical_alignment {
+            let issues = crate::alignment::alignment_issues(self.output());
+            if !issues.is_empty() {
+                let pixels_per_point = self.output().pixels_per_point;
+                let rendered = self.render();
+                let output_path = output_path.unwrap_or(&self.default_snapshot_options.output_path);
+                let mut diagnostics = Vec::with_capacity(issues.len());
+                for (index, issue) in issues.into_iter().enumerate() {
+                    let mut diagnostic = issue.to_string();
+                    if let Ok(image) = &rendered {
+                        let number = index + 1;
+                        let path = output_path.join(format!("{name}.alignment-{number}.new.png"));
+                        let path = std::path::absolute(&path).unwrap_or(path);
+                        let message = match write_alignment_crop(
+                            image,
+                            issue.bounds,
+                            pixels_per_point,
+                            &path,
+                        ) {
+                            Ok(()) => format!("  Crop: {}", path.display()),
+                            Err(err) => {
+                                format!("  Could not save crop: {err} at {}", path.display())
+                            }
+                        };
+                        diagnostic.push('\n');
+                        diagnostic.push_str(&message);
+                    }
+                    diagnostics.push(diagnostic);
+                }
+                if let Err(err) = rendered {
+                    diagnostics.push(format!("Could not render alignment crops: {err}"));
+                }
+
+                return Err(SnapshotError::PaintedVerticalAlignment {
+                    name: name.to_owned(),
+                    issues: diagnostics,
+                });
+            }
+        }
+        self.render()
+            .map_err(|err| SnapshotError::RenderError { err })
     }
 
     /// Render an image using the setup [`crate::TestRenderer`] and compare it to the snapshot
@@ -768,8 +833,7 @@ impl<State> Harness<'_, State> {
     ///
     /// The harness will panic when dropped if there were any snapshot errors.
     ///
-    /// Errors happen if the image does not match the snapshot, if there was an error reading or writing the
-    /// snapshot, if the rendering fails or if no default renderer is available.
+    /// See [`Self::try_snapshot_options`] for the errors that can be reported.
     #[track_caller]
     pub fn snapshot_options(&mut self, name: impl Into<String>, options: &SnapshotOptions) {
         let result = self.try_snapshot_options(name, options);
@@ -785,8 +849,7 @@ impl<State> Harness<'_, State> {
     /// If the new image didn't match the snapshot, a diff image will be saved under `tests/snapshots/{name}.diff.png`.
     ///
     /// # Panics
-    /// Panics if the image does not match the snapshot, if there was an error reading or writing the
-    /// snapshot, if the rendering fails or if no default renderer is available.
+    /// When the harness is dropped, it panics if [`Self::try_snapshot`] returned an error.
     #[track_caller]
     pub fn snapshot(&mut self, name: impl Into<String>) {
         let result = self.try_snapshot(name);
@@ -845,6 +908,31 @@ impl<State> Harness<'_, State> {
     pub fn take_snapshot_results(&mut self) -> SnapshotResults {
         core::mem::take(&mut self.snapshot_results)
     }
+}
+
+/// Write the flagged row, with context around it, from the image of the failing frame.
+fn write_alignment_crop(
+    image: &image::RgbaImage,
+    bounds: egui::Rect,
+    pixels_per_point: f32,
+    path: &Path,
+) -> Result<(), String> {
+    let bounds = bounds.expand(16.0);
+    let x = ((bounds.left() * pixels_per_point).floor() as u32).min(image.width());
+    let y = ((bounds.top() * pixels_per_point).floor() as u32).min(image.height());
+    let right = ((bounds.right() * pixels_per_point).ceil() as u32).min(image.width());
+    let bottom = ((bounds.bottom() * pixels_per_point).ceil() as u32).min(image.height());
+    if right <= x || bottom <= y {
+        return Err("The row falls outside the rendered image".to_owned());
+    }
+
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+    }
+    image::imageops::crop_imm(image, x, y, right - x, bottom - y)
+        .to_image()
+        .save(path)
+        .map_err(|err| err.to_string())
 }
 
 /// Utility to collect snapshot errors and display them at the end of the test.

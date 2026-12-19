@@ -188,11 +188,11 @@ impl CanvasGlyphs {
         // so we need to call it differently depending on that cfg.
         let image_data = cfg_select! {
             web_sys_unstable_apis => self
-            .context
-            .get_image_data(0, 0, width as i32, height as i32),
+                .context
+                .get_image_data(0, 0, width as i32, height as i32),
             _ => self
-            .context
-            .get_image_data(0.0, 0.0, width as f64, height as f64),
+                .context
+                .get_image_data(0.0, 0.0, width as f64, height as f64),
         };
         let rgba = image_data.ok()?.data().0;
 

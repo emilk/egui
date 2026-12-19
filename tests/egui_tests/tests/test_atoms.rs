@@ -76,6 +76,44 @@ fn test_atoms() {
     }));
 }
 
+/// Text in an atom larger than the text should honor [`AtomExt::atom_align`].
+///
+/// The atom alignment places the galley as a block.
+/// The galley's own `halign` only aligns its rows within that block.
+#[test]
+fn test_atom_text_alignment() {
+    use egui::{Align2, AtomExt as _, text::LayoutJob};
+
+    let mut harness = HarnessBuilder::default().build_ui(|ui| {
+        let aligns = [Align::Min, Align::Center, Align::Max];
+        for y in aligns {
+            ui.horizontal(|ui| {
+                for x in aligns {
+                    ui.add(Button::new(
+                        "Hi".atom_size(Vec2::new(60.0, 40.0))
+                            .atom_align(Align2([x, y])),
+                    ));
+                }
+            });
+        }
+
+        let mut job = LayoutJob::simple(
+            "A left-aligned block\nof centered rows".to_owned(),
+            egui::FontId::default(),
+            ui.visuals().text_color(),
+            f32::INFINITY,
+        );
+        job.halign = Align::Center;
+        ui.add(Button::new(
+            job.atom_size(Vec2::new(200.0, 50.0))
+                .atom_align(Align2::LEFT_CENTER),
+        ));
+    });
+    harness.fit_contents();
+
+    harness.snapshot("atom_text_alignment");
+}
+
 fn single_test(name: &str, mut f: impl FnMut(&mut Ui)) -> SnapshotResult {
     let mut harness = HarnessBuilder::default()
         .with_size(Vec2::new(400.0, 200.0))
