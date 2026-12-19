@@ -29,6 +29,21 @@ pub fn sleep_if_invisible_or_minimized(window: Option<&Window>) {
     }
 }
 
+/// Record a [`winit::event::WindowEvent::Occluded`] in the viewport info.
+///
+/// A window that is no longer occluded is on screen, so it can't be minimized either.
+/// On Mac we never ask the window whether it is minimized after creation
+/// (see <https://github.com/emilk/egui/issues/3494>), so without this a
+/// [`egui::ViewportCommand::Minimized`] would leave `minimized` stuck at `true`
+/// after the user restores the window from the Dock, and we would never paint it again:
+/// <https://github.com/emilk/egui/issues/8246>
+pub fn on_window_occluded(info: &mut egui::ViewportInfo, is_occluded: bool) {
+    info.occluded = Some(is_occluded);
+    if !is_occluded {
+        info.minimized = Some(false);
+    }
+}
+
 /// Does the pass show an [`egui::EmbeddedView`] below egui's surface?
 ///
 /// Such a view only shows if the surface keeps its alpha.
@@ -223,5 +238,30 @@ pub(crate) fn on_accesskit_window_event(
             // so there's no need to repaint.
             EventResult::Wait
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::on_window_occluded;
+
+    #[test]
+    fn restoring_a_minimized_window_makes_it_visible_again() {
+        // What `ViewportCommand::Minimized(true)` leaves behind on Mac (#8246):
+        let mut info = egui::ViewportInfo {
+            minimized: Some(true),
+            occluded: Some(false),
+            ..Default::default()
+        };
+        assert_eq!(info.visible(), Some(false));
+
+        on_window_occluded(&mut info, true);
+        assert_eq!(info.minimized, Some(true));
+        assert_eq!(info.visible(), Some(false));
+
+        // The user restores the window from the Dock:
+        on_window_occluded(&mut info, false);
+        assert_eq!(info.minimized, Some(false));
+        assert_eq!(info.visible(), Some(true));
     }
 }
