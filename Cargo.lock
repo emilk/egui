@@ -1434,6 +1434,7 @@ dependencies = [
 name = "egui_kittest"
 version = "0.38.1"
 dependencies = [
+ "accesskit_consumer",
  "dify",
  "document-features",
  "eframe",

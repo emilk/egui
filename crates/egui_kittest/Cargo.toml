@@ -63,6 +63,7 @@ open = { workspace = true, optional = true }
 tempfile = { workspace = true, optional = true }
 
 [dev-dependencies]
+accesskit_consumer.workspace = true
 # `monochrome_emoji_fonts` so that the snapshots keep their emoji:
 egui = { workspace = true, features = ["default_fonts", "monochrome_emoji_fonts"] }
 image = { workspace = true, features = ["png"] }

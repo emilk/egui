@@ -187,8 +187,8 @@ impl Area {
 
     /// Nest the area under this widget in the accessibility tree.
     ///
-    /// Popups, menus and tooltips use this to hang under the widget that opened them,
-    /// instead of floating at the root of the tree.
+    /// Tooltips use this to hang under the widget that opened them, instead of
+    /// floating at the root of the tree.
     #[inline]
     pub fn accessibility_parent(mut self, widget_id: Id) -> Self {
         self.accessibility_parent = Some(widget_id);
