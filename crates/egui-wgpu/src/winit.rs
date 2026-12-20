@@ -784,10 +784,7 @@ impl Painter {
         }
     }
 
-    /// Returns two things:
-    ///
-    /// The approximate number of seconds spent on vsync-waiting (if any),
-    /// and the captures captured screenshot if it was requested.
+    /// Paints a frame and returns the approximate number of seconds spent waiting for vsync.
     ///
     /// If `capture_data` isn't empty, a screenshot will be captured.
     /// Its callbacks run once the GPU is done with the frame, usually on a background thread.
@@ -801,6 +798,35 @@ impl Painter {
         textures_delta: &mut epaint::textures::TexturesDelta,
         capture_data: Vec<egui::ScreenshotCallback>,
         window: &Arc<winit::window::Window>,
+    ) -> f32 {
+        self.paint_and_update_textures_with_callback(
+            viewport_id,
+            pixels_per_point,
+            clear_color,
+            clipped_primitives,
+            textures_delta,
+            capture_data,
+            window,
+            &mut || {},
+        )
+    }
+
+    /// Like [`Self::paint_and_update_textures`], but calls `on_presented` immediately
+    /// after [`wgpu::Queue::present`] returns. The frame may still be queued for display.
+    ///
+    /// Skipping a frame or capturing a screenshot without a surface texture
+    /// does not call `on_presented`.
+    #[expect(clippy::too_many_arguments)]
+    pub fn paint_and_update_textures_with_callback(
+        &mut self,
+        viewport_id: ViewportId,
+        pixels_per_point: f32,
+        clear_color: [f32; 4],
+        clipped_primitives: &[epaint::ClippedPrimitive],
+        textures_delta: &mut epaint::textures::TexturesDelta,
+        capture_data: Vec<egui::ScreenshotCallback>,
+        window: &Arc<winit::window::Window>,
+        on_presented: &mut dyn FnMut(),
     ) -> f32 {
         profiling::function_scope!();
 
@@ -1095,11 +1121,14 @@ impl Painter {
         if let Some(output_frame) = output_frame {
             window.pre_present_notify();
 
-            profiling::scope!("present");
-            // wgpu doesn't document where vsync can happen. Maybe here?
-            let start = web_time::Instant::now();
-            render_state.queue.present(output_frame);
-            vsync_sec += start.elapsed().as_secs_f32();
+            {
+                profiling::scope!("present");
+                // wgpu doesn't document where vsync can happen. Maybe here?
+                let start = web_time::Instant::now();
+                render_state.queue.present(output_frame);
+                vsync_sec += start.elapsed().as_secs_f32();
+            }
+            on_presented();
         }
 
         cfg_select! {

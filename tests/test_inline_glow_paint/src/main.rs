@@ -31,7 +31,7 @@ struct MyTestApp {
 }
 
 impl eframe::App for MyTestApp {
-    fn on_frame_swapped(&mut self, viewport_id: egui::ViewportId) {
+    fn on_frame_presented(&mut self, viewport_id: egui::ViewportId) {
         assert_eq!(
             viewport_id,
             egui::ViewportId::ROOT,

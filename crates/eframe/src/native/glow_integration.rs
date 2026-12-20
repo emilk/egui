@@ -969,7 +969,7 @@ impl GlowWinitRunning<'_> {
                 frame_timer.resume();
             }
 
-            app.on_frame_swapped(viewport_id);
+            app.on_frame_presented(viewport_id);
 
             // give it time to settle:
             #[cfg(feature = "__screenshot")]

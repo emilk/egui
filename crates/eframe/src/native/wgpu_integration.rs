@@ -844,7 +844,7 @@ impl WgpuWinitRunning<'_> {
                     true
                 }
             });
-            let vsync_secs = painter.paint_and_update_textures(
+            let vsync_secs = painter.paint_and_update_textures_with_callback(
                 viewport_id,
                 pixels_per_point,
                 app.clear_color(&egui_ctx.global_style().visuals),
@@ -852,6 +852,7 @@ impl WgpuWinitRunning<'_> {
                 pending_deltas,
                 screenshot_commands,
                 window,
+                &mut || app.on_frame_presented(viewport_id),
             );
 
             for action in viewport.actions_requested.drain(..) {
