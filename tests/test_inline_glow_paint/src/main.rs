@@ -8,6 +8,8 @@
 
 // Test that we can paint to the screen using glow directly.
 
+use std::rc::Rc;
+
 use eframe::egui;
 use eframe::glow;
 
@@ -20,29 +22,28 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
     eframe::run_native(
         "My test app",
         options,
-        Box::new(|_cc| Ok(Box::<MyTestApp>::default())),
+        Box::new(|cc| {
+            let app = MyTestApp::default();
+            let swaps = Rc::clone(&app.swaps);
+            cc.set_frame_presented_callback(move |id| {
+                assert_eq!(id, egui::ViewportId::ROOT, "Only the root viewport is open");
+                swaps.set(swaps.get() + 1);
+            });
+            Ok(Box::new(app))
+        }),
     )?;
     Ok(())
 }
 
 #[derive(Default)]
 struct MyTestApp {
-    swaps: u64,
+    swaps: Rc<core::cell::Cell<u64>>,
 }
 
 impl eframe::App for MyTestApp {
-    fn on_frame_presented(&mut self, viewport_id: egui::ViewportId) {
-        assert_eq!(
-            viewport_id,
-            egui::ViewportId::ROOT,
-            "Only the root viewport is open"
-        );
-        self.swaps += 1;
-    }
-
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         assert_eq!(
-            self.swaps,
+            self.swaps.get(),
             ui.ctx().cumulative_frame_nr(),
             "Expected one swap per completed frame, even across multiple passes"
         );

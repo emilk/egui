@@ -807,7 +807,7 @@ impl Painter {
             textures_delta,
             capture_data,
             window,
-            &mut || {},
+            None,
         )
     }
 
@@ -826,7 +826,7 @@ impl Painter {
         textures_delta: &mut epaint::textures::TexturesDelta,
         capture_data: Vec<egui::ScreenshotCallback>,
         window: &Arc<winit::window::Window>,
-        on_presented: &mut dyn FnMut(),
+        on_presented: Option<&dyn Fn(ViewportId)>,
     ) -> f32 {
         profiling::function_scope!();
 
@@ -1128,7 +1128,9 @@ impl Painter {
                 render_state.queue.present(output_frame);
                 vsync_sec += start.elapsed().as_secs_f32();
             }
-            on_presented();
+            if let Some(on_presented) = on_presented {
+                on_presented(viewport_id);
+            }
         }
 
         cfg_select! {
