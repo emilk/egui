@@ -252,7 +252,7 @@ pub(crate) fn maybe_attach_inspection_plugin(_ctx: &egui::Context, _label: Optio
 /// as the title.
 ///
 /// For details about application ID conventions, see the
-/// [Desktop Entry Spec](https://specifications.freedesktop.org/desktop-entry-spec/desktop-entry-spec-latest.html#desktop-file-id)
+/// [Desktop Entry Spec](https://specifications.freedesktop.org/desktop-entry/latest/file-naming.html#desktop-file-id)
 ///
 /// Call from `fn main` like this:
 /// ``` no_run
