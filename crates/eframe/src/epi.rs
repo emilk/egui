@@ -306,6 +306,17 @@ pub trait App {
     /// for with [`egui::EmbeddedView`]: the code that shows a view moves it there, or hides it
     /// when its view is missing from the output.
     fn output_hook(&mut self, _ctx: &egui::Context, _output: &mut egui::FullOutput) {}
+
+    /// Called after the native `glow` renderer successfully swaps buffers for the
+    /// root viewport or a [deferred viewport](egui::Context::show_viewport_deferred).
+    ///
+    /// Use this to report the swap to a video player such as libmpv before the next frame.
+    /// The swap can return before the frame appears on screen.
+    ///
+    /// [Immediate viewports](egui::Context::show_viewport_immediate) swap buffers
+    /// while the parent UI is running, so they don't trigger this hook.
+    #[cfg(all(feature = "glow", not(target_arch = "wasm32")))]
+    fn on_frame_swapped(&mut self, _viewport_id: egui::ViewportId) {}
 }
 
 /// Options controlling the behavior of a native window.

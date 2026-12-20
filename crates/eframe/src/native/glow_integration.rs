@@ -969,6 +969,8 @@ impl GlowWinitRunning<'_> {
                 frame_timer.resume();
             }
 
+            app.on_frame_swapped(viewport_id);
+
             // give it time to settle:
             #[cfg(feature = "__screenshot")]
             if integration.egui_ctx.cumulative_pass_nr() == 2

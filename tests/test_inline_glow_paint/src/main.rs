@@ -26,10 +26,27 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
 }
 
 #[derive(Default)]
-struct MyTestApp {}
+struct MyTestApp {
+    swaps: u64,
+}
 
 impl eframe::App for MyTestApp {
+    fn on_frame_swapped(&mut self, viewport_id: egui::ViewportId) {
+        assert_eq!(
+            viewport_id,
+            egui::ViewportId::ROOT,
+            "Only the root viewport is open"
+        );
+        self.swaps += 1;
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        assert_eq!(
+            self.swaps,
+            ui.ctx().cumulative_frame_nr(),
+            "Expected one swap per completed frame, even across multiple passes"
+        );
+
         egui::Panel::top("top").show(ui, |ui| {
             ui.label("This is a test of painting directly with glow.");
         });
