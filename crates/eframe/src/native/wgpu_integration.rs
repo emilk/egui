@@ -84,6 +84,7 @@ impl Drop for WgpuWinitRunning<'_> {
 ///
 /// Wrapped in an `Rc<RefCell<…>>` so it can be re-entrantly shared via a weak-pointer.
 pub struct SharedState {
+    frame_presented_callback: Option<crate::FramePresentedCallback>,
     egui_ctx: egui::Context,
     viewports: Viewports,
     painter: egui_wgpu::winit::Painter,
@@ -328,6 +329,7 @@ impl<'app> WgpuWinitApp<'app> {
         crate::maybe_attach_inspection_plugin(&egui_ctx, Some(self.app_name.clone()));
 
         let cc = CreationContext {
+            frame_presented_callback: Default::default(),
             egui_ctx: egui_ctx.clone(),
             integration_info: integration.frame.info().clone(),
             storage: integration.frame.storage(),
@@ -367,6 +369,7 @@ impl<'app> WgpuWinitApp<'app> {
         );
 
         let shared = Rc::new(RefCell::new(SharedState {
+            frame_presented_callback: cc.frame_presented_callback.into_inner(),
             egui_ctx,
             viewport_from_window,
             viewports,
@@ -778,6 +781,7 @@ impl WgpuWinitRunning<'_> {
         let mut shared_mut = shared.borrow_mut();
 
         let SharedState {
+            frame_presented_callback,
             egui_ctx,
             viewports,
             painter,
@@ -844,7 +848,7 @@ impl WgpuWinitRunning<'_> {
                     true
                 }
             });
-            let vsync_secs = painter.paint_and_update_textures(
+            let vsync_secs = painter.paint_and_update_textures_with_callback(
                 viewport_id,
                 pixels_per_point,
                 app.clear_color(&egui_ctx.global_style().visuals),
@@ -852,6 +856,7 @@ impl WgpuWinitRunning<'_> {
                 pending_deltas,
                 screenshot_commands,
                 window,
+                frame_presented_callback.as_deref(),
             );
 
             for action in viewport.actions_requested.drain(..) {
@@ -1293,6 +1298,7 @@ fn render_immediate_viewport(
 
     let mut shared_mut = shared.borrow_mut();
     let SharedState {
+        frame_presented_callback,
         viewports,
         painter,
         viewport_from_window,
@@ -1332,7 +1338,7 @@ fn render_immediate_viewport(
             true
         }
     });
-    painter.paint_and_update_textures(
+    painter.paint_and_update_textures_with_callback(
         ids.this,
         pixels_per_point,
         [0.0, 0.0, 0.0, 0.0],
@@ -1340,6 +1346,7 @@ fn render_immediate_viewport(
         &mut viewport.pending_delta,
         screenshot_commands,
         window,
+        frame_presented_callback.as_deref(),
     );
 
     egui_winit.handle_platform_output(window, platform_output);

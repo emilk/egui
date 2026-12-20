@@ -106,6 +106,7 @@ impl Drop for GlowWinitRunning<'_> {
 /// The setup is divided between the `new` fn and `on_resume` fn. we can just assume that `on_resume` is a continuation of
 /// `new` fn on all platforms. only on android, do we get multiple resumed events because app can be suspended.
 struct GlutinWindowContext {
+    frame_presented_callback: Option<crate::FramePresentedCallback>,
     egui_ctx: egui::Context,
 
     swap_interval: glutin::surface::SwapInterval,
@@ -421,6 +422,7 @@ impl<'app> GlowWinitApp<'app> {
             let get_proc_address = move |addr: &_| gl_config.display().get_proc_address(addr);
             let window = glutin.window(ViewportId::ROOT);
             let cc = CreationContext {
+                frame_presented_callback: Default::default(),
                 egui_ctx: integration.egui_ctx.clone(),
                 integration_info: integration.frame.info().clone(),
                 storage: integration.frame.storage(),
@@ -434,7 +436,9 @@ impl<'app> GlowWinitApp<'app> {
                 embedded_views: integration.frame.embedded_views().clone(),
             };
             profiling::scope!("app_creator");
-            app_creator(&cc).map_err(crate::Error::AppCreation)?
+            let app = app_creator(&cc).map_err(crate::Error::AppCreation)?;
+            glutin.frame_presented_callback = cc.frame_presented_callback.into_inner();
+            app
         };
 
         let glutin = Rc::new(RefCell::new(glutin));
@@ -969,6 +973,10 @@ impl GlowWinitRunning<'_> {
                 frame_timer.resume();
             }
 
+            if let Some(callback) = &glutin.frame_presented_callback {
+                callback(viewport_id);
+            }
+
             // give it time to settle:
             #[cfg(feature = "__screenshot")]
             if integration.egui_ctx.cumulative_pass_nr() == 2
@@ -1350,6 +1358,7 @@ impl GlutinWindowContext {
         // https://github.com/emilk/egui/pull/2541#issuecomment-1370767582
 
         let mut slf = Self {
+            frame_presented_callback: None,
             egui_ctx: egui_ctx.clone(),
             swap_interval,
             gl_config,
@@ -1808,6 +1817,7 @@ fn render_immediate_viewport(
     let mut glutin = glutin.borrow_mut();
 
     let GlutinWindowContext {
+        frame_presented_callback,
         current_gl_context,
         not_current_gl_context,
         current_viewport,
@@ -1864,11 +1874,14 @@ fn render_immediate_viewport(
         &mut viewport.pending_delta,
     );
 
-    {
+    let swap_result = {
         profiling::scope!("swap_buffers");
-        if let Err(err) = gl_surface.swap_buffers(current_gl_context) {
-            log::error!("swap_buffers failed: {err}");
-        }
+        gl_surface.swap_buffers(current_gl_context)
+    };
+    if let Err(err) = swap_result {
+        log::error!("swap_buffers failed: {err}");
+    } else if let Some(callback) = frame_presented_callback {
+        callback(viewport_id);
     }
 
     egui_winit.handle_platform_output(window, platform_output);

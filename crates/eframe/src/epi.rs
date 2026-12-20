@@ -41,6 +41,9 @@ pub type EventLoopBuilderHook = Box<dyn FnOnce(&mut EventLoopBuilder<UserEvent>)
 #[cfg(any(feature = "glow", feature = "wgpu_no_default_features"))]
 pub type WindowBuilderHook = Box<dyn FnOnce(egui::ViewportBuilder) -> egui::ViewportBuilder>;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type FramePresentedCallback = Box<dyn Fn(egui::ViewportId)>;
+
 type DynError = Box<dyn core::error::Error + Send + Sync>;
 
 /// This is how your app is created.
@@ -86,6 +89,9 @@ pub struct CreationContext<'s> {
     /// See [`Self::embedded_views`].
     pub(crate) embedded_views: crate::EmbeddedViews,
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) frame_presented_callback: core::cell::Cell<Option<FramePresentedCallback>>,
+
     /// The root [`winit::window::Window`].
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) window: Option<std::sync::Arc<winit::window::Window>>,
@@ -100,6 +106,21 @@ pub struct CreationContext<'s> {
 }
 
 impl CreationContext<'_> {
+    /// Set a callback to run on the UI thread after each native viewport presents a frame.
+    /// Calling this again replaces the previous callback.
+    ///
+    /// This runs when `swap_buffers` succeeds (`glow`) or `Queue::present` returns
+    /// (`wgpu`), which can be before the frame appears on screen. Use it to report
+    /// the swap to a video player such as libmpv before the next frame.
+    ///
+    /// For [immediate viewports](egui::Context::show_viewport_immediate), the callback
+    /// runs before the parent UI resumes. Embedded windows share their parent's frame.
+    /// Keep the callback short and don't start another render from it.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_frame_presented_callback(&self, callback: impl Fn(egui::ViewportId) + 'static) {
+        self.frame_presented_callback.set(Some(Box::new(callback)));
+    }
+
     /// The [`EmbeddedViews`](crate::EmbeddedViews) of the root window, which report where egui
     /// placed the views that the platform draws, such as web views.
     pub fn embedded_views(&self) -> &crate::EmbeddedViews {
@@ -139,6 +160,8 @@ impl CreationContext<'_> {
             get_proc_address: None,
             #[cfg(feature = "wgpu_no_default_features")]
             wgpu_render_state: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            frame_presented_callback: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             window: None,
             #[cfg(not(target_arch = "wasm32"))]
