@@ -128,6 +128,13 @@ pub struct State {
     #[cfg(feature = "accesskit")]
     pub accesskit: Option<accesskit_winit::Adapter>,
 
+    /// The inner size AccessKit was last told about, via a `Resized` event.
+    ///
+    /// On Wayland, `request_inner_size` can apply a new size without a
+    /// `Resized` event, so this can lag behind `window.inner_size()`.
+    #[cfg(feature = "accesskit")]
+    accesskit_inner_size: Option<PhysicalSize<u32>>,
+
     allow_ime: bool,
 
     /// See [`Self::set_clipboard_shortcuts`].
@@ -195,6 +202,8 @@ impl State {
 
             #[cfg(feature = "accesskit")]
             accesskit: None,
+            #[cfg(feature = "accesskit")]
+            accesskit_inner_size: None,
 
             allow_ime: false,
             clipboard_shortcuts: true,
@@ -233,6 +242,7 @@ impl State {
             window,
             event_loop_proxy,
         ));
+        self.accesskit_inner_size = Some(window.inner_size());
     }
 
     /// Call this once a graphics context has been created to update the maximum texture dimensions
@@ -361,6 +371,9 @@ impl State {
         #[cfg(feature = "accesskit")]
         if let Some(accesskit) = self.accesskit.as_mut() {
             accesskit.process_event(window, event);
+            if let winit::event::WindowEvent::Resized(size) = event {
+                self.accesskit_inner_size = Some(*size);
+            }
         }
 
         use winit::event::WindowEvent;
@@ -1326,11 +1339,21 @@ impl State {
         }
 
         #[cfg(feature = "accesskit")]
-        if let Some(accesskit) = self.accesskit.as_mut()
-            && let Some(update) = accesskit_update
-        {
-            profiling::scope!("accesskit");
-            accesskit.update_if_active(|| update);
+        if let Some(accesskit) = self.accesskit.as_mut() {
+            // On Wayland, `ViewportCommand::InnerSize` can resize the window
+            // without a `Resized` event, leaving AccessKit with the old
+            // window bounds. Hand it a synthetic `Resized` when the size
+            // it last heard about no longer matches the window.
+            let inner_size = window.inner_size();
+            if accesskit_size_needs_sync(self.accesskit_inner_size, inner_size) {
+                accesskit.process_event(window, &winit::event::WindowEvent::Resized(inner_size));
+                self.accesskit_inner_size = Some(inner_size);
+            }
+
+            if let Some(update) = accesskit_update {
+                profiling::scope!("accesskit");
+                accesskit.update_if_active(|| update);
+            }
         }
 
         #[cfg(not(feature = "accesskit"))]
@@ -2697,5 +2720,34 @@ pub fn short_window_event_description(event: &winit::event::WindowEvent) -> &'st
         WindowEvent::ThemeChanged { .. } => "WindowEvent::ThemeChanged",
         WindowEvent::Occluded { .. } => "WindowEvent::Occluded",
         WindowEvent::PanGesture { .. } => "WindowEvent::PanGesture",
+    }
+}
+
+/// Does AccessKit need a (synthetic) `Resized` event to learn the current
+/// window size?
+#[cfg(feature = "accesskit")]
+fn accesskit_size_needs_sync(
+    last_told: Option<PhysicalSize<u32>>,
+    current: PhysicalSize<u32>,
+) -> bool {
+    last_told != Some(current)
+}
+
+#[cfg(all(test, feature = "accesskit"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accesskit_size_sync_decision() {
+        let old = PhysicalSize::new(826, 519);
+        let new = PhysicalSize::new(605, 423);
+
+        // Never told: sync once.
+        assert!(accesskit_size_needs_sync(None, old));
+        // Told the current size (normal Resized path): no extra event.
+        assert!(!accesskit_size_needs_sync(Some(old), old));
+        // Window resized without a Resized event (Wayland InnerSize): sync.
+        assert!(accesskit_size_needs_sync(Some(old), new));
+        assert!(!accesskit_size_needs_sync(Some(new), new));
     }
 }
