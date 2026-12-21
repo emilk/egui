@@ -12,6 +12,27 @@
 //! [`WgpuConfiguration::wgpu_setup`].
 //! The default is to prefer WebGPU and fall back on WebGL.
 //!
+//! ## Backends
+//!
+//! Each `wgpu` backend (Vulkan, DX12, Metal, GL, …) is an opt-in *feature flag of the
+//! `wgpu` crate*, not something `egui-wgpu` can turn on for you. With `egui-wgpu`'s default
+//! features, `wgpu/default` is enabled, which gives you the backends `wgpu` chooses by
+//! default for your platform. If you depend on `egui-wgpu` with
+//! `default-features = false`, no backend may be compiled in, and you have to enable the
+//! ones you need yourself:
+//!
+//! ```toml
+//! # Enable the DX12, Metal, Vulkan and GLES backends.
+//! wgpu = { version = "*", features = ["dx12", "metal", "vulkan", "gles"] }
+//! ```
+//!
+//! [`WgpuSetupCreateNew::instance_descriptor`] only *selects* among the compiled-in
+//! backends: asking for a backend that isn't compiled in does not enable it. The instance
+//! then simply has no backend for it, which surfaces later as e.g. a failed surface
+//! creation. `WGPU_BACKEND` (`vulkan`, `dx12`, `metal`, `opengl`, `webgpu`) sets the
+//! requested backends at runtime, and [`wgpu::Instance::enabled_backend_features`] lists
+//! the ones that are actually available in a build.
+//!
 //! ## Feature flags
 #![doc = document_features::document_features!()]
 //!

@@ -117,6 +117,21 @@ impl WgpuSetup {
                 }
 
                 log::debug!("Creating wgpu instance with backends {backends:?}");
+
+                // `InstanceDescriptor::backends` only selects among the backends that are
+                // compiled into `wgpu`. Asking for one that isn't enabled gives no adapter
+                // for it, and the failure shows up much later (e.g. in
+                // `wgpu::Instance::create_surface`), so say what is missing right here.
+                let enabled = wgpu::Instance::enabled_backend_features();
+                let unavailable = backends.difference(enabled);
+                if !unavailable.is_empty() {
+                    log::warn!(
+                        "Requested wgpu backend(s) {unavailable:?}, but this build of `wgpu` only has \
+                         {enabled:?} enabled. Enable the matching features of the `wgpu` crate \
+                         (e.g. `dx12`, `metal`, `vulkan`, `gles`, `webgpu`) in your `Cargo.toml`."
+                    );
+                }
+
                 let desc = &create_new.instance_descriptor;
                 let descriptor = wgpu::InstanceDescriptor {
                     backends: desc.backends,
