@@ -140,6 +140,10 @@ impl WheelState {
                     }
                 }
 
+                // High-resolution wheels can send fractional lines; easing those deltas again adds latency.
+                let is_fractional_line_delta = unit == MouseWheelUnit::Line
+                    && (delta.x.fract() != 0.0 || delta.y.fract() != 0.0);
+
                 let mut delta = match unit {
                     MouseWheelUnit::Point => delta,
                     MouseWheelUnit::Line => options.line_scroll_speed * delta,
@@ -164,9 +168,10 @@ impl WheelState {
                 // Mouse wheels often go very large steps.
                 // A single notch on a logitech mouse wheel connected to a Macbook returns 14.0 raw scroll delta.
                 // So we smooth it out over several frames for a nicer user experience when scrolling in egui.
-                // BUT: if the user is using a nice smooth mac trackpad, we don't add smoothing,
-                // because it adds latency.
-                let is_smooth = self.status == Status::InTouch
+                // BUT: don't add smoothing to high-resolution input, because it adds latency.
+                let is_smooth = source == MouseWheelSource::Trackpad
+                    || self.status == Status::InTouch
+                    || is_fractional_line_delta
                     || match unit {
                         MouseWheelUnit::Point => delta.length() < 8.0, // a bit arbitrary here
                         MouseWheelUnit::Line | MouseWheelUnit::Page => false,
