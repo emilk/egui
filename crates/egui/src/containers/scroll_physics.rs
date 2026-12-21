@@ -224,35 +224,56 @@ impl AxisPhysics {
             return false;
         }
 
-        if rubber_band && self.overscroll(*offset) * delta < 0.0 {
-            // Heading back towards the content:
-            *offset += delta;
-            *vel = 0.0;
-        } else if rubber_band && is_momentum {
+        let returning = self.overscroll(*offset) * delta < 0.0;
+        if rubber_band && is_momentum && !returning {
             let unclamped = *offset + delta;
             if *bounced_this_momentum {
                 // Ignore the rest of the momentum phase.
             } else if self.bounds.contains(unclamped) {
                 *offset = unclamped;
             } else {
-                // We hit the edge, or the fingers already pulled us past it.
-                // Either way, keep going out at the speed of the momentum and let `step`
-                // bounce us back, so the bounce doesn't depend on when the fingers lifted.
-                if !self.is_overscrolled(*offset) {
-                    *offset = self.clamp(unclamped);
+                if self.is_overscrolled(*offset) {
+                    // The fingers already pulled us past the edge.
+                    *vel = self.bounce_velocity(*offset, delta, dt);
+                } else {
+                    // Start the spring at impact. Leaving the offset right at the edge
+                    // would make `step` coast for a frame before the spring takes over.
+                    let edge = self.clamp(unclamped);
+                    let speed = self.bounce_velocity(edge, delta, dt);
+                    let time_past_edge = dt * ((unclamped - edge) / delta).min(1.0);
+                    let (stretch, velocity) =
+                        critically_damped_spring_step(0.0, speed, time_past_edge, RUBBER_BAND_TIME);
+                    *offset = edge + stretch;
+                    *vel = if *offset == edge { 0.0 } else { velocity };
                 }
-                *vel = self.bounce_velocity(*offset, delta, dt);
-                *bounced_this_momentum = true;
+                *bounced_this_momentum = self.is_overscrolled(*offset);
             }
         } else if rubber_band {
-            *offset = rubber_band_drag(
-                *offset,
-                delta,
-                self.bounds,
-                self.viewport_extent * TRACKPAD_MAX_STRETCH,
-                TRACKPAD_RUBBER_BAND_SLOPE,
-            );
             *vel = 0.0;
+            let mut delta = delta;
+            if returning {
+                // Move 1:1 back to the edge, then resist only past the opposite edge.
+                let target = *offset + delta;
+                if self.overscroll(target) * delta <= 0.0 {
+                    *offset = target;
+                    return true;
+                }
+                *offset = self.clamp(target);
+                delta = target - *offset;
+            }
+
+            let limit = (self.viewport_extent * TRACKPAD_MAX_STRETCH).max(0.0);
+            if self.overscroll(*offset).abs() <= limit {
+                // A single large delta can overshoot the drag resistance.
+                *offset = rubber_band_drag(
+                    *offset,
+                    delta,
+                    self.bounds,
+                    limit,
+                    TRACKPAD_RUBBER_BAND_SLOPE,
+                )
+                .clamp(self.bounds.min - limit, self.bounds.max + limit);
+            }
         } else {
             *offset = self.clamp(*offset + delta);
         }
@@ -492,6 +513,69 @@ mod tests {
     }
 
     #[test]
+    fn large_trackpad_deltas_respect_the_stretch_limit() {
+        let p = physics(true);
+        let limit = p.viewport_extent * TRACKPAD_MAX_STRETCH;
+        let (mut offset, mut vel) = (0.0, 0.0);
+        let mut bounced = false;
+
+        // Pull past the start, then reverse far enough to cross the entire scroll area.
+        for delta in [-500.0, 500.0] {
+            let scroll = wheel(delta, Some(MouseWheelSource::Trackpad), false);
+            assert!(p.wheel(&mut offset, &mut vel, scroll, &mut bounced));
+            let stretch = p.overscroll(offset) * delta.signum();
+            assert!(0.0 < stretch && stretch <= limit + 1e-4, "{stretch}");
+        }
+    }
+
+    #[test]
+    fn reversing_across_both_edges_resists_only_the_excess() {
+        let p = physics(true);
+        let (mut offset, mut vel) = (-20.0, 0.0);
+        let scroll = wheel(130.0, Some(MouseWheelSource::Trackpad), false);
+        assert!(p.wheel(&mut offset, &mut vel, scroll, &mut false));
+        assert_eq!(offset, p.bounds.max + 10.0 * TRACKPAD_RUBBER_BAND_SLOPE);
+    }
+
+    #[test]
+    fn momentum_uses_the_speed_at_impact() {
+        let p = physics(true);
+        let (mut offset, mut vel) = (5.0, 0.0);
+        let scroll = wheel(-10.0, Some(MouseWheelSource::Momentum), false);
+        assert!(p.wheel(&mut offset, &mut vel, scroll, &mut false));
+        // We hit the edge halfway through the frame at the full, uncapped speed.
+        assert!(-5.0 < offset && offset < 0.0);
+        let peak = -settle(&p, &mut offset, &mut vel);
+        let expected = 10.0 / DT * RUBBER_BAND_TIME / core::f32::consts::E;
+        assert!((peak - expected).abs() < 0.1, "{peak}");
+    }
+
+    #[test]
+    fn momentum_respects_the_stretch_limit() {
+        let p = physics(true);
+        let limit = p.viewport_extent * TRACKPAD_MAX_STRETCH;
+        for (edge, delta) in [(p.bounds.min, -100.0), (p.bounds.max, 100.0)] {
+            for dt in [1.0 / 30.0, DT, 1.0 / 120.0] {
+                let (mut offset, mut vel) = (50.0, 0.0);
+                let mut bounced = false;
+                let mut scroll = wheel(delta, Some(MouseWheelSource::Momentum), false);
+                scroll.dt = dt;
+                assert!(p.wheel(&mut offset, &mut vel, scroll, &mut bounced));
+
+                let mut peak = p.overscroll(offset).abs();
+                for _ in 0..240 {
+                    if !p.step(&mut offset, &mut vel, dt, false) {
+                        break;
+                    }
+                    peak = peak.max(p.overscroll(offset).abs());
+                }
+                assert!(0.95 * limit < peak && peak <= limit + 1e-4, "{peak}");
+                assert_eq!((offset, vel), (edge, 0.0));
+            }
+        }
+    }
+
+    #[test]
     fn momentum_bounces_once_then_is_ignored() {
         let p = physics(true);
         let (mut offset, mut vel) = (30.0, 0.0);
@@ -517,9 +601,13 @@ mod tests {
         assert!(bounced);
         assert!(vel < 0.0, "{vel}");
 
-        // Further momentum is swallowed without effect:
+        // Further momentum is ignored even if the viewport shrinks mid-bounce.
+        let smaller = AxisPhysics {
+            viewport_extent: 12.0,
+            ..p
+        };
         let before = (offset, vel);
-        assert!(p.wheel(
+        assert!(smaller.wheel(
             &mut offset,
             &mut vel,
             wheel(-10.0, momentum, false),
