@@ -485,6 +485,7 @@ impl EpiIntegration {
 
             if let Some(window) = window
                 && self.persist_window
+                && window.is_minimized() != Some(true)
             {
                 profiling::scope!("native_window");
                 let window_settings = WindowSettings::from_window(
