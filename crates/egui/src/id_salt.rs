@@ -109,7 +109,7 @@ pub(crate) mod id_salt_source {
         SOURCE_MAP.get(id_salt)
     }
 
-    pub(crate) fn purge(generation: u64) {
+    pub(crate) fn purge(generation: usize) {
         SOURCE_MAP.purge(generation);
     }
 }

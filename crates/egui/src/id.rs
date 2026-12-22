@@ -217,7 +217,7 @@ pub type IdMap<V> = nohash_hasher::IntMap<Id, V>;
 #[cfg(debug_assertions)]
 pub(crate) mod id_source {
     use super::{AsIdSalt, Id};
-    use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
     use epaint::mutex::RwLock;
     use nohash_hasher::IntMap;
     use std::sync::LazyLock;
@@ -236,7 +236,7 @@ pub(crate) mod id_source {
     const PURGE_THRESHOLD: usize = 10_000;
 
     /// Incremented at the end of each pass (of any [`crate::Context`]).
-    static GENERATION: AtomicU64 = AtomicU64::new(0);
+    static GENERATION: AtomicUsize = AtomicUsize::new(0);
 
     static SOURCE_MAP: LazyLock<SourceMap<Id>> = LazyLock::new(SourceMap::default);
 
@@ -244,7 +244,7 @@ pub(crate) mod id_source {
         source: String,
 
         /// The last [`GENERATION`] in which this entry was created or recreated.
-        last_seen: AtomicU64,
+        last_seen: AtomicUsize,
     }
 
     /// Maps an [`Id`] or [`crate::IdSalt`] to the `Debug`-formatted source that produced it.
@@ -274,7 +274,7 @@ pub(crate) mod id_source {
                 .and_modify(|entry| entry.last_seen.store(generation, Relaxed))
                 .or_insert_with(|| Entry {
                     source,
-                    last_seen: AtomicU64::new(generation),
+                    last_seen: AtomicUsize::new(generation),
                 });
         }
 
@@ -283,7 +283,7 @@ pub(crate) mod id_source {
         }
 
         /// Remove entries not seen in this or the previous generation.
-        pub(crate) fn purge(&self, generation: u64) {
+        pub(crate) fn purge(&self, generation: usize) {
             let mut map = self.0.write();
             if PURGE_THRESHOLD < map.len() {
                 map.retain(|_, entry| generation <= entry.last_seen.load(Relaxed) + 1);
@@ -341,7 +341,7 @@ pub(crate) mod id_source {
         #[test]
         fn small_map_is_not_purged() {
             let map = filled_map(PURGE_THRESHOLD);
-            map.purge(u64::MAX);
+            map.purge(usize::MAX);
             assert_eq!(map.get(Id::from_hash(1)).as_deref(), Some("1"));
         }
 
