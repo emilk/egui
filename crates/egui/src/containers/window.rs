@@ -1000,7 +1000,9 @@ fn resize_response(
     };
 
     if area.constrain() {
-        new_rect = Context::constrain_window_rect_to_area(new_rect, area.constrain_rect());
+        let constrain_rect = area.constrain_rect();
+        new_rect = clamp_dragged_edges(new_rect, &resize_interaction, constrain_rect);
+        new_rect = Context::constrain_window_rect_to_area(new_rect, constrain_rect);
     }
 
     // TODO(emilk): add this to a Window state instead as a command "move here next frame"
@@ -1014,6 +1016,23 @@ fn resize_response(
     }
 
     ctx.memory_mut(|mem| mem.areas_mut().move_to_top(area_layer_id));
+}
+
+/// Stop the dragged edges at the bounds, so that the opposite edges stay in place.
+fn clamp_dragged_edges(mut rect: Rect, interaction: &ResizeInteraction, bounds: Rect) -> Rect {
+    if interaction.left.drag {
+        rect.min.x = rect.min.x.at_least(bounds.min.x);
+    } else if interaction.right.drag {
+        rect.max.x = rect.max.x.at_most(bounds.max.x);
+    }
+
+    if interaction.top.drag {
+        rect.min.y = rect.min.y.at_least(bounds.min.y);
+    } else if interaction.bottom.drag {
+        rect.max.y = rect.max.y.at_most(bounds.max.y);
+    }
+
+    rect
 }
 
 /// Acts on outer rect (outside the stroke)
@@ -1525,7 +1544,8 @@ fn close_button(ui: &mut Ui, rect: Rect) -> Response {
 #[cfg(all(test, feature = "persistence"))]
 mod tests {
     use crate::{
-        Context, Event, Id, Modifiers, PointerButton, Pos2, RawInput, Rect, Window, pos2, vec2,
+        Align2, Context, Event, Id, Modifiers, PointerButton, Pos2, RawInput, Rect, Window, pos2,
+        vec2,
     };
 
     fn window_id() -> Id {
@@ -1615,6 +1635,27 @@ mod tests {
             let next = run_frame_with(&ctx, vec![], config, 1);
             assert_eq!(moved.min, pos2(300.0, 200.0), "{mode:?}");
             assert_eq!(next.min, pos2(300.0, 200.0), "{mode:?}");
+        }
+    }
+
+    /// Resizing a window past the edge of the screen must not move the opposite edge.
+    #[test]
+    fn resizing_past_screen_edge_keeps_opposite_edge_in_place() {
+        for corner in [Align2::LEFT_BOTTOM, Align2::RIGHT_BOTTOM] {
+            let ctx = Context::default();
+            run_frame(&ctx, vec![]);
+            let before = run_frame(&ctx, vec![]);
+
+            let start = corner.pos_in_rect(&before.shrink(1.0));
+            drag(&ctx, start, start + 1000.0 * corner.to_sign());
+            let after = run_frame(&ctx, vec![]);
+
+            let opposite = corner.flipped();
+            assert_eq!(
+                opposite.pos_in_rect(&after),
+                opposite.pos_in_rect(&before),
+                "Dragged {corner:?}"
+            );
         }
     }
 
