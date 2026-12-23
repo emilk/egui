@@ -61,6 +61,18 @@ pub struct WheelState {
     /// What drove the latest scroll event: a wheel, fingers on a trackpad, OS momentum…
     pub source: MouseWheelSource,
 
+    /// Has this scroll action produced fractional line deltas?
+    ///
+    /// Windows doesn't report whether a line-based wheel event came from a mouse or a
+    /// precision touchpad. A fractional line is a useful signal that the current action is
+    /// high-resolution input, but later events in the same action can be whole lines due to
+    /// rounding. Keep those later events direct too.
+    high_resolution_line_scroll: bool,
+
+    /// The smooth delta received in the current frame, so an `End` event can
+    /// clear old input without discarding movement from this same event batch.
+    frame_smooth_wheel_delta: Vec2,
+
     /// The modifiers at the start of the scroll.
     pub modifiers: Modifiers,
 
@@ -90,6 +102,8 @@ impl Default for WheelState {
         Self {
             status: Status::Static,
             source: MouseWheelSource::Unknown,
+            high_resolution_line_scroll: false,
+            frame_smooth_wheel_delta: Vec2::ZERO,
             modifiers: Default::default(),
             last_wheel_event: f64::NEG_INFINITY,
             unprocessed_wheel_delta: Vec2::ZERO,
@@ -124,6 +138,7 @@ impl WheelState {
         match phase {
             crate::TouchPhase::Start => {
                 self.status = Status::InTouch;
+                self.high_resolution_line_scroll = false;
                 self.modifiers = latest_modifiers;
             }
             crate::TouchPhase::Move => {
@@ -138,6 +153,20 @@ impl WheelState {
                         // But if the users presses down new modifiers - heed it!
                         self.modifiers |= latest_modifiers;
                     }
+                }
+
+                // High-resolution wheels can send fractional lines; easing those deltas again adds latency.
+                let is_fractional_line_delta = unit == MouseWheelUnit::Line
+                    && (delta.x.fract() != 0.0 || delta.y.fract() != 0.0);
+
+                if is_fractional_line_delta {
+                    self.high_resolution_line_scroll = true;
+                    // A preceding whole-line event in this same high-resolution action may
+                    // already be waiting in the discrete-wheel easing queue. Apply it now so
+                    // the gesture doesn't start with a delayed first step.
+                    let queued_delta = core::mem::take(&mut self.unprocessed_wheel_delta);
+                    self.smooth_wheel_delta += queued_delta;
+                    self.frame_smooth_wheel_delta += queued_delta;
                 }
 
                 let mut delta = match unit {
@@ -164,9 +193,11 @@ impl WheelState {
                 // Mouse wheels often go very large steps.
                 // A single notch on a logitech mouse wheel connected to a Macbook returns 14.0 raw scroll delta.
                 // So we smooth it out over several frames for a nicer user experience when scrolling in egui.
-                // BUT: if the user is using a nice smooth mac trackpad, we don't add smoothing,
-                // because it adds latency.
-                let is_smooth = self.status == Status::InTouch
+                // BUT: don't add smoothing to high-resolution input, because it adds latency.
+                let is_smooth = source == MouseWheelSource::Trackpad
+                    || self.status == Status::InTouch
+                    || self.high_resolution_line_scroll
+                    || is_fractional_line_delta
                     || match unit {
                         MouseWheelUnit::Point => delta.length() < 8.0, // a bit arbitrary here
                         MouseWheelUnit::Line | MouseWheelUnit::Page => false,
@@ -174,15 +205,17 @@ impl WheelState {
 
                 if is_smooth {
                     self.smooth_wheel_delta += delta;
+                    self.frame_smooth_wheel_delta += delta;
                 } else {
                     self.unprocessed_wheel_delta += delta;
                 }
             }
             crate::TouchPhase::End | crate::TouchPhase::Cancel => {
                 self.status = Status::Static;
+                self.high_resolution_line_scroll = false;
                 self.modifiers = Default::default();
                 self.unprocessed_wheel_delta = Default::default();
-                self.smooth_wheel_delta = Default::default();
+                self.smooth_wheel_delta = self.frame_smooth_wheel_delta;
             }
         }
     }
@@ -206,6 +239,8 @@ impl WheelState {
         if self.smooth_wheel_delta == Vec2::ZERO && self.is_scroll_action_over(time) {
             self.end_scroll_action();
         }
+
+        self.frame_smooth_wheel_delta = Vec2::ZERO;
     }
 
     /// Has it been so long since the last scroll event that the scroll action must be over?
@@ -225,6 +260,7 @@ impl WheelState {
 
     fn end_scroll_action(&mut self) {
         self.status = Status::Static;
+        self.high_resolution_line_scroll = false;
         self.modifiers = Default::default();
     }
 
@@ -237,10 +273,12 @@ impl WheelState {
         let Self {
             status,
             source,
+            high_resolution_line_scroll,
             modifiers,
             last_wheel_event,
             unprocessed_wheel_delta,
             smooth_wheel_delta,
+            ..
         } = self;
 
         let time = ui.input(|i| i.time);
@@ -254,6 +292,10 @@ impl WheelState {
 
                 ui.label("source");
                 ui.monospace(format!("{source:?}"));
+                ui.end_row();
+
+                ui.label("high_resolution_line_scroll");
+                ui.monospace(high_resolution_line_scroll.to_string());
                 ui.end_row();
 
                 ui.label("modifiers");
@@ -368,6 +410,61 @@ mod tests {
         );
     }
 
+    #[test]
+    fn end_in_same_frame_keeps_that_frames_scroll_delta() {
+        let ctx = Context::default();
+
+        let (scroll, _, is_scrolling) = run_frame(
+            &ctx,
+            0.0,
+            vec![
+                wheel_from(
+                    TouchPhase::Start,
+                    MouseWheelSource::Trackpad,
+                    Modifiers::NONE,
+                ),
+                wheel_from(
+                    TouchPhase::Move,
+                    MouseWheelSource::Trackpad,
+                    Modifiers::NONE,
+                ),
+                wheel_from(TouchPhase::End, MouseWheelSource::Trackpad, Modifiers::NONE),
+            ],
+        );
+
+        assert_eq!(scroll, vec2(0.0, -5.0));
+        assert!(!is_scrolling, "the scroll action still ends in this frame");
+    }
+
+    #[test]
+    fn momentum_end_in_same_frame_keeps_final_scroll_delta() {
+        let ctx = Context::default();
+
+        let (scroll, _, is_scrolling) = run_frame(
+            &ctx,
+            0.0,
+            vec![
+                wheel_from(
+                    TouchPhase::Start,
+                    MouseWheelSource::Momentum,
+                    Modifiers::NONE,
+                ),
+                wheel_from(
+                    TouchPhase::Move,
+                    MouseWheelSource::Momentum,
+                    Modifiers::NONE,
+                ),
+                wheel_from(TouchPhase::End, MouseWheelSource::Momentum, Modifiers::NONE),
+            ],
+        );
+
+        assert_eq!(scroll, vec2(0.0, -5.0));
+        assert!(
+            !is_scrolling,
+            "the momentum action still ends in this frame"
+        );
+    }
+
     /// Letting go of a modifier during a (momentum) scroll should not change what the scroll does.
     ///
     /// See <https://github.com/emilk/egui/pull/7678>.
@@ -442,5 +539,28 @@ mod tests {
         run_frame(&ctx, 2.0, vec![wheel(TouchPhase::Start, Modifiers::NONE)]);
         let (_, _, is_scrolling) = run_frame(&ctx, 2.5, vec![]);
         assert!(!is_scrolling);
+    }
+
+    #[test]
+    fn fractional_line_input_makes_the_whole_scroll_action_direct() {
+        let ctx = Context::default();
+        ctx.options_mut(|options| options.input_options.line_scroll_speed = 1.0);
+
+        let event = |delta| Event::MouseWheel {
+            unit: MouseWheelUnit::Line,
+            delta: vec2(0.0, delta),
+            phase: TouchPhase::Move,
+            source: MouseWheelSource::Unknown,
+            modifiers: Modifiers::NONE,
+        };
+
+        // A whole-line delta arrived first, so it would normally enter the easing queue.
+        // The fractional delta identifies the action as high-resolution and flushes it.
+        let (scroll, _, _) = run_frame(&ctx, 0.0, vec![event(-1.0), event(-0.25)]);
+        assert_eq!(scroll, vec2(0.0, -1.25));
+
+        // A whole-line delta in a later frame of the same action stays immediate as well.
+        let (scroll, _, _) = run_frame(&ctx, 0.02, vec![event(-1.0)]);
+        assert_eq!(scroll, vec2(0.0, -1.0));
     }
 }
