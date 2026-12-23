@@ -23,7 +23,7 @@ pub(crate) struct State {
     /// the drag so the user can't shrink the window past what the content actually
     /// needs. Reset to `None` whenever a drag is not in progress.
     #[cfg_attr(feature = "serde", serde(default))]
-    min_content_width: Option<f32>,
+    pub(crate) min_content_width: Option<f32>,
 }
 
 impl State {

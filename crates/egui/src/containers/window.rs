@@ -711,6 +711,7 @@ impl Window<'_> {
             resize.default_size = (resize.default_size - frame_margin).at_least(Vec2::ZERO);
         }
 
+        let min_size = resize.min_size;
         let mut area_content_ui = area.content_ui(ctx);
 
         if is_open {
@@ -788,6 +789,7 @@ impl Window<'_> {
                     resize_interaction,
                     ctx,
                     margins,
+                    min_size,
                     area_layer_id,
                     &mut area,
                     resize_id,
@@ -991,6 +993,7 @@ fn resize_response(
     resize_interaction: ResizeInteraction,
     ctx: &Context,
     margins: Vec2,
+    mut min_size: Vec2,
     area_layer_id: LayerId,
     area: &mut area::Prepared,
     resize_id: Id,
@@ -998,6 +1001,19 @@ fn resize_response(
     let Some(mut new_rect) = move_and_resize_window(ctx, resize_id, &resize_interaction) else {
         return;
     };
+
+    if let Some(min_content_width) =
+        resize::State::load(ctx, resize_id).and_then(|state| state.min_content_width)
+    {
+        min_size.x = min_size.x.at_least(min_content_width);
+    }
+
+    let bounds = if area.constrain() {
+        area.constrain_rect()
+    } else {
+        Rect::EVERYTHING
+    };
+    new_rect = clamp_dragged_edges(new_rect, &resize_interaction, min_size + margins, bounds);
 
     if area.constrain() {
         new_rect = Context::constrain_window_rect_to_area(new_rect, area.constrain_rect());
@@ -1014,6 +1030,31 @@ fn resize_response(
     }
 
     ctx.memory_mut(|mem| mem.areas_mut().move_to_top(area_layer_id));
+}
+
+/// Stop the dragged edges at the bounds and at the minimum size,
+/// so that the opposite edges stay in place.
+fn clamp_dragged_edges(
+    mut rect: Rect,
+    interaction: &ResizeInteraction,
+    min_size: Vec2,
+    bounds: Rect,
+) -> Rect {
+    if interaction.left.drag {
+        rect.min.x = rect.min.x.at_most(rect.max.x - min_size.x);
+        rect.min.x = rect.min.x.at_least(bounds.min.x);
+    } else if interaction.right.drag {
+        rect.max.x = rect.max.x.at_most(bounds.max.x);
+    }
+
+    if interaction.top.drag {
+        rect.min.y = rect.min.y.at_most(rect.max.y - min_size.y);
+        rect.min.y = rect.min.y.at_least(bounds.min.y);
+    } else if interaction.bottom.drag {
+        rect.max.y = rect.max.y.at_most(bounds.max.y);
+    }
+
+    rect
 }
 
 /// Acts on outer rect (outside the stroke)
@@ -1525,7 +1566,8 @@ fn close_button(ui: &mut Ui, rect: Rect) -> Response {
 #[cfg(all(test, feature = "persistence"))]
 mod tests {
     use crate::{
-        Context, Event, Id, Modifiers, PointerButton, Pos2, RawInput, Rect, Window, pos2, vec2,
+        Align2, Context, Event, Id, Modifiers, PointerButton, Pos2, RawInput, Rect, Window, pos2,
+        vec2,
     };
 
     fn window_id() -> Id {
@@ -1616,6 +1658,42 @@ mod tests {
             assert_eq!(moved.min, pos2(300.0, 200.0), "{mode:?}");
             assert_eq!(next.min, pos2(300.0, 200.0), "{mode:?}");
         }
+    }
+
+    /// Resizing a window past the edge of the screen must not move the opposite edge.
+    #[test]
+    fn resizing_past_screen_edge_keeps_opposite_edge_in_place() {
+        for corner in [Align2::LEFT_BOTTOM, Align2::RIGHT_BOTTOM] {
+            let ctx = Context::default();
+            run_frame(&ctx, vec![]);
+            let before = run_frame(&ctx, vec![]);
+
+            let start = corner.pos_in_rect(&before.shrink(1.0));
+            drag(&ctx, start, start + 1000.0 * corner.to_sign());
+            let after = run_frame(&ctx, vec![]);
+
+            let opposite = corner.flipped();
+            assert_eq!(
+                opposite.pos_in_rect(&after),
+                opposite.pos_in_rect(&before),
+                "Dragged {corner:?}"
+            );
+        }
+    }
+
+    /// Resizing a window below its minimum size must not move the opposite edge.
+    #[test]
+    fn resizing_past_opposite_edge_keeps_it_in_place() {
+        let ctx = Context::default();
+        run_frame(&ctx, vec![]);
+        let before = run_frame(&ctx, vec![]);
+
+        let start = before.left_center() + vec2(1.0, 0.0);
+        drag(&ctx, start, start + vec2(500.0, 0.0));
+        let after = run_frame(&ctx, vec![]);
+
+        assert!(after.width() < before.width(), "The window didn't shrink");
+        assert_eq!(after.right(), before.right());
     }
 
     /// The position of a window that was resized below its default size survives a restart (#8522).
