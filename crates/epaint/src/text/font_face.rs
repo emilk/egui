@@ -1,6 +1,7 @@
 #![expect(clippy::mem_forget)]
 
 use alloc::sync::Arc;
+use std::sync::OnceLock;
 
 use ahash::HashMap;
 use ecolor::Color32;
@@ -404,6 +405,12 @@ pub struct FontFace {
     /// The font as seen by `harfrust`, which caches its parsed GSUB/GPOS tables.
     shaper_font: harfrust::Font,
 
+    /// For text without a script, e.g. only digits. See [`Self::default_shape_plan`].
+    no_script_shape_plan: OnceLock<harfrust::ShapePlan>,
+
+    /// For Latin text. See [`Self::default_shape_plan`].
+    latin_shape_plan: OnceLock<harfrust::ShapePlan>,
+
     /// Location-independent: `char → GlyphId | Invisible`.
     ///
     /// Only depends on the font's charmap + `FontTweak`. A miss means the char
@@ -478,6 +485,8 @@ impl FontFace {
             tweak,
             subpixel_binning,
             shaper_font,
+            no_script_shape_plan: OnceLock::new(),
+            latin_shape_plan: OnceLock::new(),
             glyph_id_cache: Default::default(),
             advance_width_cache: Default::default(),
         })
@@ -684,6 +693,31 @@ impl FontFace {
 
     pub(crate) fn shaper_font(&self) -> &harfrust::Font {
         &self.shaper_font
+    }
+
+    /// A reusable plan for shaping text with [`Self::shaper_font`],
+    /// i.e. without any variation coordinates.
+    ///
+    /// A plan depends on the font, script and direction, but not on the text.
+    /// Building one often takes longer than shaping a short text with it.
+    ///
+    /// Only left-to-right text that is Latin or has no script has a reusable plan.
+    pub(crate) fn default_shape_plan(
+        &self,
+        script: Option<harfrust::Script>,
+        direction: harfrust::Direction,
+    ) -> Option<&harfrust::ShapePlan> {
+        if direction != harfrust::Direction::LeftToRight {
+            return None;
+        }
+        let plan = match script {
+            None => &self.no_script_shape_plan,
+            Some(harfrust::Script::LATIN) => &self.latin_shape_plan,
+            Some(_) => return None,
+        };
+        Some(plan.get_or_init(|| {
+            harfrust::ShapePlan::new(&self.shaper_font, direction, script, None, &[])
+        }))
     }
 
     /// Whether to render this face at up to four sub-pixel offsets.

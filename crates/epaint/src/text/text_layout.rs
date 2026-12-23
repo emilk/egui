@@ -1662,8 +1662,15 @@ fn shape_text(
     buffer.push_str(text);
     buffer.guess_segment_properties();
 
+    let plan = if instance.is_none() && buffer.language().is_none() {
+        font_face.default_shape_plan(buffer.script(), buffer.direction())
+    } else {
+        None // `harfrust` will build a plan just for this text.
+    };
+
     let shaper_font = harfrust::ShaperFont::new(font);
-    if let Err(err) = harfrust::shape(&shaper_font, buffer, harfrust::ShapeOptions::new()) {
+    let options = harfrust::ShapeOptions::new().plan(plan);
+    if let Err(err) = harfrust::shape(&shaper_font, buffer, options) {
         debug_assert!(false, "harfrust failed to shape {text:?}: {err}");
         buffer.clear();
     }
@@ -3004,5 +3011,177 @@ mod tests {
         let glyphs = &galley.rows[0].row.glyphs;
         let details: Vec<_> = glyphs.iter().map(|g| (g.chr, g.advance_width)).collect();
         (galley.size().x, glyphs.len(), details)
+    }
+
+    /// Fonts that never reuse a shape plan.
+    ///
+    /// Variation coordinates turn off the reuse. They have no other effect here,
+    /// since none of the default fonts has any variation axes.
+    #[cfg(feature = "default_fonts")]
+    fn fonts_without_reused_shape_plans(mut definitions: FontDefinitions) -> FontsImpl {
+        for font_data in definitions.font_data.values_mut() {
+            Arc::make_mut(font_data).tweak.coords = VariationCoords::new([(b"wght", 400.0)]);
+        }
+        FontsImpl::new(TextOptions::default(), definitions)
+    }
+
+    /// In the order they are shaped, with one recycled buffer.
+    #[cfg(feature = "default_fonts")]
+    const SHAPING_SAMPLES: &[&str] = &[
+        // No script:
+        "0123456789",
+        "-1,234.5 %",
+        "1\u{2044}2 + 3\u{2044}4",
+        "“…” – €",
+        // Latin:
+        "AV VA AT To",
+        "fi ffi fl office",
+        "1\u{2044}2 cup",
+        "é ß İ ö ñ “Ångström”",
+        "e\u{301} o\u{308} \u{254}\u{303}",
+        // Other scripts, and fallback fonts:
+        "שלום עולם 123",
+        "مرحبا بالعالم",
+        "漢字かな 한국어",
+        "🎉 👍🏽 🇯🇵 ok",
+        // The first ones again, after the buffer has held right-to-left text:
+        "שלום",
+        "0123456789",
+        "office",
+    ];
+
+    #[test]
+    #[cfg(feature = "default_fonts")]
+    fn reused_shape_plans_give_the_same_glyphs() {
+        use harfrust::BufferFlags;
+
+        fn glyphs(buffer: &harfrust::Buffer) -> Vec<(u32, u32, u32, [i32; 4])> {
+            iter::zip(buffer.glyph_infos(), buffer.glyph_positions())
+                .map(|(info, pos)| {
+                    (
+                        info.glyph_id,
+                        info.cluster,
+                        info.flags().to_bits(),
+                        [pos.x_advance, pos.y_advance, pos.x_offset, pos.y_offset],
+                    )
+                })
+                .collect()
+        }
+
+        let mut fonts = test_fonts();
+        let mut recycled_buffer = harfrust::Buffer::new();
+
+        for family in [FontFamily::Proportional, FontFamily::Monospace] {
+            let family = fonts.family_key(&family);
+            let face_key = fonts.resolve_face(family, 'a');
+            let face = fonts.face(face_key).unwrap();
+
+            for flags in [
+                BufferFlags::empty(),
+                BufferFlags::BEGINNING_OF_TEXT,
+                BufferFlags::END_OF_TEXT,
+                BufferFlags::BEGINNING_OF_TEXT | BufferFlags::END_OF_TEXT,
+            ] {
+                for text in SHAPING_SAMPLES {
+                    let no_coords = VariationCoords::default();
+                    shape_text(face, text, &no_coords, &mut recycled_buffer, flags);
+                    let actual = glyphs(&recycled_buffer);
+                    recycled_buffer.clear();
+
+                    let mut buffer = harfrust::Buffer::new();
+                    buffer.set_flags(flags);
+                    buffer.push_str(text);
+                    buffer.guess_segment_properties();
+                    let shaper_font = harfrust::ShaperFont::new(face.shaper_font());
+                    harfrust::shape(&shaper_font, &mut buffer, harfrust::ShapeOptions::new())
+                        .unwrap();
+
+                    assert_eq!(
+                        actual,
+                        glyphs(&buffer),
+                        "{text:?} in {:?}, {flags:?}",
+                        face.name()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "default_fonts")]
+    fn reused_shape_plans_give_the_same_galleys() {
+        let text = SHAPING_SAMPLES.join("\n");
+
+        // Each set of fonts has its own faces, and so its own plans:
+        for definitions in [FontDefinitions::default(), hack_only()] {
+            let mut expected_fonts = fonts_without_reused_shape_plans(definitions.clone());
+            let mut fonts = FontsImpl::new(TextOptions::default(), definitions);
+
+            // Plans survive a change of options:
+            for font_hinting in [true, false] {
+                let options = TextOptions {
+                    font_hinting,
+                    ..Default::default()
+                };
+                expected_fonts.set_options(options);
+                fonts.set_options(options);
+
+                for pixels_per_point in [1.0, 1.5, 2.0] {
+                    for wrap_width in [30.0, 80.0, f32::INFINITY] {
+                        for font_id in [FontId::proportional(14.0), FontId::monospace(12.0)] {
+                            let job = Arc::new(LayoutJob::simple(
+                                text.clone(),
+                                font_id,
+                                Color32::WHITE,
+                                wrap_width,
+                            ));
+                            assert_eq!(
+                                layout(&mut fonts, pixels_per_point, Arc::clone(&job)),
+                                layout(&mut expected_fonts, pixels_per_point, job),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "default_fonts")]
+    fn shape_plans_are_reused_per_face_and_script() {
+        use harfrust::{Direction, Script};
+
+        let mut fonts = test_fonts();
+        let [proportional, monospace] =
+            [FontFamily::Proportional, FontFamily::Monospace].map(|family| {
+                let family = fonts.family_key(&family);
+                fonts.resolve_face(family, 'a')
+            });
+        let proportional = fonts.face(proportional).unwrap();
+        let monospace = fonts.face(monospace).unwrap();
+        let ltr = Direction::LeftToRight;
+
+        let mut plans = Vec::new();
+        for face in [proportional, monospace] {
+            for script in [None, Some(Script::LATIN)] {
+                let plan = face.default_shape_plan(script, ltr).unwrap();
+                let reused = face.default_shape_plan(script, ltr).unwrap();
+                assert!(core::ptr::eq(plan, reused));
+                assert!(harfrust::ShapePlanKey::new(face.shaper_font(), script, ltr).matches(plan));
+                assert!(!plans.iter().any(|other| core::ptr::eq(*other, plan)));
+                plans.push(plan);
+            }
+        }
+
+        for (script, direction) in [
+            (None, Direction::RightToLeft),
+            (Some(Script::LATIN), Direction::TopToBottom),
+            (Some(Script::HEBREW), Direction::RightToLeft),
+            (Some(Script::ARABIC), Direction::RightToLeft),
+            (Some(Script::HAN), ltr),
+        ] {
+            let plan = proportional.default_shape_plan(script, direction);
+            assert!(plan.is_none(), "{script:?} {direction:?}");
+        }
     }
 }
