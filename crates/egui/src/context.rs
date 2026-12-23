@@ -5013,6 +5013,10 @@ fn is_accesskit_visible(widgets: &crate::WidgetRects, parent_map: &IdMap<Id>, mu
 fn flatten_labelled_by(nodes: &mut [(accesskit::NodeId, accesskit::Node)]) {
     profiling::function_scope!();
 
+    if !nodes.iter().any(|(_, node)| is_link(node)) {
+        return; // Without links there are no chains to resolve.
+    }
+
     let index: std::collections::HashMap<accesskit::NodeId, usize> = nodes
         .iter()
         .enumerate()
@@ -5063,7 +5067,85 @@ fn flatten_labelled_by(nodes: &mut [(accesskit::NodeId, accesskit::Node)]) {
 mod test {
     use crate::{FontDefinitions, Panel};
 
-    use super::Context;
+    use super::{Context, flatten_labelled_by};
+
+    #[test]
+    fn flatten_labelled_by_resolves_chains() {
+        /// The `labelled_by` of each node after flattening.
+        ///
+        /// The nodes are `(id, label, labelled_by)`.
+        fn flattened(nodes: &[(u64, Option<&str>, &[u64])]) -> Vec<Vec<u64>> {
+            let mut nodes: Vec<(accesskit::NodeId, accesskit::Node)> = nodes
+                .iter()
+                .map(|&(id, label, labelled_by)| {
+                    let mut node = accesskit::Node::new(accesskit::Role::TextInput);
+                    if let Some(label) = label {
+                        node.set_label(label);
+                    }
+                    for &target in labelled_by {
+                        node.push_labelled_by(accesskit::NodeId(target));
+                    }
+                    (accesskit::NodeId(id), node)
+                })
+                .collect();
+            flatten_labelled_by(&mut nodes);
+            nodes
+                .iter()
+                .map(|(_, node)| node.labelled_by().iter().map(|id| id.0).collect())
+                .collect()
+        }
+
+        let label = Some("Name");
+
+        assert!(flattened(&[]).is_empty());
+
+        // No links:
+        assert_eq!(
+            flattened(&[(1, label, &[]), (2, None, &[])]),
+            [vec![], vec![]]
+        );
+
+        // A node with a label of its own isn't a link:
+        assert_eq!(
+            flattened(&[(1, label, &[]), (2, label, &[1]), (3, label, &[2])]),
+            [vec![], vec![1], vec![2]]
+        );
+
+        // One link, straight to a label, and one to a missing node:
+        assert_eq!(
+            flattened(&[(1, label, &[]), (2, None, &[1]), (3, None, &[9])]),
+            [vec![], vec![1], vec![9]]
+        );
+
+        // A chain, 4 → 3 → 2 → 1:
+        assert_eq!(
+            flattened(&[
+                (4, None, &[3]),
+                (3, None, &[2]),
+                (2, None, &[1]),
+                (1, label, &[])
+            ]),
+            [vec![1], vec![1], vec![1], vec![]]
+        );
+
+        // Several labels keep their order:
+        assert_eq!(
+            flattened(&[
+                (5, None, &[4, 3]),
+                (4, None, &[2, 1]),
+                (3, label, &[]),
+                (2, label, &[]),
+                (1, label, &[])
+            ]),
+            [vec![2, 1, 3], vec![2, 1], vec![], vec![], vec![]]
+        );
+
+        // A cycle names nothing:
+        assert_eq!(
+            flattened(&[(1, None, &[2]), (2, None, &[1]), (3, None, &[3])]),
+            [Vec::<u64>::new(), vec![], vec![]]
+        );
+    }
 
     #[cfg(debug_assertions)]
     #[test]
