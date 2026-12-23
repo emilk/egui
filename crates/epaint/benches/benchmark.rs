@@ -1,8 +1,10 @@
 use criterion::{Criterion, criterion_group, criterion_main};
 
 use epaint::{
-    ClippedShape, Color32, Mesh, PathStroke, Pos2, Rect, Shape, Stroke, TessellationOptions,
-    Tessellator, TextureAtlas, Vec2, pos2, tessellator::Path,
+    ClippedShape, Color32, FontId, Mesh, PathStroke, Pos2, Rect, Shape, Stroke,
+    TessellationOptions, Tessellator, TextOptions, TextureAtlas, Vec2, pos2,
+    tessellator::Path,
+    text::{FontDefinitions, Fonts, ViewportKey},
 };
 
 use core::hint::black_box;
@@ -274,6 +276,73 @@ fn from_rgba_unmultiplied_255(c: &mut Criterion) {
     });
 }
 
+/// Lays out `num_texts` texts per pass, each made by calling `make_text` with a counter.
+fn bench_text_layout(
+    c: &mut Criterion,
+    name: &str,
+    num_texts: usize,
+    wrap_width: f32,
+    make_text: impl Fn(usize) -> String,
+) {
+    c.bench_function(name, |b| {
+        let mut fonts = Fonts::new(TextOptions::default(), FontDefinitions::default());
+        let mut counter = 1_000_000;
+        b.iter(|| {
+            // Evicts the texts that weren't used in the previous pass from the galley cache:
+            fonts.begin_pass(TextOptions::default(), ViewportKey::default());
+            let mut fonts = fonts.with_pixels_per_point(2.0);
+            for _ in 0..num_texts {
+                counter += 1;
+                black_box(fonts.layout(
+                    make_text(counter),
+                    FontId::proportional(14.0),
+                    Color32::WHITE,
+                    wrap_width,
+                ));
+            }
+        });
+    });
+}
+
+/// Text that changes every pass, so it is never in the galley cache,
+/// except for `text_layout_100_unchanged`.
+fn text_layout(c: &mut Criterion) {
+    if !cfg!(feature = "default_fonts") {
+        return; // There is no font to lay out text with.
+    }
+
+    /// Only Latin letters, and different for each `n`.
+    fn word(mut n: usize) -> String {
+        let mut word = String::new();
+        while 0 < n {
+            word.push(char::from(b'a' + (n % 26) as u8));
+            n /= 26;
+        }
+        word
+    }
+
+    const PARAGRAPH: &str = "The quick brown fox jumps over the lazy dog, while five boxing \
+        wizards watch from a quiet hill. Pack my box with a dozen jugs of water, \
+        and we will have enough for the whole trip. ";
+
+    let no_wrap = f32::INFINITY;
+    bench_text_layout(c, "text_layout_100_numbers", 100, no_wrap, |n| {
+        n.to_string()
+    });
+    bench_text_layout(c, "text_layout_100_words", 100, no_wrap, |n| {
+        format!("Hello {}", word(n))
+    });
+    bench_text_layout(c, "text_layout_100_mixed", 100, no_wrap, |n| {
+        format!("Item {n}: {}%", n % 100)
+    });
+    bench_text_layout(c, "text_layout_wrapped_paragraph", 1, 300.0, |n| {
+        format!("{n} {}", PARAGRAPH.repeat(10))
+    });
+    bench_text_layout(c, "text_layout_100_unchanged", 100, no_wrap, |n| {
+        format!("Item {}", n % 100)
+    });
+}
+
 criterion_group!(
     benches,
     single_dashed_lines,
@@ -290,5 +359,6 @@ criterion_group!(
     from_rgba_unmultiplied_0,
     from_rgba_unmultiplied_other,
     from_rgba_unmultiplied_255,
+    text_layout,
 );
 criterion_main!(benches);
