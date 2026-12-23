@@ -30,6 +30,8 @@ struct SurfaceState {
 
     transparent: bool,
     alpha_mode: wgpu::CompositeAlphaMode,
+    /// Use `Mailbox` for `AutoVsync` on affected NVIDIA Wayland surfaces.
+    prefer_mailbox: bool,
     width: u32,
     height: u32,
     resizing: bool,
@@ -39,6 +41,44 @@ struct SurfaceState {
 
     needs_reconfigure: bool,
     needs_recreate: bool,
+}
+
+// After an idle period, NVIDIA's Vulkan FIFO path can set a Wayland commit timestamp
+// far in the future. The compositor then holds the frame and its callback until then.
+// 595 is the oldest branch we reproduced this on. NVIDIA reports a fix in 620.85.02.
+// See https://forums.developer.nvidia.com/t/386504/5 and https://github.com/emilk/egui/issues/8416.
+fn affected_nvidia_driver(driver_info: &str) -> bool {
+    let mut parts = driver_info.split('.');
+    let mut next = || parts.next()?.parse::<u32>().ok();
+    let (Some(major), Some(minor), Some(patch)) = (next(), next(), next()) else {
+        return false;
+    };
+    parts.next().is_none() && ((595, 0, 0)..(620, 85, 2)).contains(&(major, minor, patch))
+}
+
+fn prefer_mailbox(
+    window: &winit::window::Window,
+    adapter: &wgpu::Adapter,
+    surface: &wgpu::Surface<'_>,
+) -> bool {
+    use winit::raw_window_handle::{HasDisplayHandle as _, RawDisplayHandle};
+
+    if cfg!(target_os = "linux")
+        && window
+            .display_handle()
+            .is_ok_and(|handle| matches!(handle.as_raw(), RawDisplayHandle::Wayland(_)))
+    {
+        let info = adapter.get_info();
+        info.backend == wgpu::Backend::Vulkan
+            && info.driver == "NVIDIA"
+            && affected_nvidia_driver(&info.driver_info)
+            && surface
+                .get_capabilities(adapter)
+                .present_modes
+                .contains(&wgpu::PresentMode::Mailbox)
+    } else {
+        false
+    }
 }
 
 impl SurfaceState {
@@ -362,6 +402,11 @@ impl Painter {
                 .expect("The surface isn't supported by this adapter")
         };
 
+        // Winit still paces redraws via Wayland frame callbacks in Mailbox mode.
+        if surface_state.prefer_mailbox && present_mode == wgpu::PresentMode::AutoVsync {
+            surf_config.present_mode = wgpu::PresentMode::Mailbox;
+        }
+
         if let Some(desired_maximum_frame_latency) = desired_maximum_frame_latency {
             surf_config.desired_maximum_frame_latency = desired_maximum_frame_latency;
         }
@@ -402,6 +447,7 @@ impl Painter {
 
         let (surface, topmost_visual) = self.create_surface(Arc::clone(window))?;
         self.install_surface(
+            window,
             surface,
             topmost_visual,
             viewport_id,
@@ -552,12 +598,11 @@ impl Painter {
             &wgpu::Instance,
         ) -> Result<wgpu::Surface<'static>, crate::WgpuError>,
     ) -> Result<(), crate::WgpuError> {
-        let size = surface_size(window);
         if let Some((surface, topmost_visual)) = self.create_topmost_surface(window) {
             // This only fails while picking the adapter, before anything is installed.
             // So we can try again with a normal surface.
             match self
-                .add_surface(surface, Some(topmost_visual), viewport_id, size)
+                .add_surface(surface, Some(topmost_visual), viewport_id, window)
                 .await
             {
                 Ok(()) => return Ok(()),
@@ -568,7 +613,7 @@ impl Painter {
             }
         }
         let surface = create_normal_surface(&self.instance)?;
-        self.add_surface(surface, None, viewport_id, size).await
+        self.add_surface(surface, None, viewport_id, window).await
     }
 
     async fn add_surface(
@@ -576,7 +621,7 @@ impl Painter {
         surface: wgpu::Surface<'static>,
         topmost_visual: Option<TopmostVisual>,
         viewport_id: ViewportId,
-        size: winit::dpi::PhysicalSize<u32>,
+        window: &winit::window::Window,
     ) -> Result<(), crate::WgpuError> {
         if self.render_state.is_none() {
             let render_state =
@@ -584,7 +629,9 @@ impl Painter {
                     .await?;
             self.render_state = Some(render_state);
         }
+        let size = surface_size(window);
         self.install_surface(
+            window,
             surface,
             topmost_visual,
             viewport_id,
@@ -603,6 +650,7 @@ impl Painter {
     #[expect(clippy::too_many_arguments)]
     fn install_surface(
         &mut self,
+        window: &winit::window::Window,
         surface: wgpu::Surface<'static>,
         topmost_visual: Option<TopmostVisual>,
         viewport_id: ViewportId,
@@ -614,14 +662,12 @@ impl Painter {
         // The child windows below a topmost visual only show through a surface with alpha.
         // `recreate_surface` can get a topmost visual where the old surface had none.
         let transparent = transparent || topmost_visual.is_some();
-        let alpha_mode = {
-            // Panic: We use the same failure mode as `resize_and_generate_depth_texture_view_and_msaa_view`
-            let render_state = self
-                .render_state
-                .as_ref()
-                .expect("install_surface called before render_state initialization");
-            Self::alpha_mode(&surface, render_state, transparent)
-        };
+        let render_state = self
+            .render_state
+            .as_ref()
+            .expect("install_surface called before render_state initialization");
+        let alpha_mode = Self::alpha_mode(&surface, render_state, transparent);
+        let prefer_mailbox = prefer_mailbox(window, &render_state.adapter, &surface);
         self.surfaces.insert(
             viewport_id,
             SurfaceState {
@@ -631,6 +677,7 @@ impl Painter {
                 width,
                 height,
                 alpha_mode,
+                prefer_mailbox,
                 resizing,
                 present_with_transaction: false,
                 needs_reconfigure: false,
@@ -1156,4 +1203,19 @@ pub fn surface_size(window: &winit::window::Window) -> winit::dpi::PhysicalSize<
     } else {
         window.inner_size()
     }
+}
+
+#[test]
+fn nvidia_fifo_driver_versions() {
+    assert!(!affected_nvidia_driver("594.99.99"));
+    assert!(affected_nvidia_driver("595.00.00"));
+    assert!(affected_nvidia_driver("595.112.07"));
+    assert!(affected_nvidia_driver("610.57.04"));
+    assert!(affected_nvidia_driver("620.85.01"));
+    assert!(!affected_nvidia_driver("620.85.02"));
+    assert!(!affected_nvidia_driver("620.100.00"));
+    assert!(!affected_nvidia_driver("621.00.00"));
+    assert!(!affected_nvidia_driver("620.85"));
+    assert!(!affected_nvidia_driver("595.112.07.1"));
+    assert!(!affected_nvidia_driver(""));
 }
