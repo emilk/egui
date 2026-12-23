@@ -69,6 +69,10 @@ pub struct WheelState {
     /// rounding. Keep those later events direct too.
     high_resolution_line_scroll: bool,
 
+    /// The smooth delta received in the current frame, so an `End` event can
+    /// clear old input without discarding movement from this same event batch.
+    frame_smooth_wheel_delta: Vec2,
+
     /// The modifiers at the start of the scroll.
     pub modifiers: Modifiers,
 
@@ -99,6 +103,7 @@ impl Default for WheelState {
             status: Status::Static,
             source: MouseWheelSource::Unknown,
             high_resolution_line_scroll: false,
+            frame_smooth_wheel_delta: Vec2::ZERO,
             modifiers: Default::default(),
             last_wheel_event: f64::NEG_INFINITY,
             unprocessed_wheel_delta: Vec2::ZERO,
@@ -159,7 +164,9 @@ impl WheelState {
                     // A preceding whole-line event in this same high-resolution action may
                     // already be waiting in the discrete-wheel easing queue. Apply it now so
                     // the gesture doesn't start with a delayed first step.
-                    self.smooth_wheel_delta += core::mem::take(&mut self.unprocessed_wheel_delta);
+                    let queued_delta = core::mem::take(&mut self.unprocessed_wheel_delta);
+                    self.smooth_wheel_delta += queued_delta;
+                    self.frame_smooth_wheel_delta += queued_delta;
                 }
 
                 let mut delta = match unit {
@@ -198,6 +205,7 @@ impl WheelState {
 
                 if is_smooth {
                     self.smooth_wheel_delta += delta;
+                    self.frame_smooth_wheel_delta += delta;
                 } else {
                     self.unprocessed_wheel_delta += delta;
                 }
@@ -207,7 +215,7 @@ impl WheelState {
                 self.high_resolution_line_scroll = false;
                 self.modifiers = Default::default();
                 self.unprocessed_wheel_delta = Default::default();
-                self.smooth_wheel_delta = Default::default();
+                self.smooth_wheel_delta = self.frame_smooth_wheel_delta;
             }
         }
     }
@@ -231,6 +239,8 @@ impl WheelState {
         if self.smooth_wheel_delta == Vec2::ZERO && self.is_scroll_action_over(time) {
             self.end_scroll_action();
         }
+
+        self.frame_smooth_wheel_delta = Vec2::ZERO;
     }
 
     /// Has it been so long since the last scroll event that the scroll action must be over?
@@ -268,6 +278,7 @@ impl WheelState {
             last_wheel_event,
             unprocessed_wheel_delta,
             smooth_wheel_delta,
+            ..
         } = self;
 
         let time = ui.input(|i| i.time);
@@ -396,6 +407,61 @@ mod tests {
         assert!(
             !is_scrolling,
             "no scroll events for a second: the scroll action is over"
+        );
+    }
+
+    #[test]
+    fn end_in_same_frame_keeps_that_frames_scroll_delta() {
+        let ctx = Context::default();
+
+        let (scroll, _, is_scrolling) = run_frame(
+            &ctx,
+            0.0,
+            vec![
+                wheel_from(
+                    TouchPhase::Start,
+                    MouseWheelSource::Trackpad,
+                    Modifiers::NONE,
+                ),
+                wheel_from(
+                    TouchPhase::Move,
+                    MouseWheelSource::Trackpad,
+                    Modifiers::NONE,
+                ),
+                wheel_from(TouchPhase::End, MouseWheelSource::Trackpad, Modifiers::NONE),
+            ],
+        );
+
+        assert_eq!(scroll, vec2(0.0, -5.0));
+        assert!(!is_scrolling, "the scroll action still ends in this frame");
+    }
+
+    #[test]
+    fn momentum_end_in_same_frame_keeps_final_scroll_delta() {
+        let ctx = Context::default();
+
+        let (scroll, _, is_scrolling) = run_frame(
+            &ctx,
+            0.0,
+            vec![
+                wheel_from(
+                    TouchPhase::Start,
+                    MouseWheelSource::Momentum,
+                    Modifiers::NONE,
+                ),
+                wheel_from(
+                    TouchPhase::Move,
+                    MouseWheelSource::Momentum,
+                    Modifiers::NONE,
+                ),
+                wheel_from(TouchPhase::End, MouseWheelSource::Momentum, Modifiers::NONE),
+            ],
+        );
+
+        assert_eq!(scroll, vec2(0.0, -5.0));
+        assert!(
+            !is_scrolling,
+            "the momentum action still ends in this frame"
         );
     }
 
