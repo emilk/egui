@@ -777,9 +777,11 @@ fn line_break(
             break;
         }
 
-        let potential_row_width = row_indent(out_rows) + paragraph.glyphs[i].max_x() - row_start_x;
-
-        if wrap_width < potential_row_width {
+        // A break near the row's start (e.g. at a `(` that starts the row) can leave
+        // this glyph past the new row's width too, so measure it again after each break.
+        while job.wrap.max_rows > out_rows.len()
+            && wrap_width < row_indent(out_rows) + paragraph.glyphs[i].max_x() - row_start_x
+        {
             // Row break:
 
             if first_row_indentation > 0.0
@@ -832,6 +834,7 @@ fn line_break(
                 first_row_indentation = 0.0;
             } else {
                 // Found no place to break, so we have to overrun wrap_width.
+                break;
             }
         }
 
@@ -1769,6 +1772,36 @@ mod tests {
             );
         }
         assert!(0.0 <= galley.rect.min.x, "{:?}", galley.rect);
+    }
+
+    /// Regression test for <https://github.com/emilk/egui/issues/9350>:
+    /// after a row break, the overflowing glyph must be measured against the new row,
+    /// otherwise a row can end up one glyph wider than `wrap.max_width`.
+    #[test]
+    fn wrapped_rows_never_exceed_wrap_width() {
+        let mut fonts = Fonts::new(TextOptions::default(), FontDefinitions::default());
+        let mut fonts = fonts.with_pixels_per_point(1.0);
+        for text in ["the conversation tree (doubleEscapeAction)", "i WWWW"] {
+            for wrap_width in 19..=240 {
+                let wrap_width = wrap_width as f32;
+                let job = LayoutJob::simple(
+                    text.to_owned(),
+                    FontId::proportional(14.0),
+                    Color32::WHITE,
+                    wrap_width,
+                );
+                let galley = fonts.layout_job(job);
+                for row in &galley.rows {
+                    // +0.5: the margin `effective_wrap_width` allows.
+                    assert!(
+                        row.size.x <= wrap_width + 0.5,
+                        "{text:?} at wrap {wrap_width}: row {:?} is {} wide",
+                        row.glyphs.iter().map(|glyph| glyph.chr).collect::<String>(),
+                        row.size.x
+                    );
+                }
+            }
+        }
     }
 
     #[test]
