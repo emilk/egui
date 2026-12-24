@@ -1244,7 +1244,9 @@ impl<'a> TableBody<'a> {
             ));
         }
 
-        let scroll_offset_y = self.scroll_offset_y().min(total_height);
+        // Measured from the first of these rows, not from the top of the body,
+        // as other rows may come before them. Negative if it is below the top of the view.
+        let scroll_offset_y = (self.y_range.min - self.layout.cursor.y).min(total_height);
         let max_height = self.y_range.span();
         let mut min_row = 0;
 
