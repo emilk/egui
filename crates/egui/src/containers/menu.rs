@@ -564,6 +564,12 @@ pub struct SubMenu {
     config: Option<MenuConfig>,
 }
 
+#[derive(Clone, Copy)]
+enum SubMenuPlacement {
+    Side,
+    Dropdown,
+}
+
 impl SubMenu {
     pub fn new() -> Self {
         Self::default()
@@ -583,6 +589,21 @@ impl SubMenu {
         widget_id.with("submenu")
     }
 
+    pub(super) fn is_open(ctx: &Context, widget_id: Id) -> bool {
+        let Some(response) = ctx.read_response(widget_id) else {
+            return false;
+        };
+        let menu_id = response.layer_id.id;
+        let id = Self::id_from_widget_id(widget_id);
+        let pass_nr = ctx.cumulative_pass_nr();
+        ctx.data(|data| {
+            data.get_temp::<MenuState>(menu_id.with(MenuState::ID))
+                .is_some_and(|state| {
+                    state.open_item == Some(id) && state.last_visible_pass + 1 >= pass_nr
+                })
+        })
+    }
+
     /// Show the submenu.
     ///
     /// This does some heuristics to check if the `button_response` was the last thing in the
@@ -593,9 +614,29 @@ impl SubMenu {
         button_response: &Response,
         content: impl FnOnce(&mut Ui) -> R,
     ) -> Option<InnerResponse<R>> {
+        self.show_impl(ui, button_response, SubMenuPlacement::Side, content)
+    }
+
+    pub(super) fn show_dropdown<R>(
+        self,
+        ui: &Ui,
+        button_response: &Response,
+        content: impl FnOnce(&mut Ui) -> R,
+    ) -> Option<InnerResponse<R>> {
+        self.show_impl(ui, button_response, SubMenuPlacement::Dropdown, content)
+    }
+
+    fn show_impl<R>(
+        self,
+        ui: &Ui,
+        button_response: &Response,
+        placement: SubMenuPlacement,
+        content: impl FnOnce(&mut Ui) -> R,
+    ) -> Option<InnerResponse<R>> {
         // This frame is only used to measure the offset we should set for the popup, so that
         // contents align
         let measurement_frame = Frame::menu(ui.style());
+        let open_on_hover = matches!(placement, SubMenuPlacement::Side);
 
         let id = Self::id_from_widget_id(button_response.id);
 
@@ -656,7 +697,7 @@ impl SubMenu {
         }
         let enter = arrow_right || (focused && clicked_by_keyboard_or_access);
         // Only arrow keys open on focus, so Tab can still move past the submenu.
-        let focus_open = focused && parent_arrow_focus == Some(button_response.id);
+        let focus_open = open_on_hover && focused && parent_arrow_focus == Some(button_response.id);
         let keyboard_open = enter || focus_open || (!was_open && clicked_by_keyboard_or_access);
         let pointer_changed =
             ui.input(|i| i.pointer.delta() != Vec2::ZERO || i.pointer.any_click());
@@ -679,14 +720,21 @@ impl SubMenu {
 
         let focus_moved_away =
             left_submenu || parent_arrow_focus.is_some_and(|focus| focus != button_response.id);
-        if is_open && (focus_moved_away || (clicked_by_keyboard_or_access && !enter)) {
+        let toggle_closed = !open_on_hover && was_open && clicked;
+        if is_open
+            && (toggle_closed || focus_moved_away || (clicked_by_keyboard_or_access && !enter))
+        {
             set_open = Some(false);
             is_open = false;
         }
 
         // The clicked handler is there for accessibility (keyboard navigation)
         let should_open = button_response.enabled()
-            && (enter || focus_open || (!was_open && clicked) || (is_hovered && !is_any_open));
+            && !toggle_closed
+            && (enter
+                || focus_open
+                || (!was_open && clicked)
+                || (open_on_hover && is_hovered && !is_any_open));
         if should_open {
             set_open = Some(true);
             is_open = true;
@@ -696,19 +744,22 @@ impl SubMenu {
             });
         }
 
-        // Half the margin brings the two menu frames edge-to-edge, then add the visual gap:
-        let gap = measurement_frame.total_margin().sum().x * 0.5 + menu_config.submenu_gap;
-
         let mut response = button_response.clone();
-        // Expand the button rect so that the button and the first item in the submenu are aligned
-        let expand = Vec2::new(0.0, measurement_frame.total_margin().sum().y * 0.5);
-        response.interact_rect = response.interact_rect.expand2(expand);
+        let (align, gap) = match placement {
+            SubMenuPlacement::Side => {
+                // Align the first item in the submenu with the button, and account for both frames.
+                let margin = measurement_frame.total_margin().sum() * 0.5;
+                response.interact_rect = response.interact_rect.expand2(Vec2::new(0.0, margin.y));
+                (RectAlign::RIGHT_START, margin.x + menu_config.submenu_gap)
+            }
+            SubMenuPlacement::Dropdown => (RectAlign::BOTTOM_START, 0.0),
+        };
 
-        let popup_response = Popup::from_response(&response)
+        let mut popup = Popup::from_response(&response)
             .id(id)
             .kind(PopupKind::Menu)
             .open(is_open)
-            .align(RectAlign::RIGHT_START)
+            .align(align)
             .layout(Layout::top_down_justified(Align::Min))
             .gap(gap)
             .style(menu_config.style.clone())
@@ -717,14 +768,17 @@ impl SubMenu {
             .info(
                 UiStackInfo::new(UiKind::Menu)
                     .with_tag_value(MenuConfig::MENU_CONFIG_TAG, menu_config.clone()),
-            )
-            .show(|ui| {
-                // Ensure our layer stays on top when the button is clicked
-                if button_response.clicked() || button_response.is_pointer_button_down_on() {
-                    ui.ctx().move_to_top(ui.layer_id());
-                }
-                content(ui)
-            });
+            );
+        if matches!(placement, SubMenuPlacement::Dropdown) {
+            popup = popup.width(button_response.rect.width());
+        }
+        let popup_response = popup.show(|ui| {
+            // Ensure our layer stays on top when the button is clicked
+            if button_response.clicked() || button_response.is_pointer_button_down_on() {
+                ui.ctx().move_to_top(ui.layer_id());
+            }
+            content(ui)
+        });
 
         if let Some(popup_response) = &popup_response {
             // If no child sub menu is open means we must be the deepest child sub menu.
@@ -770,7 +824,8 @@ impl SubMenu {
                 // the pointer is no longer moving towards the rect
                 ui.request_repaint();
             }
-            let hovering_other_menu_entry = is_open
+            let hovering_other_menu_entry = open_on_hover
+                && is_open
                 && !ignore_hover
                 && !is_hovered
                 && !popup_response.response.contains_pointer()
