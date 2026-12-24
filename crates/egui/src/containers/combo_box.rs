@@ -7,6 +7,7 @@ use crate::{
     NumExt as _, Painter, Popup, PopupCloseBehavior, Rect, Response, Role, ScrollArea, Sense,
     TextStyle, TextWrapMode, Ui, Vec2, WidgetAtom, WidgetInfo,
     class::{ClassName, Classes, HasClasses},
+    containers::menu::{self, MenuConfig, SubMenu},
     style::{StyleModifier, WidgetVisuals},
     vec2,
     widget_style::ButtonStyle,
@@ -324,7 +325,7 @@ impl<'a> ComboBox<'a> {
 
     /// Check if the [`ComboBox`] with the given id has its popup menu currently opened.
     pub fn is_open(ctx: &Context, id: Id) -> bool {
-        Popup::is_id_open(ctx, Self::widget_to_popup_id(id))
+        Popup::is_id_open(ctx, Self::widget_to_popup_id(id)) || SubMenu::is_open(ctx, id)
     }
 
     /// Convert a [`ComboBox`] id to the id used to store it's popup state.
@@ -357,9 +358,12 @@ fn combo_box_dyn<'c, R>(
     mut classes: Classes,
     (width, height): (Option<f32>, Option<f32>),
 ) -> InnerResponse<Option<R>> {
-    let popup_id = ComboBox::widget_to_popup_id(button_id);
-
-    let is_popup_open = Popup::is_id_open(ui.ctx(), popup_id);
+    let in_menu = menu::is_in_menu(ui);
+    let is_popup_open = if in_menu {
+        SubMenu::is_open(ui.ctx(), button_id)
+    } else {
+        Popup::is_id_open(ui.ctx(), ComboBox::widget_to_popup_id(button_id))
+    };
 
     let wrap_mode = wrap_mode.unwrap_or_else(|| ui.wrap_mode());
 
@@ -442,28 +446,46 @@ fn combo_box_dyn<'c, R>(
 
     let height = height.unwrap_or_else(|| ui.spacing().combo_height);
 
-    let inner = Popup::menu(&button_response)
-        .id(popup_id)
-        .width(button_response.rect.width())
-        .close_behavior(close_behavior)
-        .style(popup_style)
-        .show(|ui| {
-            ui.set_min_width(ui.available_width());
+    let show_contents = |ui: &mut Ui| {
+        ui.set_min_width(ui.available_width());
 
-            ScrollArea::vertical()
-                .max_height(height)
-                .show(ui, |ui| {
-                    // Often the button is very narrow, which means this popup
-                    // is also very narrow. Having wrapping on would therefore
-                    // result in labels that wrap very early.
-                    // Instead, we turn it off by default so that the labels
-                    // expand the width of the menu.
-                    ui.style_mut().wrap_mode = Some(TextWrapMode::Extend);
-                    menu_contents(ui)
-                })
-                .inner
-        })
-        .map(|r| r.inner);
+        ScrollArea::vertical()
+            .max_height(height)
+            .show(ui, |ui| {
+                // Often the button is very narrow, which means this popup
+                // is also very narrow. Having wrapping on would therefore
+                // result in labels that wrap very early.
+                // Instead, we turn it off by default so that the labels
+                // expand the width of the menu.
+                ui.style_mut().wrap_mode = Some(TextWrapMode::Extend);
+                menu_contents(ui)
+            })
+            .inner
+    };
+    let (popup_id, popup_response) = if in_menu {
+        // A regular popup would replace the parent menu's open popup in memory.
+        let config = MenuConfig::new()
+            .close_behavior(close_behavior)
+            .style(popup_style);
+        (
+            SubMenu::id_from_widget_id(button_response.id),
+            SubMenu::new()
+                .config(config)
+                .show_dropdown(ui, &button_response, show_contents),
+        )
+    } else {
+        let popup_id = ComboBox::widget_to_popup_id(button_id);
+        (
+            popup_id,
+            Popup::menu(&button_response)
+                .id(popup_id)
+                .width(button_response.rect.width())
+                .close_behavior(close_behavior)
+                .style(popup_style)
+                .show(show_contents),
+        )
+    };
+    let inner = popup_response.map(|r| r.inner);
 
     if inner.is_some() {
         ui.ctx().accesskit_node_builder(popup_id, |node| {

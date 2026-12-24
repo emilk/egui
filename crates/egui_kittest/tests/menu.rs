@@ -1,5 +1,5 @@
 use egui::containers::menu::{MenuBar, MenuConfig, SubMenuButton};
-use egui::{PopupCloseBehavior, Ui, include_image};
+use egui::{ComboBox, PopupCloseBehavior, Ui, accesskit::Role, include_image};
 use egui_kittest::Harness;
 use kittest::Queryable as _;
 
@@ -158,6 +158,44 @@ fn clicking_submenu_button_should_never_close_menu() {
     harness.get_by_label("Button in Submenu B").click();
     harness.run();
     assert!(harness.query_by_label("Button in Submenu B").is_none());
+}
+
+#[test]
+fn combo_box_inside_menu_can_select_an_item() {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(400.0, 300.0))
+        .build_ui_state(
+            |ui, selected| {
+                ui.menu_button("Thumbnails", |ui| {
+                    let heights = ["30 pt", "40 pt", "50 pt"];
+                    ComboBox::new("thumbnail_height", "Height").show_index(
+                        ui,
+                        selected,
+                        heights.len(),
+                        |index| heights[index],
+                    );
+                });
+            },
+            0,
+        );
+
+    harness.get_by_label("Thumbnails").click();
+    harness.run();
+
+    harness
+        .get_by_role_and_label(Role::ComboBox, "Height")
+        .hover();
+    harness.run();
+    assert!(harness.query_by_label("40 pt").is_none());
+
+    harness
+        .get_by_role_and_label(Role::ComboBox, "Height")
+        .click();
+    harness.run();
+
+    harness.get_by_role_and_label(Role::Button, "40 pt").click();
+    harness.run();
+    assert_eq!(*harness.state(), 1);
 }
 
 #[test]
