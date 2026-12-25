@@ -232,3 +232,80 @@ fn press_on_a_button_inside_a_draggable_row_stays_undecided() {
         "the button should have been clicked"
     );
 }
+
+fn primary_button(pos: Pos2, pressed: bool) -> egui::Event {
+    egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
+/// A press and release on one widget, followed by a move onto another widget,
+/// can all arrive in one frame when the app is slow. The click belongs to the
+/// widget under the press, not to the one under the pointer at the end of the frame.
+#[test]
+fn click_goes_to_the_widget_under_the_press_when_the_pointer_moves_on_in_the_same_frame() {
+    let ctx = egui::Context::default();
+    let (mut first, mut second) = (Pos2::ZERO, Pos2::ZERO);
+    let mut clicked = (false, false);
+    for frame in 0..3 {
+        let mut events = vec![];
+        if frame == 2 {
+            events.push(egui::Event::PointerMoved(first));
+            events.push(primary_button(first, true));
+            events.push(primary_button(first, false));
+            events.push(egui::Event::PointerMoved(second));
+        }
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        ctx.run_ui(input, |ui| {
+            let a = ui.button("First");
+            let b = ui.button("Second");
+            (first, second) = (a.rect.center(), b.rect.center());
+            clicked = (a.clicked(), b.clicked());
+        })
+        .drop_without_applying_deltas();
+    }
+    assert_eq!(
+        clicked,
+        (true, false),
+        "the widget under the press should be clicked, not the one under the final position"
+    );
+}
+
+/// The same for a drag: a press on one widget and a move onto another in one frame
+/// starts dragging the widget under the press.
+#[test]
+fn drag_starts_on_the_widget_under_the_press_when_the_pointer_moves_on_in_the_same_frame() {
+    let ctx = egui::Context::default();
+    let (mut first, mut second) = (Pos2::ZERO, Pos2::ZERO);
+    let mut dragged = (false, false);
+    for frame in 0..3 {
+        let mut events = vec![];
+        if frame == 2 {
+            events.push(egui::Event::PointerMoved(first));
+            events.push(primary_button(first, true));
+            events.push(egui::Event::PointerMoved(second));
+        }
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        ctx.run_ui(input, |ui| {
+            let a = ui.allocate_response(Vec2::new(80.0, 40.0), Sense::drag());
+            let b = ui.allocate_response(Vec2::new(80.0, 40.0), Sense::drag());
+            (first, second) = (a.rect.center(), b.rect.center());
+            dragged = (a.dragged(), b.dragged());
+        })
+        .drop_without_applying_deltas();
+    }
+    assert_eq!(
+        dragged,
+        (true, false),
+        "the widget under the press should be dragged, not the one under the final position"
+    );
+}
