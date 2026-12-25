@@ -671,15 +671,17 @@ impl Painter {
 
         let mut pixels = vec![0_u8; (w * h * 4) as usize];
         unsafe {
-            self.gl.read_pixels(
-                0,
-                0,
-                w as _,
-                h as _,
-                glow::RGBA,
-                glow::UNSIGNED_BYTE,
-                glow::PixelPackData::Slice(Some(&mut pixels)),
-            );
+            with_tight_row_packing(&self.gl, || {
+                self.gl.read_pixels(
+                    0,
+                    0,
+                    w as _,
+                    h as _,
+                    glow::RGBA,
+                    glow::UNSIGNED_BYTE,
+                    glow::PixelPackData::Slice(Some(&mut pixels)),
+                );
+            });
         }
         let mut flipped = Vec::with_capacity((w * h * 4) as usize);
         for row in pixels.chunks_exact((w * 4) as usize).rev() {
@@ -692,15 +694,17 @@ impl Painter {
         profiling::function_scope!();
         let mut pixels = vec![0_u8; (w * h * 3) as usize];
         unsafe {
-            self.gl.read_pixels(
-                0,
-                0,
-                w as _,
-                h as _,
-                glow::RGB,
-                glow::UNSIGNED_BYTE,
-                glow::PixelPackData::Slice(Some(&mut pixels)),
-            );
+            with_tight_row_packing(&self.gl, || {
+                self.gl.read_pixels(
+                    0,
+                    0,
+                    w as _,
+                    h as _,
+                    glow::RGB,
+                    glow::UNSIGNED_BYTE,
+                    glow::PixelPackData::Slice(Some(&mut pixels)),
+                );
+            });
         }
         pixels
     }
@@ -764,6 +768,22 @@ impl Drop for Painter {
                 "You forgot to call destroy() on the egui glow painter. Resources will leak!"
             );
         }
+    }
+}
+
+/// Runs `read` with `GL_PACK_ALIGNMENT` set to 1, so that `glReadPixels` writes its rows
+/// tightly packed, and restores the previous alignment afterwards.
+///
+/// `glReadPixels` pads every row to a multiple of `GL_PACK_ALIGNMENT` bytes (4 by default).
+/// A buffer sized for tightly packed rows is then too small whenever a row is not a multiple
+/// of that — an `RGB` row of `w * 3` bytes with a width that is not a multiple of 4 — and
+/// the driver writes past its end.
+fn with_tight_row_packing(gl: &glow::Context, read: impl FnOnce()) {
+    unsafe {
+        let previous_alignment = gl.get_parameter_i32(glow::PACK_ALIGNMENT);
+        gl.pixel_store_i32(glow::PACK_ALIGNMENT, 1);
+        read();
+        gl.pixel_store_i32(glow::PACK_ALIGNMENT, previous_alignment);
     }
 }
 
