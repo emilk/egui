@@ -196,6 +196,15 @@ pub enum Event {
 
         /// The state of the modifier keys at the time of the event.
         modifiers: Modifiers,
+
+        /// Whether the platform inverted the device's scroll direction, or `None` if unknown.
+        ///
+        /// On a macOS trackpad, `Some(true)` means content follows the fingers (natural
+        /// scrolling) and `Some(false)` means it moves the opposite way. Gestures that
+        /// follow the fingers can use this flag. Ordinary scrolling always uses `delta`
+        /// as supplied, in content coordinates.
+        #[cfg_attr(feature = "serde", serde(default))]
+        direction_inverted_from_device: Option<bool>,
     },
 
     /// The native window gained or lost focused (e.g. the user clicked alt-tab).

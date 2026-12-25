@@ -294,6 +294,7 @@ mod tests {
             phase,
             source,
             modifiers,
+            direction_inverted_from_device: None,
         }
     }
 
@@ -314,6 +315,41 @@ mod tests {
         });
         output.drop_without_applying_deltas();
         result.unwrap_or_default()
+    }
+
+    #[test]
+    fn device_direction_preserves_content_scroll_delta() {
+        let delta = vec2(-3.0, 4.0);
+        for direction_inverted_from_device in [None, Some(false), Some(true)] {
+            let event = Event::MouseWheel {
+                unit: MouseWheelUnit::Point,
+                delta,
+                phase: TouchPhase::Move,
+                source: MouseWheelSource::Trackpad,
+                modifiers: Modifiers::NONE,
+                direction_inverted_from_device,
+            };
+            let (scroll, _, _) = run_frame(&Context::default(), 0.0, vec![event]);
+            assert_eq!(scroll, delta);
+        }
+    }
+
+    #[cfg(feature = "persistence")]
+    #[test]
+    fn missing_wheel_direction_deserializes_as_unknown() {
+        let previous = r"MouseWheel(
+            unit: Point, delta: (x: 0.0, y: -5.0), phase: Move, source: Trackpad,
+            modifiers: (alt: false, ctrl: false, shift: false, mac_cmd: false, command: false),
+        )";
+        let event: Event = ron::from_str(previous).unwrap();
+        assert_eq!(
+            event,
+            wheel_from(
+                TouchPhase::Move,
+                MouseWheelSource::Trackpad,
+                Modifiers::NONE
+            )
+        );
     }
 
     /// winit on Wayland sends `TouchPhase::Start` for some mouse wheels, but never `TouchPhase::End`.

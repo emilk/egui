@@ -922,6 +922,7 @@ fn install_wheel(runner_ref: &WebRunner, target: &EventTarget) -> Result<(), JsV
                 modifiers,
                 phase: egui::TouchPhase::Move,
                 source: egui::MouseWheelSource::Unknown,
+                direction_inverted_from_device: None,
             }
         };
         let should_stop_propagation = (runner.web_options.should_stop_propagation)(&egui_event);
