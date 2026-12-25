@@ -395,8 +395,9 @@ impl Painter {
             surf_config.desired_maximum_frame_latency = desired_maximum_frame_latency;
         }
 
-        // If `configure` fails, it drops the callbacks of the work that the GPU has finished.
-        // So run them first. This takes no extra time, since `configure` waits for the same work.
+        // If `configure` fails, wgpu 30 drops the callbacks of the work that the GPU has finished
+        // (fixed in 31, see <https://github.com/gfx-rs/wgpu/issues/11111>). So run them first.
+        // This takes no extra time, since `configure` waits for the same work.
         _ = render_state
             .device
             .poll(wgpu::PollType::wait_indefinitely());
