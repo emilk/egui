@@ -102,6 +102,8 @@ impl<'a> StripBuilder<'a> {
     /// Build horizontal strip: Cells are positions from left to right.
     /// Takes the available horizontal width, so there can't be anything right of the strip or the container will grow slowly!
     ///
+    /// The cells are as high as the available space, or as their contents in a vertical [`egui::ScrollArea`].
+    ///
     /// Returns a [`egui::Response`] for hover events.
     pub fn horizontal<F>(self, strip: F) -> Response
     where
@@ -111,6 +113,7 @@ impl<'a> StripBuilder<'a> {
             self.ui.available_rect_before_wrap().width(),
             self.ui.spacing().item_spacing.x,
         );
+        let cross_size = cross_size(self.ui, 1);
         let mut layout = StripLayout::new(
             self.ui,
             CellDirection::Horizontal,
@@ -121,6 +124,7 @@ impl<'a> StripBuilder<'a> {
             layout: &mut layout,
             direction: CellDirection::Horizontal,
             clip: self.clip,
+            cross_size,
             sizes: widths,
             size_index: 0,
         });
@@ -129,6 +133,8 @@ impl<'a> StripBuilder<'a> {
 
     /// Build vertical strip: Cells are positions from top to bottom.
     /// Takes the full available vertical height, so there can't be anything below of the strip or the container will grow slowly!
+    ///
+    /// The cells are as wide as the available space, or as their contents in a horizontal [`egui::ScrollArea`].
     ///
     /// Returns a [`egui::Response`] for hover events.
     pub fn vertical<F>(self, strip: F) -> Response
@@ -139,6 +145,7 @@ impl<'a> StripBuilder<'a> {
             self.ui.available_rect_before_wrap().height(),
             self.ui.spacing().item_spacing.y,
         );
+        let cross_size = cross_size(self.ui, 0);
         let mut layout = StripLayout::new(
             self.ui,
             CellDirection::Vertical,
@@ -149,10 +156,39 @@ impl<'a> StripBuilder<'a> {
             layout: &mut layout,
             direction: CellDirection::Vertical,
             clip: self.clip,
+            cross_size,
             sizes: heights,
             size_index: 0,
         });
         layout.allocate_rect()
+    }
+}
+
+/// The size of the cells of a strip along the given axis (`0` = x, `1` = y), across the strip.
+///
+/// Cells fill the available space, unless that space is the viewport of an [`egui::ScrollArea`]
+/// that scrolls along the axis: there the strip would push everything after it out of view,
+/// so the cells are as big as their contents instead.
+fn cross_size(ui: &Ui, axis: usize) -> CellSize {
+    use egui::UiKind;
+
+    // Cells have a size of their own, so don't look past them:
+    let container = ui
+        .stack()
+        .iter()
+        .find(|stack| matches!(stack.kind(), Some(UiKind::ScrollArea | UiKind::TableCell)));
+    let is_scrollable = container.is_some_and(|stack| {
+        let direction_enabled = stack
+            .tags()
+            .get_downcast::<egui::Vec2b>(egui::ScrollArea::DIRECTION_ENABLED_TAG);
+        direction_enabled.is_some_and(|enabled| enabled[axis])
+            // Something between us and the scroll area may have set its own size:
+            && stack.max_rect.max[axis] == ui.max_rect().max[axis]
+    });
+    if is_scrollable {
+        CellSize::Content
+    } else {
+        CellSize::Remainder
     }
 }
 
@@ -162,6 +198,9 @@ pub struct Strip<'a, 'b> {
     layout: &'b mut StripLayout<'a>,
     direction: CellDirection,
     clip: bool,
+
+    /// The size of the cells across the direction of the strip.
+    cross_size: CellSize,
     sizes: Vec<f32>,
     size_index: usize,
 }
@@ -181,8 +220,8 @@ impl Strip<'_, '_> {
         };
 
         match self.direction {
-            CellDirection::Horizontal => (CellSize::Absolute(size), CellSize::Remainder),
-            CellDirection::Vertical => (CellSize::Remainder, CellSize::Absolute(size)),
+            CellDirection::Horizontal => (CellSize::Absolute(size), self.cross_size),
+            CellDirection::Vertical => (self.cross_size, CellSize::Absolute(size)),
         }
     }
 
