@@ -452,6 +452,10 @@ impl ScrollArea {
         Self::new([true, true])
     }
 
+    /// The tag of the [`UiStack`](crate::UiStack) of the contents,
+    /// with the [`Vec2b`] of the directions that scrolling is enabled in.
+    pub const DIRECTION_ENABLED_TAG: &'static str = "egui_scroll_area_direction_enabled";
+
     /// Create a scroll area where both direction of scrolling is disabled.
     /// It's unclear why you would want to do this.
     #[inline]
@@ -888,7 +892,10 @@ impl ScrollArea {
 
         let mut content_ui = ui.new_child(
             UiBuilder::new()
-                .ui_stack_info(UiStackInfo::new(UiKind::ScrollArea))
+                .ui_stack_info(
+                    UiStackInfo::new(UiKind::ScrollArea)
+                        .with_tag_value(Self::DIRECTION_ENABLED_TAG, direction_enabled),
+                )
                 .max_rect(content_max_rect),
         );
 

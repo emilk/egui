@@ -10,6 +10,9 @@ pub(crate) enum CellSize {
 
     /// Take all available space
     Remainder,
+
+    /// As big as the contents of the cell
+    Content,
 }
 
 /// Cells are positioned in two dimensions, cells go in one direction and form lines.
@@ -190,10 +193,12 @@ impl<'l> StripLayout<'l> {
                 x: match width {
                     CellSize::Absolute(width) => self.cursor.x + width + margin.x,
                     CellSize::Remainder => self.rect.right(),
+                    CellSize::Content => self.cursor.x + margin.x,
                 },
                 y: match height {
                     CellSize::Absolute(height) => self.cursor.y + height + margin.y,
                     CellSize::Remainder => self.rect.bottom(),
+                    CellSize::Content => self.cursor.y + margin.y,
                 },
             },
         }
@@ -311,10 +316,19 @@ impl<'l> StripLayout<'l> {
         }
         let cell_margin = self.cell_margin;
 
+        // Never clip the contents where the cell is sized by them:
+        let mut clip_rect = outer_rect;
+        if matches!(width, CellSize::Content) {
+            clip_rect.set_right(f32::INFINITY);
+        }
+        if matches!(height, CellSize::Content) {
+            clip_rect.set_bottom(f32::INFINITY);
+        }
+
         let inner_rect = outer_rect - cell_margin;
         let mut child_ui = self.cell(
             flags,
-            outer_rect,
+            clip_rect,
             inner_rect,
             child_ui_id_salt,
             add_cell_contents,
@@ -329,12 +343,12 @@ impl<'l> StripLayout<'l> {
         let allocation_rect = if self.ui.is_sizing_pass() {
             if flags.clip {
                 // Clipped content must not increase the parent's measured minimum size.
-                used_outer_rect.intersect(outer_rect)
+                used_outer_rect.intersect(clip_rect)
             } else {
                 used_outer_rect
             }
         } else if flags.clip {
-            outer_rect
+            outer_rect | used_outer_rect.intersect(clip_rect)
         } else {
             outer_rect | used_outer_rect
         };
@@ -389,11 +403,11 @@ impl<'l> StripLayout<'l> {
 
     /// Return the Ui to which the contents where added.
     ///
-    /// The Ui is at `inner_rect`, and clipped to `outer_rect` (see [`crate::TableBuilder`]).
+    /// The Ui is at `inner_rect`, and clipped to `clip_rect` (see [`crate::TableBuilder`]).
     fn cell(
         &mut self,
         flags: StripLayoutFlags,
-        outer_rect: Rect,
+        clip_rect: Rect,
         inner_rect: Rect,
         child_ui_id_salt: IdSalt,
         add_cell_contents: impl FnOnce(&mut Ui),
@@ -412,7 +426,7 @@ impl<'l> StripLayout<'l> {
         let mut child_ui = self.ui.new_child(ui_builder);
 
         if flags.clip {
-            child_ui.shrink_clip_rect(outer_rect);
+            child_ui.shrink_clip_rect(clip_rect);
 
             if !child_ui.is_sizing_pass() {
                 // Better to truncate (if we can), rather than hard clipping:
