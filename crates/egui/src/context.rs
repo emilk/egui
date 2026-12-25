@@ -548,9 +548,8 @@ impl ContextImpl {
                 .collect();
             layers.sort_by(|&a, &b| self.memory.areas().compare_order(a, b));
 
-            viewport.hits = if let Some(pos) = viewport.input.pointer.interact_pos() {
-                let interact_radius = self.memory.options.style().interaction.interact_radius;
-
+            let interact_radius = self.memory.options.style().interaction.interact_radius;
+            let hit_test_at = |pos| {
                 crate::hit_test::hit_test(
                     &viewport.prev_pass.widgets,
                     &layers,
@@ -558,16 +557,26 @@ impl ContextImpl {
                     pos,
                     interact_radius,
                 )
-            } else {
-                WidgetHits::default()
             };
+
+            viewport.hits = viewport
+                .input
+                .pointer
+                .interact_pos()
+                .map(hit_test_at)
+                .unwrap_or_default();
 
             viewport.interact_widgets = crate::interaction::interact(
                 &viewport.interact_widgets,
                 &viewport.prev_pass.widgets,
                 &viewport.hits,
+                &hit_test_at,
                 &viewport.input,
-                self.memory.interaction_mut(),
+                // Not `interaction_mut()`: that borrows all of `memory`, and `hit_test_at` reads `to_global`.
+                self.memory
+                    .interactions
+                    .entry(self.memory.viewport_id)
+                    .or_default(),
             );
         }
 

@@ -1,6 +1,6 @@
 //! How mouse and touch interzcts with widgets.
 
-use crate::{Id, InputState, Key, WidgetRects, hit_test, id, input_state, memory};
+use crate::{Id, InputState, Key, Pos2, WidgetRects, hit_test, id, input_state, memory};
 
 use self::{hit_test::WidgetHits, id::IdSet, input_state::PointerEvent, memory::InteractionState};
 
@@ -106,10 +106,14 @@ impl InteractionSnapshot {
     }
 }
 
+/// `hits` is the hit test at the current interact position.
+/// `hit_test_at` hit-tests another position: a press is tested where it happened,
+/// which differs from `hits` when the pointer moved on in the same frame.
 pub(crate) fn interact(
     prev_snapshot: &InteractionSnapshot,
     widgets: &WidgetRects,
     hits: &WidgetHits,
+    hit_test_at: &dyn Fn(Pos2) -> WidgetHits,
     input: &InputState,
     interaction: &mut InteractionState,
 ) -> InteractionSnapshot {
@@ -159,7 +163,17 @@ pub(crate) fn interact(
         match pointer_event {
             PointerEvent::Moved(_) => {}
 
-            PointerEvent::Pressed { .. } => {
+            PointerEvent::Pressed { position, .. } => {
+                // The pointer may have moved on in the same frame,
+                // so use what is under the press.
+                let press_hits;
+                let hits = if input.pointer.interact_pos() == Some(*position) {
+                    hits
+                } else {
+                    press_hits = hit_test_at(*position);
+                    &press_hits
+                };
+
                 // Maybe new click?
                 if interaction.potential_click_id.is_none() {
                     interaction.potential_click_id = hits.click.map(|w| w.id);
