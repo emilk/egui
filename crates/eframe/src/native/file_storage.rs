@@ -194,7 +194,7 @@ impl crate::Storage for FileStorage {
     }
 }
 
-fn save_to_disk(file_path: &PathBuf, kv: &HashMap<String, String>) {
+fn save_to_disk(file_path: &Path, kv: &HashMap<String, String>) {
     profiling::function_scope!();
 
     if let Some(parent_dir) = file_path.parent()
@@ -204,25 +204,54 @@ fn save_to_disk(file_path: &PathBuf, kv: &HashMap<String, String>) {
         log::warn!("Failed to create directory {}: {err}", parent_dir.display());
     }
 
-    match std::fs::File::create(file_path) {
-        Ok(file) => {
-            let mut writer = std::io::BufWriter::new(file);
-            let config = Default::default();
-
-            profiling::scope!("ron::serialize");
-            if let Err(err) = ron::Options::default()
-                .to_io_writer_pretty(&mut writer, &kv, config)
-                .and_then(|()| writer.flush().map_err(|err| err.into()))
-            {
-                log::warn!("Failed to serialize app state: {err}");
-            } else {
-                log::trace!("Persisted to {}", file_path.display());
-            }
-        }
-        Err(err) => {
-            log::warn!("Failed to create file {}: {err}", file_path.display());
-        }
+    match replace_file(file_path, kv) {
+        Ok(()) => log::trace!("Persisted to {}", file_path.display()),
+        Err(err) => log::warn!("Failed to save app state to {}: {err}", file_path.display()),
     }
+}
+
+/// Write to a temporary file and then rename it over `file_path`, so that the
+/// previous state survives if we crash or fail half-way.
+fn replace_file(file_path: &Path, kv: &HashMap<String, String>) -> Result<(), ron::Error> {
+    // Replace the target of a symlink, not the symlink itself.
+    let file_path = std::fs::canonicalize(file_path).unwrap_or_else(|_| file_path.to_owned());
+
+    // The process id keeps two instances of an app from writing to the same file.
+    let mut temp_path = file_path.clone().into_os_string();
+    temp_path.push(format!(".{}.tmp", std::process::id()));
+    let temp_path = PathBuf::from(temp_path);
+
+    let result = write_ron(&temp_path, &file_path, kv)
+        .and_then(|()| std::fs::rename(&temp_path, &file_path).map_err(|err| err.into()));
+    if result.is_err() {
+        std::fs::remove_file(&temp_path).ok();
+    }
+    result
+}
+
+fn write_ron(
+    temp_path: &Path,
+    file_path: &Path,
+    kv: &HashMap<String, String>,
+) -> Result<(), ron::Error> {
+    let file = std::fs::File::create(temp_path)?;
+
+    // Keep the permissions the user may have set on the file we are replacing.
+    #[cfg(unix)]
+    if let Ok(metadata) = std::fs::metadata(file_path) {
+        file.set_permissions(metadata.permissions())?;
+    }
+    #[cfg(not(unix))]
+    let _ = file_path;
+
+    let mut writer = std::io::BufWriter::new(&file);
+    {
+        profiling::scope!("ron::serialize");
+        ron::Options::default().to_io_writer_pretty(&mut writer, &kv, Default::default())?;
+    }
+    writer.flush()?;
+    file.sync_all()?;
+    Ok(())
 }
 
 // ----------------------------------------------------------------------------
@@ -257,6 +286,29 @@ mod tests {
     fn directories_storage_dir(app_id: &str) -> Option<PathBuf> {
         directories::ProjectDirs::from("", "", app_id)
             .map(|proj_dirs| proj_dirs.data_dir().to_path_buf())
+    }
+
+    // https://github.com/emilk/egui/issues/9367
+    #[test]
+    fn saving_does_not_modify_the_old_file_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.ron");
+        let old_path = dir.path().join("old.ron");
+
+        let kv = HashMap::from([("key".to_owned(), "old".to_owned())]);
+        save_to_disk(&path, &kv);
+
+        // A second name for the old file shows whether it was overwritten.
+        std::fs::hard_link(&path, &old_path).unwrap();
+
+        let kv = HashMap::from([("key".to_owned(), "new".to_owned())]);
+        save_to_disk(&path, &kv);
+
+        let old: HashMap<String, String> = read_ron(&old_path).unwrap();
+        let new: HashMap<String, String> = read_ron(&path).unwrap();
+        assert_eq!(old["key"], "old");
+        assert_eq!(new["key"], "new");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2); // No leftovers
     }
 
     #[test]
