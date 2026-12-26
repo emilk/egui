@@ -835,6 +835,43 @@ fn stick_to_bottom_rubber_bands_past_the_bottom() {
     );
 }
 
+/// An offset that the app sets past the end of a `stick_to_bottom` area snaps to the end, as it
+/// did before the area kept its rubber band.
+#[test]
+fn stick_to_bottom_snaps_an_offset_set_past_the_end() {
+    let mut harness = Harness::builder()
+        .with_size((200.0, 200.0))
+        .with_step_dt(1.0 / 60.0)
+        .build_ui_state(
+            |ui, state: &mut (usize, bool, f32)| {
+                state.0 += 1;
+                let mut scroll_area = ScrollArea::vertical()
+                    .auto_shrink(false)
+                    .stick_to_bottom(true);
+                if core::mem::take(&mut state.1) {
+                    scroll_area = scroll_area.vertical_scroll_offset(1e6);
+                }
+                let output = scroll_area.show(ui, |ui| {
+                    for row in 0..state.0 {
+                        ui.label(format!("Row {row}"));
+                    }
+                });
+                let max = (output.content_size.y - output.inner_rect.height()).max(0.0);
+                state.2 = output.state.unclamped_offset().y - max;
+            },
+            (20, false, 0.0),
+        );
+    harness.run_steps(2);
+    harness.state_mut().1 = true;
+    harness.step();
+    harness.step();
+    let overscroll = harness.state().2;
+    assert!(
+        overscroll.abs() <= 1.0,
+        "the area should be at the end, but it is {overscroll} points past it"
+    );
+}
+
 /// Tests that tooltips are shown correctly for buttons that are only shown on hover.
 ///
 /// Basically, this tests that a tooltip overlapping the mouse cursor does not interfere with a

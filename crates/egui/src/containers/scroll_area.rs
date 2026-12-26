@@ -1376,9 +1376,10 @@ impl Prepared {
                             }
                         });
 
-                        // Scrolling towards the end keeps us stuck to the end, and sticks us there once we reach it.
-                        // Smooth scrolling spreads a wheel turn over many frames. If each of them unstuck us,
-                        // content that grows in one of those frames would leave us behind the end for good.
+                        // Scrolling towards the end keeps us stuck to the end, and sticks us there
+                        // once we reach it. Smooth scrolling spreads a wheel turn over many frames.
+                        // If each of them unstuck us, content that grows in one of those frames
+                        // would leave us behind the end for good.
                         let towards_end = 0.0 < -scroll_delta;
                         let at_end = max_offset[d] <= state.offset[d];
                         state.scroll_stuck_to_end[d] = towards_end && (was_stuck_to_end || at_end);
@@ -1428,9 +1429,13 @@ impl Prepared {
         for d in 0..2 {
             // maybe force increase in offset to keep scroll stuck to end position,
             // unless this axis had an explicit scroll adjustment.
-            // While rubber-banding past the end, let the overscroll spring back before following the end again.
+            // While rubber-banding past the end, let the overscroll spring back before following
+            // the end again. An offset further past the end than a rubber band goes, such as one
+            // the app set, still snaps to the end.
             let end = content_size[d] - inner_rect.size()[d];
-            let past_the_end = rubber_banding[d] && end < state.offset[d];
+            let overscroll = state.offset[d] - end;
+            let past_the_end =
+                rubber_banding[d] && 0.0 < overscroll && overscroll <= inner_rect.size()[d];
             if stick_to_end[d]
                 && state.scroll_stuck_to_end[d]
                 && !had_explicit_scroll_adjustment[d]
