@@ -838,15 +838,16 @@ fn stick_to_bottom_rubber_bands_past_the_bottom() {
 }
 
 /// A touch fling past the bottom of a `stick_to_bottom` area bounces as it does without
-/// `stick_to_bottom`, also when it goes further past the end than the area is high.
+/// `stick_to_bottom`, also when it goes further past the end than the area is high, and when the
+/// app writes the offset back on each frame.
 #[test]
 fn stick_to_bottom_keeps_the_bounce_of_a_fling() {
-    let overscrolls = |stick: bool| {
+    let overscrolls = |stick: bool, write_back: bool| {
         let mut harness = Harness::builder()
             .with_size((200.0, 60.0))
             .with_step_dt(1.0 / 60.0)
             .build_ui_state(
-                move |ui, state: &mut (usize, f32, f32)| {
+                move |ui, state: &mut (usize, f32, f32, f32)| {
                     // Selectable labels would steal the drag from the scroll area.
                     ui.style_mut().interaction.selectable_labels = false;
                     state.0 += 1;
@@ -855,7 +856,10 @@ fn stick_to_bottom_keeps_the_bounce_of_a_fling() {
                         .stick_to_bottom(stick)
                         .scroll_source(egui::scroll_area::ScrollSource::ALL);
                     if state.0 == 3 {
+                        // Start at the end, so that the fling goes past it.
                         scroll_area = scroll_area.vertical_scroll_offset(state.1);
+                    } else if write_back && 3 < state.0 {
+                        scroll_area = scroll_area.vertical_scroll_offset(state.3);
                     }
                     let output = scroll_area.show(ui, |ui| {
                         for row in 0..80 {
@@ -864,8 +868,9 @@ fn stick_to_bottom_keeps_the_bounce_of_a_fling() {
                     });
                     state.1 = (output.content_size.y - output.inner_rect.height()).max(0.0);
                     state.2 = output.state.unclamped_offset().y - state.1;
+                    state.3 = output.state.unclamped_offset().y;
                 },
-                (0, 0.0, 0.0),
+                (0, 0.0, 0.0, 0.0),
             );
         harness.run_steps(4);
         // Fling upwards, towards the end.
@@ -885,17 +890,19 @@ fn stick_to_bottom_keeps_the_bounce_of_a_fling() {
             })
             .collect::<Vec<f32>>()
     };
-    let without_stick = overscrolls(false);
+    let without_stick = overscrolls(false, false);
     let largest = without_stick.iter().copied().fold(0.0, f32::max);
     assert!(
         60.0 < largest,
         "the test needs a bounce higher than the area, and got {largest}"
     );
-    assert_eq!(
-        overscrolls(true),
-        without_stick,
-        "stick_to_bottom should not change the bounce"
-    );
+    for write_back in [false, true] {
+        assert_eq!(
+            overscrolls(true, write_back),
+            without_stick,
+            "stick_to_bottom should not change the bounce (write back: {write_back})"
+        );
+    }
 }
 
 /// An offset that the app sets past the end of a `stick_to_bottom` area snaps to the end, as it

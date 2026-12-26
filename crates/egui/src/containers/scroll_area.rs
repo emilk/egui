@@ -780,7 +780,7 @@ struct Prepared {
     /// (rubber-banding), and so should not be clamped.
     rubber_banding: Vec2b,
 
-    /// Along which axes the app set the offset this frame, with
+    /// Along which axes the app moved the offset this frame, with
     /// [`ScrollArea::horizontal_scroll_offset`] or [`ScrollArea::vertical_scroll_offset`].
     offset_set_by_app: Vec2b,
 
@@ -823,9 +823,13 @@ impl ScrollArea {
         );
         let mut state = State::load(&ctx, id).unwrap_or_default();
 
+        // An app that writes back the offset it read last frame does not move it.
+        let offset_set_by_app = Vec2b::new(
+            offset_x.is_some_and(|x| x != state.offset.x),
+            offset_y.is_some_and(|y| y != state.offset.y),
+        );
         state.offset.x = offset_x.unwrap_or(state.offset.x);
         state.offset.y = offset_y.unwrap_or(state.offset.y);
-        let offset_set_by_app = Vec2b::new(offset_x.is_some(), offset_y.is_some());
 
         let show_bars: Vec2b = match scroll_bar_visibility {
             ScrollBarVisibility::AlwaysHidden => Vec2b::FALSE,
@@ -1437,7 +1441,7 @@ impl Prepared {
             // maybe force increase in offset to keep scroll stuck to end position,
             // unless this axis had an explicit scroll adjustment.
             // While rubber-banding past the end, let the overscroll spring back before following
-            // the end again. An offset that the app set past the end still snaps to the end.
+            // the end again. An offset that the app moved past the end still snaps to the end.
             let end = content_size[d] - inner_rect.size()[d];
             let past_the_end = rubber_banding[d] && end < state.offset[d] && !offset_set_by_app[d];
             if stick_to_end[d]
