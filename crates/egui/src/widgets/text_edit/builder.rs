@@ -625,6 +625,7 @@ impl<'t> TextEdit<'t> {
         let mut state = TextEditState::load(ui.ctx(), id).unwrap_or_default();
         let mut cursor_range = None;
         let mut prev_cursor_range = None;
+        let mut select_all = false;
 
         let owns_ime_events = ui.memory(|mem| mem.owns_ime_events(id));
         if !owns_ime_events {
@@ -673,7 +674,7 @@ impl<'t> TextEdit<'t> {
                 };
                 prev_cursor_range = state.cursor.range(galley);
 
-                let (changed, new_cursor_range) = events(
+                let events_result = events(
                     ui,
                     &mut state,
                     text,
@@ -692,10 +693,11 @@ impl<'t> TextEdit<'t> {
                     },
                 );
 
-                if changed {
+                if events_result.changed {
                     text_changed = true;
                 }
-                cursor_range = Some(new_cursor_range);
+                select_all = events_result.select_all;
+                cursor_range = Some(events_result.cursor_range);
             }
         };
 
@@ -1023,7 +1025,9 @@ impl<'t> TextEdit<'t> {
                 let primary_cursor_rect = cursor_rect(&galley, &cursor_range.primary, row_height)
                     .translate(galley_pos.to_vec2() - vec2(galley.rect.left(), 0.0));
 
-                if response.changed() || selection_changed {
+                // Selecting all text should keep the current scroll position, not jump to the
+                // primary cursor at the end of the text (#9389):
+                if response.changed() || (selection_changed && !select_all) {
                     // Scroll to keep primary cursor in view:
                     ui.scroll_to_rect(primary_cursor_rect, None);
                 }
@@ -1211,6 +1215,19 @@ struct EventsOptions {
     return_key: Option<KeyboardShortcut>,
 }
 
+/// The result of [`events`].
+struct EventsResult {
+    /// True if the text was changed.
+    changed: bool,
+
+    /// The resulting cursor range.
+    cursor_range: CCursorRange,
+
+    /// True if the last event that changed the cursor was a Select All command
+    /// (Ctrl+A on Windows/Linux, Cmd+A on Mac).
+    select_all: bool,
+}
+
 /// Check for (keyboard) events to edit the cursor and/or text.
 fn events(
     ui: &crate::Ui,
@@ -1219,7 +1236,7 @@ fn events(
     galley: &mut Arc<Galley>,
     layouter: &mut dyn FnMut(&Ui, &dyn TextBuffer, f32) -> Arc<Galley>,
     opts: &EventsOptions,
-) -> (bool, CCursorRange) {
+) -> EventsResult {
     let EventsOptions {
         id,
         wrap_width,
@@ -1250,6 +1267,7 @@ fn events(
     };
 
     let mut any_change = false;
+    let mut select_all = false;
 
     let events = ui.input(|i| i.filtered_events(&event_filter));
 
@@ -1265,7 +1283,18 @@ fn events(
     for event in &events {
         let did_mutate_text = match event {
             // First handle events that only changes the selection cursor, not the text:
-            event if cursor_range.on_event(os, event, galley, id) => None,
+            event if cursor_range.on_event(os, event, galley, id) => {
+                select_all = matches!(
+                    event,
+                    Event::Key {
+                        key: Key::A,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if modifiers.command
+                );
+                None
+            }
 
             Event::Copy => {
                 if !cursor_range.is_empty() {
@@ -1516,6 +1545,7 @@ fn events(
 
         if let Some(cursor_mutation) = did_mutate_text {
             any_change = true;
+            select_all = false;
 
             // Layout again to avoid frame delay, and to keep `text` and `galley` in sync.
             *galley = layouter(ui, text, wrap_width);
@@ -1547,7 +1577,11 @@ fn events(
         &(cursor_range, text.as_str().to_owned()),
     );
 
-    (any_change, cursor_range)
+    EventsResult {
+        changed: any_change,
+        cursor_range,
+        select_all,
+    }
 }
 
 /// Replace the selection with `text_to_insert`, the way a paste does: single-line fields turn
