@@ -1349,6 +1349,7 @@ impl Prepared {
                         ..axis_physics[d]
                     };
 
+                    let was_stuck_to_end = state.scroll_stuck_to_end[d];
                     let consumed = physics.wheel(
                         &mut state.offset[d],
                         &mut state.vel[d],
@@ -1375,7 +1376,15 @@ impl Prepared {
                             }
                         });
 
-                        state.scroll_stuck_to_end[d] = false;
+                        // Scrolling towards the end keeps us stuck to the end, and sticks us there
+                        // once we reach it. Smooth scrolling spreads a wheel turn over many frames.
+                        // If each of them unstuck us, content that grows in one of those frames
+                        // would leave us behind the end for good. A rubber band past the end
+                        // unsticks us, so that it can spring back.
+                        let towards_end = 0.0 < -scroll_delta;
+                        let at_end = max_offset[d] <= state.offset[d];
+                        state.scroll_stuck_to_end[d] =
+                            towards_end && !rubber_banding[d] && (was_stuck_to_end || at_end);
                         state.offset_target[d] = None;
                     }
                 }
