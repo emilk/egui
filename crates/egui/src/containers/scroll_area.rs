@@ -780,6 +780,10 @@ struct Prepared {
     /// (rubber-banding), and so should not be clamped.
     rubber_banding: Vec2b,
 
+    /// Along which axes the app set the offset this frame, with
+    /// [`ScrollArea::horizontal_scroll_offset`] or [`ScrollArea::vertical_scroll_offset`].
+    offset_set_by_app: Vec2b,
+
     /// Is there an enclosing [`ScrollArea`]?
     has_scrolling_ancestor: bool,
 
@@ -821,6 +825,7 @@ impl ScrollArea {
 
         state.offset.x = offset_x.unwrap_or(state.offset.x);
         state.offset.y = offset_y.unwrap_or(state.offset.y);
+        let offset_set_by_app = Vec2b::new(offset_x.is_some(), offset_y.is_some());
 
         let show_bars: Vec2b = match scroll_bar_visibility {
             ScrollBarVisibility::AlwaysHidden => Vec2b::FALSE,
@@ -1052,6 +1057,7 @@ impl ScrollArea {
             background_drag_response,
             animated,
             rubber_banding,
+            offset_set_by_app,
             has_scrolling_ancestor,
             axis_physics,
         }
@@ -1182,6 +1188,7 @@ impl Prepared {
             background_drag_response,
             animated,
             mut rubber_banding,
+            offset_set_by_app,
             has_scrolling_ancestor,
             axis_physics,
         } = self;
@@ -1430,12 +1437,9 @@ impl Prepared {
             // maybe force increase in offset to keep scroll stuck to end position,
             // unless this axis had an explicit scroll adjustment.
             // While rubber-banding past the end, let the overscroll spring back before following
-            // the end again. An offset further past the end than a rubber band goes, such as one
-            // the app set, still snaps to the end.
+            // the end again. An offset that the app set past the end still snaps to the end.
             let end = content_size[d] - inner_rect.size()[d];
-            let overscroll = state.offset[d] - end;
-            let past_the_end =
-                rubber_banding[d] && 0.0 < overscroll && overscroll <= inner_rect.size()[d];
+            let past_the_end = rubber_banding[d] && end < state.offset[d] && !offset_set_by_app[d];
             if stick_to_end[d]
                 && state.scroll_stuck_to_end[d]
                 && !had_explicit_scroll_adjustment[d]
