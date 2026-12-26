@@ -316,38 +316,25 @@ fn select_word_at(text: &str, ccursor: CCursor) -> CCursorRange {
 }
 
 fn select_line_at(text: &str, ccursor: CCursor) -> CCursorRange {
-    if ccursor.index == CharIndex::ZERO {
-        CCursorRange::two(ccursor, ccursor_next_line(text, ccursor))
-    } else {
-        let it = text.chars();
-        let mut it = it.skip(ccursor.index.0 - 1);
-        if let Some(char_before_cursor) = it.next() {
-            if let Some(char_after_cursor) = it.next() {
-                if (!is_linebreak(char_before_cursor)) && (!is_linebreak(char_after_cursor)) {
-                    let min = ccursor_previous_line(text, ccursor + 1);
-                    let max = ccursor_next_line(text, min);
-                    CCursorRange::two(min, max)
-                } else if !is_linebreak(char_before_cursor) {
-                    let min = ccursor_previous_line(text, ccursor);
-                    let max = ccursor_next_line(text, min);
-                    CCursorRange::two(min, max)
-                } else if is_linebreak(char_after_cursor) {
-                    let min = ccursor_previous_line(text, ccursor);
-                    let max = ccursor_next_line(text, ccursor);
-                    CCursorRange::two(min, max)
-                } else {
-                    let max = ccursor_next_line(text, ccursor);
-                    CCursorRange::two(ccursor, max)
-                }
-            } else {
-                let min = ccursor_previous_line(text, ccursor);
-                CCursorRange::two(min, ccursor)
-            }
-        } else {
-            let max = ccursor_next_line(text, ccursor);
-            CCursorRange::two(ccursor, max)
-        }
+    let (before, after) = text.split_at(byte_index_from_char_index(text, ccursor.index).0);
+    if before.ends_with('\r') && after.starts_with('\n') {
+        return CCursorRange::two(ccursor - 1, ccursor + 1);
     }
+
+    let start = ccursor
+        - before
+            .chars()
+            .rev()
+            .take_while(|&c| !is_linebreak(c))
+            .count();
+    let end = ccursor + after.chars().take_while(|&c| !is_linebreak(c)).count();
+    if start == end && !after.is_empty() {
+        // An empty line owns just its line break. Keep CRLF together.
+        let len = if after.starts_with("\r\n") { 2 } else { 1 };
+        return CCursorRange::two(start, start + len);
+    }
+
+    CCursorRange::two(start, end)
 }
 
 pub fn ccursor_next_word(text: &str, ccursor: CCursor) -> CCursor {
@@ -370,15 +357,6 @@ pub fn ccursor_previous_word(text: &str, ccursor: CCursor) -> CCursor {
     let boundary = next_word_boundary_char_index(&reversed, num_chars - ccursor.index);
     CCursor {
         index: num_chars - boundary.min(num_chars),
-        prefer_next_row: true,
-    }
-}
-
-fn ccursor_previous_line(text: &str, ccursor: CCursor) -> CCursor {
-    let num_chars = CharIndex(text.chars().count());
-    let boundary = next_line_boundary_char_index(text.chars().rev(), num_chars - ccursor.index);
-    CCursor {
-        index: num_chars - boundary,
         prefer_next_row: true,
     }
 }
@@ -643,6 +621,30 @@ mod test {
         // With the pointer still inside the anchor word, the selection stays the anchor word:
         let range = extend_granular_select(SelectGranularity::Word, anchor, text, CCursor::new(7));
         assert_eq!(range.slice_str(text), "beta");
+    }
+
+    #[test]
+    fn test_select_line_at_empty_and_short_lines() {
+        for (text, cursor, start, end) in [
+            ("first\n\nthird", 6, 6, 7),
+            ("\nnext", 0, 0, 1),
+            ("a\n\n\nb", 3, 3, 4),
+            ("a\r\rb", 2, 2, 3),
+            ("a\r\n\r\nb", 3, 3, 5),
+            ("a\r\n\r\nb", 4, 3, 5),
+            ("a\n", 2, 2, 2),
+            ("", 0, 0, 0),
+            ("a\nb", 0, 0, 1),
+            ("a\nb", 3, 2, 3),
+            ("a\n👍\nb", 3, 2, 3),
+        ] {
+            let range = select_line_at(text, CCursor::new(cursor));
+            assert_eq!(
+                range.as_sorted_char_range(),
+                CharIndex(start)..CharIndex(end),
+                "text={text:?}, cursor={cursor}"
+            );
+        }
     }
 
     #[test]
