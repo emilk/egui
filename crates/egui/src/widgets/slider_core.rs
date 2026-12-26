@@ -267,7 +267,14 @@ impl SliderCore<'_> {
             let start = *self.range.start();
             value = start + ((value - start) / step).round() * step;
         }
-        self.drag_value.format.round(value)
+        value = self.drag_value.format.round(value);
+
+        // Rounding to the step grid can land past an end of the range when the
+        // range is not a multiple of the step, so clamp again afterwards.
+        if self.clamping != SliderClamping::Never {
+            value = clamp_value_to_range(value, self.range.clone());
+        }
+        value
     }
 
     /// Where the handles may travel this frame, and what a position there means.
@@ -737,8 +744,8 @@ fn logarithmic_zero_cutoff(min: f64, max: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{SliderGeometry, SliderSpec};
-    use crate::widgets::slider::SliderOrientation;
+    use super::{SliderCore, SliderGeometry, SliderSpec};
+    use crate::widgets::slider::{SliderClamping, SliderOrientation};
     use crate::{Rect, pos2};
 
     fn geometry(orientation: SliderOrientation) -> SliderGeometry {
@@ -768,6 +775,30 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn step_rounding_stays_in_range() {
+        // The range is not a multiple of the step, so rounding 7 to the step
+        // grid would land on 8, past the end of the range.
+        let mut core = SliderCore::new(0.0..=7.0);
+        core.step = Some(4.0);
+        assert_eq!(core.rounded(7.0), 7.0);
+        assert_eq!(core.rounded(6.0), 7.0);
+        assert_eq!(core.rounded(5.0), 4.0);
+        assert_eq!(core.rounded(0.0), 0.0);
+
+        // Same for a range that runs high-to-low.
+        let mut core = SliderCore::new(7.0..=0.0);
+        core.step = Some(4.0);
+        assert_eq!(core.rounded(0.0), 0.0);
+        assert_eq!(core.rounded(7.0), 7.0);
+
+        // Without clamping, the step grid wins over the range.
+        let mut core = SliderCore::new(0.0..=7.0);
+        core.step = Some(4.0);
+        core.clamping = SliderClamping::Never;
+        assert_eq!(core.rounded(7.0), 8.0);
     }
 
     #[test]
