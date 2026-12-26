@@ -59,8 +59,11 @@ egui = { workspace = true, features = ["default_fonts", "monochrome_emoji_fonts"
 egui_extras = { workspace = true, features = ["image", "svg"] }
 egui_kittest = { workspace = true, features = ["wgpu", "snapshot"] }
 image = { workspace = true, features = ["png"] }
-mimalloc.workspace = true # for benchmarks
 rand.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+mimalloc.workspace = true # for benchmarks
+rand = { workspace = true, features = ["thread_rng"] }
 
 [[bench]]
 name = "benchmark"

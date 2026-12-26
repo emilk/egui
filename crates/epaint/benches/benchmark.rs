@@ -7,6 +7,7 @@ use epaint::{
 
 use core::hint::black_box;
 
+#[cfg(not(target_arch = "wasm32"))]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc; // Much faster allocator
 
