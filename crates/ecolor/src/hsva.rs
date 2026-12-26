@@ -42,7 +42,7 @@ impl Hsva {
     #[inline]
     pub fn from_rgba_premultiplied(r: f32, g: f32, b: f32, a: f32) -> Self {
         if a <= 0.0 {
-            if r == 0.0 && b == 0.0 && a == 0.0 {
+            if r == 0.0 && g == 0.0 && b == 0.0 && a == 0.0 {
                 Self::default()
             } else {
                 Self::from_additive_rgb([r, g, b])
@@ -240,5 +240,13 @@ fn test_hsv_roundtrip() {
                 assert_eq!(srgba, Color32::from(hsva));
             }
         }
+    }
+}
+
+#[test]
+fn test_additive_roundtrip() {
+    for [r, g, b] in [[0, 0, 0], [255, 0, 0], [0, 255, 0], [0, 0, 255], [0, 1, 0]] {
+        let color = Color32::from_rgb_additive(r, g, b);
+        assert_eq!(color, Color32::from(Hsva::from(color)));
     }
 }
