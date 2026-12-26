@@ -137,7 +137,13 @@ impl PanelSide {
         }
     }
 
-    /// Mutable component of `margin` on the panel's resizable edge, where the separator line goes.
+    /// The component of `margin` on the panel's _resizable_ edge,
+    /// i.e. the edge facing the rest of the ui, where the separator line goes.
+    fn resize_margin(self, mut margin: Margin) -> i8 {
+        *self.resize_margin_mut(&mut margin)
+    }
+
+    /// Mutable version of [`Self::resize_margin`].
     fn resize_margin_mut(self, margin: &mut Margin) -> &mut i8 {
         match self {
             Self::Left => &mut margin.right,
@@ -349,9 +355,9 @@ impl Panel {
     /// Turning this off removes that reserved room too, so the panel gets no permanent gap along
     /// that edge.
     ///
-    /// A `resizable` panel still shows a line while hovered or dragged, regardless of this setting.
-    /// With this setting off there is no room reserved for it, so that transient line is painted
-    /// just inside the panel boundary, overlapping the outer margin or frame.
+    /// Hovering or dragging a resizable panel's edge can highlight it even with this setting off.
+    /// If the frame has a visible outline, the line is limited to the space between the outline
+    /// and the panel edge. With no space left, the resize cursor and dragging still work.
     ///
     /// Default: `true`.
     #[inline]
@@ -915,25 +921,25 @@ impl Panel {
             .store(parent_ui, id);
         }
 
-        // The highlight follows the pointer all the way down to zero size, where
-        // `collapsed_resize_handle` picks it straight up again — so the user never
-        // loses sight of the edge they are dragging. The dim idle separator does
-        // get hidden once the panel is mostly slid off, since there it would just
-        // be a stray dash hovering near the parent edge.
+        // Hide the idle separator once the panel is mostly slid off, so it doesn't leave
+        // a stray dash near the parent edge. Keep tracking the resize handle until
+        // `collapsed_resize_handle` takes over at zero size.
         let idle_stroke = if show_separator_line && 0.01 < self.slide_fraction {
             // TODO(emilk): distinguish resizable from non-resizable
             parent_ui.style().visuals.widgets.noninteractive.bg_stroke // dim
         } else {
             Stroke::NONE
         };
-        let stroke =
+        let mut stroke =
             parent_ui.resize_line_stroke(self.resize_id(parent_ui), resize_state, idle_stroke);
-        if 0.0 < stroke.width {
-            // Nudged inward, to keep the line inside the panel's own (shifted)
-            // rect: `parent_ui`'s painter sits below the panels that come after
-            // this one, so anything drawn past the resizable edge can be covered by them.
-            // TODO(emilk): draw line on top of all panels in this ui when https://github.com/emilk/egui/issues/1516 is done
 
+        // Keep the line inside the panel without covering a visible frame outline.
+        // `resolve_frame` already included any space reserved for the idle separator.
+        if !frame.stroke.is_empty() {
+            let available = f32::from(side.resize_margin(frame.outer_margin));
+            stroke.width = stroke.width.min(available);
+        }
+        if 0.0 < stroke.width {
             let line_pos = side.resize_pos(shifted_outer_rect) + 0.5 * side.sign() * stroke.width;
             let cross_range = shifted_outer_rect.range_along(side.cross_axis());
             if axis == 0 {
