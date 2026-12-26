@@ -1377,7 +1377,7 @@ impl Prepared {
                         });
 
                         // Scrolling towards the end keeps us stuck to the end, and sticks us there once we reach it.
-                        // Smooth scrolling spreads a wheel turn over many frames. If we unstuck on each of them,
+                        // Smooth scrolling spreads a wheel turn over many frames. If each of them unstuck us,
                         // content that grows in one of those frames would leave us behind the end for good.
                         let towards_end = 0.0 < -scroll_delta;
                         let at_end = max_offset[d] <= state.offset[d];
@@ -1428,9 +1428,15 @@ impl Prepared {
         for d in 0..2 {
             // maybe force increase in offset to keep scroll stuck to end position,
             // unless this axis had an explicit scroll adjustment.
-            if stick_to_end[d] && state.scroll_stuck_to_end[d] && !had_explicit_scroll_adjustment[d]
+            // While rubber-banding past the end, let the overscroll spring back before following the end again.
+            let end = content_size[d] - inner_rect.size()[d];
+            let past_the_end = rubber_banding[d] && end < state.offset[d];
+            if stick_to_end[d]
+                && state.scroll_stuck_to_end[d]
+                && !had_explicit_scroll_adjustment[d]
+                && !past_the_end
             {
-                state.offset[d] = content_size[d] - inner_rect.size()[d];
+                state.offset[d] = end;
             }
 
             let show_factor = show_bars_factor[d];
@@ -1703,10 +1709,10 @@ impl Prepared {
         // frame, otherwise animated scroll-to requests never get a chance to pull away from the end.
         state.scroll_stuck_to_end = Vec2b::new(
             !suppress_stuck_recompute[0]
-                && ((state.offset[0] == available_offset[0])
+                && ((available_offset[0] <= state.offset[0])
                     || (stick_to_end[0] && available_offset[0] < 0.0)),
             !suppress_stuck_recompute[1]
-                && ((state.offset[1] == available_offset[1])
+                && ((available_offset[1] <= state.offset[1])
                     || (stick_to_end[1] && available_offset[1] < 0.0)),
         );
 

@@ -703,54 +703,135 @@ fn animated_scroll_beats_sticky_bottom() {
 }
 
 /// A `stick_to_bottom` area that grows on every frame, like a chat reply that streams in, sticks to the bottom
-/// again when the user scrolls up and then back down with the mouse wheel.
+/// again when the user scrolls up and then back down, with a mouse wheel or a trackpad.
+///
+/// Smooth scrolling spreads each wheel turn over many frames, so the scroll keeps moving after the last wheel event.
+/// The content grows during those frames too.
 #[test]
-fn stick_to_bottom_sticks_again_after_wheel_scrolling_back_down() {
-    let mut harness = Harness::builder()
-        .with_size((200.0, 200.0))
-        .with_step_dt(1.0 / 60.0)
-        .build_ui_state(
-            |ui, state: &mut (usize, f32, f32)| {
-                state.0 += 1;
-                let output = ScrollArea::vertical()
-                    .auto_shrink(false)
-                    .stick_to_bottom(true)
-                    .show(ui, |ui| {
-                        for row in 0..state.0 {
-                            ui.label(format!("Row {row}"));
-                        }
-                    });
-                state.1 = output.state.clamped_offset().y;
-                state.2 = (output.content_size.y - output.inner_rect.height()).max(0.0);
-            },
-            (20, 0.0, 0.0),
-        );
-    harness.run_steps(2);
-    harness.hover_at(Pos2::new(100.0, 100.0));
+fn stick_to_bottom_sticks_again_after_scrolling_back_down() {
+    // A trackpad ends each gesture with `TouchPhase::End`, and does not smooth its deltas, so it needs to go further.
+    for (source, down) in [
+        (egui::MouseWheelSource::Wheel, -400.0),
+        (egui::MouseWheelSource::Trackpad, -1000.0),
+    ] {
+        let mut harness = Harness::builder()
+            .with_size((200.0, 200.0))
+            .with_step_dt(1.0 / 60.0)
+            .build_ui_state(
+                |ui, state: &mut (usize, f32, f32)| {
+                    state.0 += 1;
+                    let output = ScrollArea::vertical()
+                        .auto_shrink(false)
+                        .stick_to_bottom(true)
+                        .show(ui, |ui| {
+                            for row in 0..state.0 {
+                                ui.label(format!("Row {row}"));
+                            }
+                        });
+                    state.1 = output.state.clamped_offset().y;
+                    state.2 = (output.content_size.y - output.inner_rect.height()).max(0.0);
+                },
+                (20, 0.0, 0.0),
+            );
+        harness.run_steps(2);
+        harness.hover_at(Pos2::new(100.0, 100.0));
 
-    let wheel = |harness: &mut Harness<'_, (usize, f32, f32)>, dy: f32, frames: usize| {
-        for _ in 0..frames {
+        let scroll = |harness: &mut Harness<'_, (usize, f32, f32)>, dy: f32, frames: usize| {
+            for _ in 0..frames {
+                harness.event(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, dy),
+                    modifiers: Default::default(),
+                    phase: egui::TouchPhase::Move,
+                    source,
+                });
+                harness.step();
+            }
+            if source == egui::MouseWheelSource::Trackpad {
+                harness.event(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::Vec2::ZERO,
+                    modifiers: Default::default(),
+                    phase: egui::TouchPhase::End,
+                    source,
+                });
+            }
+        };
+        scroll(&mut harness, 40.0, 5);
+        harness.run_steps(60);
+        let (_, offset, max) = *harness.state();
+        assert!(
+            offset + 1.0 < max,
+            "{source:?}: scrolling up should leave the bottom, also while the content grows"
+        );
+
+        scroll(&mut harness, down, 5);
+        harness.run_steps(60);
+        let (_, offset, max) = *harness.state();
+        assert!(
+            (max - offset).abs() <= 1.0,
+            "{source:?}: the scroll area should follow the bottom again, but it is {} points above it",
+            max - offset
+        );
+    }
+}
+
+/// A trackpad scroll past the bottom of a `stick_to_bottom` area rubber-bands and springs back, as it does without
+/// `stick_to_bottom`.
+#[test]
+fn stick_to_bottom_rubber_bands_past_the_bottom() {
+    let overscroll = |stick: bool| {
+        let mut harness = Harness::builder()
+            .with_size((200.0, 200.0))
+            .with_step_dt(1.0 / 60.0)
+            .build_ui_state(
+                move |ui, state: &mut f32| {
+                    let output = ScrollArea::vertical()
+                        .auto_shrink(false)
+                        .stick_to_bottom(stick)
+                        .show(ui, |ui| {
+                            for row in 0..50 {
+                                ui.label(format!("Row {row}"));
+                            }
+                        });
+                    let max = (output.content_size.y - output.inner_rect.height()).max(0.0);
+                    *state = state.max(output.state.unclamped_offset().y - max);
+                },
+                0.0,
+            );
+        harness.run_steps(2);
+        harness.hover_at(Pos2::new(100.0, 100.0));
+        // Scroll to the bottom, then past it.
+        harness.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -10_000.0),
+            modifiers: Default::default(),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+        });
+        harness.run_steps(60);
+        *harness.state_mut() = 0.0;
+        for _ in 0..6 {
             harness.event(egui::Event::MouseWheel {
                 unit: egui::MouseWheelUnit::Point,
-                delta: egui::vec2(0.0, dy),
+                delta: egui::vec2(0.0, -30.0),
                 modifiers: Default::default(),
                 phase: egui::TouchPhase::Move,
-                source: egui::MouseWheelSource::Wheel,
+                source: egui::MouseWheelSource::Trackpad,
             });
             harness.step();
         }
+        *harness.state()
     };
-    wheel(&mut harness, 40.0, 5);
-    let (_, offset, max) = *harness.state();
-    assert!(offset + 1.0 < max, "scrolling up should leave the bottom");
-
-    wheel(&mut harness, -400.0, 5);
-    harness.run_steps(60);
-    let (_, offset, max) = *harness.state();
+    let without_stick = overscroll(false);
     assert!(
-        (max - offset).abs() <= 1.0,
-        "the scroll area should follow the bottom again, but it is {} points above it",
-        max - offset
+        10.0 < without_stick,
+        "the test needs a rubber band, and got {without_stick}"
+    );
+    assert_eq!(
+        overscroll(true),
+        without_stick,
+        "stick_to_bottom should not change the rubber band"
     );
 }
 
