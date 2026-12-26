@@ -146,6 +146,41 @@ fn automatic_columns_measure_clipped_content() {
 }
 
 #[test]
+fn clipped_auto_column_waits_for_the_first_row() {
+    for resizable in [false, true] {
+        let width_after_loading = |empty_frames| {
+            let ctx = Context::default();
+            let mut width = 0.0;
+            for frame in 0..empty_frames + 3 {
+                ctx.run_ui(Default::default(), |ui| {
+                    TableBuilder::new(ui)
+                        .column(Column::auto().clip(true).resizable(resizable))
+                        .column(Column::remainder())
+                        .body(|body| {
+                            width = body.widths()[0];
+                            let rows = usize::from(frame >= empty_frames);
+                            body.rows(18.0, rows, |mut row| {
+                                row.col(|ui| {
+                                    ui.label("Hello world");
+                                });
+                                row.col(|_| {});
+                            });
+                        });
+                })
+                .drop_without_applying_deltas();
+                if frame == empty_frames {
+                    assert!(ctx.has_requested_repaint(), "show the measured widths");
+                }
+            }
+            width
+        };
+        let expected = width_after_loading(0);
+        assert!(expected > 0.0);
+        assert_eq!(width_after_loading(2), expected, "resizable={resizable}");
+    }
+}
+
+#[test]
 fn strip_sizing_respects_clipping_in_both_directions() {
     for clip in [false, true] {
         for horizontal in [false, true] {
