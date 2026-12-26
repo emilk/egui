@@ -702,6 +702,58 @@ fn animated_scroll_beats_sticky_bottom() {
     );
 }
 
+/// A `stick_to_bottom` area that grows on every frame, like a chat reply that streams in, sticks to the bottom
+/// again when the user scrolls up and then back down with the mouse wheel.
+#[test]
+fn stick_to_bottom_sticks_again_after_wheel_scrolling_back_down() {
+    let mut harness = Harness::builder()
+        .with_size((200.0, 200.0))
+        .with_step_dt(1.0 / 60.0)
+        .build_ui_state(
+            |ui, state: &mut (usize, f32, f32)| {
+                state.0 += 1;
+                let output = ScrollArea::vertical()
+                    .auto_shrink(false)
+                    .stick_to_bottom(true)
+                    .show(ui, |ui| {
+                        for row in 0..state.0 {
+                            ui.label(format!("Row {row}"));
+                        }
+                    });
+                state.1 = output.state.clamped_offset().y;
+                state.2 = (output.content_size.y - output.inner_rect.height()).max(0.0);
+            },
+            (20, 0.0, 0.0),
+        );
+    harness.run_steps(2);
+    harness.hover_at(Pos2::new(100.0, 100.0));
+
+    let wheel = |harness: &mut Harness<'_, (usize, f32, f32)>, dy: f32, frames: usize| {
+        for _ in 0..frames {
+            harness.event(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, dy),
+                modifiers: Default::default(),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+            });
+            harness.step();
+        }
+    };
+    wheel(&mut harness, 40.0, 5);
+    let (_, offset, max) = *harness.state();
+    assert!(offset + 1.0 < max, "scrolling up should leave the bottom");
+
+    wheel(&mut harness, -400.0, 5);
+    harness.run_steps(60);
+    let (_, offset, max) = *harness.state();
+    assert!(
+        (max - offset).abs() <= 1.0,
+        "the scroll area should follow the bottom again, but it is {} points above it",
+        max - offset
+    );
+}
+
 /// Tests that tooltips are shown correctly for buttons that are only shown on hover.
 ///
 /// Basically, this tests that a tooltip overlapping the mouse cursor does not interfere with a
