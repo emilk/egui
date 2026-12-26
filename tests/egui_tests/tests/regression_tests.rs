@@ -702,6 +702,246 @@ fn animated_scroll_beats_sticky_bottom() {
     );
 }
 
+/// A `stick_to_bottom` area that grows on every frame, like a chat reply that streams in, sticks
+/// to the bottom again when the user scrolls up and then back down, with a mouse wheel or a
+/// trackpad.
+///
+/// Smooth scrolling spreads each wheel turn over many frames, so the scroll keeps moving after the
+/// last wheel event. The content grows during those frames too.
+#[test]
+fn stick_to_bottom_sticks_again_after_scrolling_back_down() {
+    // A trackpad ends each gesture with `TouchPhase::End`, and does not smooth its deltas, so it
+    // needs to go further.
+    for (source, down) in [
+        (egui::MouseWheelSource::Wheel, -400.0),
+        (egui::MouseWheelSource::Trackpad, -1000.0),
+    ] {
+        let mut harness = Harness::builder()
+            .with_size((200.0, 200.0))
+            .with_step_dt(1.0 / 60.0)
+            .build_ui_state(
+                |ui, state: &mut (usize, f32, f32)| {
+                    state.0 += 1;
+                    let output = ScrollArea::vertical()
+                        .auto_shrink(false)
+                        .stick_to_bottom(true)
+                        .show(ui, |ui| {
+                            for row in 0..state.0 {
+                                ui.label(format!("Row {row}"));
+                            }
+                        });
+                    state.1 = output.state.clamped_offset().y;
+                    state.2 = (output.content_size.y - output.inner_rect.height()).max(0.0);
+                },
+                (20, 0.0, 0.0),
+            );
+        harness.run_steps(2);
+        harness.hover_at(Pos2::new(100.0, 100.0));
+
+        let scroll = |harness: &mut Harness<'_, (usize, f32, f32)>, dy: f32, frames: usize| {
+            for _ in 0..frames {
+                harness.event(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, dy),
+                    modifiers: Default::default(),
+                    phase: egui::TouchPhase::Move,
+                    source,
+                });
+                harness.step();
+            }
+            if source == egui::MouseWheelSource::Trackpad {
+                harness.event(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::Vec2::ZERO,
+                    modifiers: Default::default(),
+                    phase: egui::TouchPhase::End,
+                    source,
+                });
+            }
+        };
+        scroll(&mut harness, 40.0, 5);
+        harness.run_steps(60);
+        let (_, offset, max) = *harness.state();
+        assert!(
+            offset + 1.0 < max,
+            "{source:?}: scrolling up should leave the bottom, also while the content grows"
+        );
+
+        scroll(&mut harness, down, 5);
+        harness.run_steps(60);
+        let (_, offset, max) = *harness.state();
+        assert!(
+            (max - offset).abs() <= 1.0,
+            "{source:?}: the area should follow the bottom again, but it is {} points above it",
+            max - offset
+        );
+    }
+}
+
+/// A trackpad scroll past the bottom of a `stick_to_bottom` area rubber-bands and springs back, as
+/// it does without `stick_to_bottom`.
+#[test]
+fn stick_to_bottom_rubber_bands_past_the_bottom() {
+    let overscroll = |stick: bool| {
+        let mut harness = Harness::builder()
+            .with_size((200.0, 200.0))
+            .with_step_dt(1.0 / 60.0)
+            .build_ui_state(
+                move |ui, state: &mut f32| {
+                    let output = ScrollArea::vertical()
+                        .auto_shrink(false)
+                        .stick_to_bottom(stick)
+                        .show(ui, |ui| {
+                            for row in 0..50 {
+                                ui.label(format!("Row {row}"));
+                            }
+                        });
+                    let max = (output.content_size.y - output.inner_rect.height()).max(0.0);
+                    *state = state.max(output.state.unclamped_offset().y - max);
+                },
+                0.0,
+            );
+        harness.run_steps(2);
+        harness.hover_at(Pos2::new(100.0, 100.0));
+        // Scroll to the bottom, then past it.
+        harness.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -10_000.0),
+            modifiers: Default::default(),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+        });
+        harness.run_steps(60);
+        *harness.state_mut() = 0.0;
+        for _ in 0..6 {
+            harness.event(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -30.0),
+                modifiers: Default::default(),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Trackpad,
+            });
+            harness.step();
+        }
+        *harness.state()
+    };
+    let without_stick = overscroll(false);
+    assert!(
+        10.0 < without_stick,
+        "the test needs a rubber band, and got {without_stick}"
+    );
+    assert_eq!(
+        overscroll(true),
+        without_stick,
+        "stick_to_bottom should not change the rubber band"
+    );
+}
+
+/// A touch fling past the bottom of a `stick_to_bottom` area bounces as it does without
+/// `stick_to_bottom`, also when it goes further past the end than the area is high, and when the
+/// app writes the offset back on each frame.
+#[test]
+fn stick_to_bottom_keeps_the_bounce_of_a_fling() {
+    let overscrolls = |stick: bool, write_back: bool| {
+        let mut harness = Harness::builder()
+            .with_size((200.0, 60.0))
+            .with_step_dt(1.0 / 60.0)
+            .build_ui_state(
+                move |ui, state: &mut (usize, f32, f32, f32)| {
+                    // Selectable labels would steal the drag from the scroll area.
+                    ui.style_mut().interaction.selectable_labels = false;
+                    state.0 += 1;
+                    let mut scroll_area = ScrollArea::vertical()
+                        .auto_shrink(false)
+                        .stick_to_bottom(stick)
+                        .scroll_source(egui::scroll_area::ScrollSource::ALL);
+                    if state.0 == 3 {
+                        // Start at the end, so that the fling goes past it.
+                        scroll_area = scroll_area.vertical_scroll_offset(state.1);
+                    } else if write_back && 3 < state.0 {
+                        scroll_area = scroll_area.vertical_scroll_offset(state.3);
+                    }
+                    let output = scroll_area.show(ui, |ui| {
+                        for row in 0..80 {
+                            ui.label(format!("Row {row}"));
+                        }
+                    });
+                    state.1 = (output.content_size.y - output.inner_rect.height()).max(0.0);
+                    state.2 = output.state.unclamped_offset().y - state.1;
+                    state.3 = output.state.unclamped_offset().y;
+                },
+                (0, 0.0, 0.0, 0.0),
+            );
+        harness.run_steps(4);
+        // Fling upwards, towards the end.
+        let mut pos = Pos2::new(100.0, 55.0);
+        harness.drag_at(pos);
+        harness.step();
+        for _ in 0..3 {
+            pos.y -= 45.0;
+            harness.hover_at(pos);
+            harness.step();
+        }
+        harness.drop_at(pos);
+        (0..60)
+            .map(|_| {
+                harness.step();
+                harness.state().2
+            })
+            .collect::<Vec<f32>>()
+    };
+    let without_stick = overscrolls(false, false);
+    let largest = without_stick.iter().copied().fold(0.0, f32::max);
+    assert!(
+        60.0 < largest,
+        "the test needs a bounce higher than the area, and got {largest}"
+    );
+    for write_back in [false, true] {
+        assert_eq!(
+            overscrolls(true, write_back),
+            without_stick,
+            "stick_to_bottom should not change the bounce (write back: {write_back})"
+        );
+    }
+}
+
+/// An offset that the app sets past the end of a `stick_to_bottom` area snaps to the end, as it
+/// did before the area kept its rubber band.
+#[test]
+fn stick_to_bottom_snaps_an_offset_set_past_the_end() {
+    let mut harness = Harness::builder()
+        .with_size((200.0, 200.0))
+        .with_step_dt(1.0 / 60.0)
+        .build_ui_state(
+            |ui, state: &mut (usize, bool, f32)| {
+                state.0 += 1;
+                let mut scroll_area = ScrollArea::vertical()
+                    .auto_shrink(false)
+                    .stick_to_bottom(true);
+                if core::mem::take(&mut state.1) {
+                    scroll_area = scroll_area.vertical_scroll_offset(1e6);
+                }
+                let output = scroll_area.show(ui, |ui| {
+                    for row in 0..state.0 {
+                        ui.label(format!("Row {row}"));
+                    }
+                });
+                let max = (output.content_size.y - output.inner_rect.height()).max(0.0);
+                state.2 = output.state.unclamped_offset().y - max;
+            },
+            (20, false, 0.0),
+        );
+    harness.run_steps(2);
+    harness.state_mut().1 = true;
+    harness.step();
+    harness.step();
+    let overscroll = harness.state().2;
+    assert!(
+        overscroll.abs() <= 1.0,
+        "the area should be at the end, but it is {overscroll} points past it"
+    );
+}
+
 /// Tests that tooltips are shown correctly for buttons that are only shown on hover.
 ///
 /// Basically, this tests that a tooltip overlapping the mouse cursor does not interfere with a

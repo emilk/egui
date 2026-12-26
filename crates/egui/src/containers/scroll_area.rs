@@ -780,6 +780,10 @@ struct Prepared {
     /// (rubber-banding), and so should not be clamped.
     rubber_banding: Vec2b,
 
+    /// Along which axes the app moved the offset this frame, with
+    /// [`ScrollArea::horizontal_scroll_offset`] or [`ScrollArea::vertical_scroll_offset`].
+    offset_set_by_app: Vec2b,
+
     /// Is there an enclosing [`ScrollArea`]?
     has_scrolling_ancestor: bool,
 
@@ -819,6 +823,11 @@ impl ScrollArea {
         );
         let mut state = State::load(&ctx, id).unwrap_or_default();
 
+        // An app that writes back the offset it read last frame does not move it.
+        let offset_set_by_app = Vec2b::new(
+            offset_x.is_some_and(|x| x != state.offset.x),
+            offset_y.is_some_and(|y| y != state.offset.y),
+        );
         state.offset.x = offset_x.unwrap_or(state.offset.x);
         state.offset.y = offset_y.unwrap_or(state.offset.y);
 
@@ -1052,6 +1061,7 @@ impl ScrollArea {
             background_drag_response,
             animated,
             rubber_banding,
+            offset_set_by_app,
             has_scrolling_ancestor,
             axis_physics,
         }
@@ -1182,6 +1192,7 @@ impl Prepared {
             background_drag_response,
             animated,
             mut rubber_banding,
+            offset_set_by_app,
             has_scrolling_ancestor,
             axis_physics,
         } = self;
@@ -1349,6 +1360,7 @@ impl Prepared {
                         ..axis_physics[d]
                     };
 
+                    let was_stuck_to_end = state.scroll_stuck_to_end[d];
                     let consumed = physics.wheel(
                         &mut state.offset[d],
                         &mut state.vel[d],
@@ -1375,7 +1387,13 @@ impl Prepared {
                             }
                         });
 
-                        state.scroll_stuck_to_end[d] = false;
+                        // Scrolling towards the end keeps us stuck to the end, and sticks us there
+                        // once we reach it. Smooth scrolling spreads a wheel turn over many frames.
+                        // If each of them unstuck us, content that grows in one of those frames
+                        // would leave us behind the end for good.
+                        let towards_end = 0.0 < -scroll_delta;
+                        let at_end = max_offset[d] <= state.offset[d];
+                        state.scroll_stuck_to_end[d] = towards_end && (was_stuck_to_end || at_end);
                         state.offset_target[d] = None;
                     }
                 }
@@ -1422,9 +1440,16 @@ impl Prepared {
         for d in 0..2 {
             // maybe force increase in offset to keep scroll stuck to end position,
             // unless this axis had an explicit scroll adjustment.
-            if stick_to_end[d] && state.scroll_stuck_to_end[d] && !had_explicit_scroll_adjustment[d]
+            // While rubber-banding past the end, let the overscroll spring back before following
+            // the end again. An offset that the app moved past the end still snaps to the end.
+            let end = content_size[d] - inner_rect.size()[d];
+            let past_the_end = rubber_banding[d] && end < state.offset[d] && !offset_set_by_app[d];
+            if stick_to_end[d]
+                && state.scroll_stuck_to_end[d]
+                && !had_explicit_scroll_adjustment[d]
+                && !past_the_end
             {
-                state.offset[d] = content_size[d] - inner_rect.size()[d];
+                state.offset[d] = end;
             }
 
             let show_factor = show_bars_factor[d];
@@ -1697,10 +1722,10 @@ impl Prepared {
         // frame, otherwise animated scroll-to requests never get a chance to pull away from the end.
         state.scroll_stuck_to_end = Vec2b::new(
             !suppress_stuck_recompute[0]
-                && ((state.offset[0] == available_offset[0])
+                && ((available_offset[0] <= state.offset[0])
                     || (stick_to_end[0] && available_offset[0] < 0.0)),
             !suppress_stuck_recompute[1]
-                && ((state.offset[1] == available_offset[1])
+                && ((available_offset[1] <= state.offset[1])
                     || (stick_to_end[1] && available_offset[1] < 0.0)),
         );
 
