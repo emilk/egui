@@ -183,8 +183,8 @@ pub struct EpiIntegration {
     is_first_frame: bool,
     pub egui_ctx: egui::Context,
 
-    /// Input that we have received, but not yet given to egui,
-    /// because we haven't run any pass since (see [`Self::update_logic_only`]).
+    /// Input that the root viewport has received, but not yet given to egui,
+    /// because we haven't run any pass for it since (see [`Self::update_logic_only`]).
     pending_raw_input: egui::RawInput,
 
     pending_full_output: egui::FullOutput,
@@ -423,8 +423,7 @@ impl EpiIntegration {
         app: &mut dyn epi::App,
         new_input: egui::RawInput,
     ) -> egui::RawInput {
-        let mut raw_input = core::mem::take(&mut self.pending_raw_input);
-        raw_input.append(new_input); // The new input wins where they overlap
+        let mut raw_input = prepend_pending_root_input(&mut self.pending_raw_input, new_input);
 
         raw_input.time = Some(self.beginning.elapsed().as_secs_f64());
 
@@ -511,6 +510,23 @@ impl EpiIntegration {
     }
 }
 
+/// Prepend the input saved by [`EpiIntegration::update_logic_only`] to the new input.
+///
+/// The saved input belongs to the root viewport. Any other viewport gets only its own input,
+/// and the saved input is kept for the next time the root viewport runs.
+fn prepend_pending_root_input(
+    pending_root_input: &mut egui::RawInput,
+    new_input: egui::RawInput,
+) -> egui::RawInput {
+    if new_input.viewport_id == ViewportId::ROOT {
+        let mut raw_input = core::mem::take(pending_root_input);
+        raw_input.append(new_input); // The new input wins where they overlap
+        raw_input
+    } else {
+        new_input
+    }
+}
+
 fn load_default_egui_icon() -> egui::IconData {
     profiling::function_scope!();
     #[expect(clippy::unwrap_used)]
@@ -541,4 +557,48 @@ pub fn load_egui_memory(_storage: Option<&dyn epi::Storage>) -> Option<egui::Mem
     }
     #[cfg(not(feature = "persistence"))]
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn input(viewport_id: ViewportId, events: &[egui::Event]) -> egui::RawInput {
+        egui::RawInput {
+            viewport_id,
+            events: events.to_vec(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn pending_root_input_is_not_given_to_other_viewports() {
+        let child_id = ViewportId::from_hash_of("child");
+        let root_events = [
+            egui::Event::Text("b".to_owned()),
+            egui::Event::WindowFocused(false),
+        ];
+        let child_events = [egui::Event::WindowFocused(true)];
+        let new_root_events = [egui::Event::WindowFocused(true)];
+
+        let mut pending = input(ViewportId::ROOT, &root_events);
+
+        let child_input = prepend_pending_root_input(&mut pending, input(child_id, &child_events));
+        assert_eq!(child_input.viewport_id, child_id);
+        assert_eq!(child_input.events, child_events);
+
+        let root_input =
+            prepend_pending_root_input(&mut pending, input(ViewportId::ROOT, &new_root_events));
+        assert_eq!(root_input.viewport_id, ViewportId::ROOT);
+        assert_eq!(
+            root_input.events,
+            [root_events.as_slice(), new_root_events.as_slice()].concat(),
+            "the root viewport should get its saved input first, then the new input"
+        );
+
+        assert!(
+            pending.events.is_empty(),
+            "the saved input should be given to egui only once"
+        );
+    }
 }
