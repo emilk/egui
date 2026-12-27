@@ -887,6 +887,7 @@ impl Table<'_> {
             animated,
         } = scroll_options;
 
+        let right_to_left = ui.layout().prefer_right_to_left();
         let cursor_position = ui.cursor().min;
 
         let mut scroll_area = ScrollArea::new([false, vscroll])
@@ -964,13 +965,23 @@ impl Table<'_> {
         let visible_body = scroll_area_out.inner_rect;
         let body_bottom = visible_body.top() - scroll_area_out.state.clamped_offset().y
             + scroll_area_out.content_size.y;
+        let table_left = if right_to_left {
+            ui.max_rect().right() - table_width
+        } else {
+            cursor_position.x
+        };
         let table_rect = Rect::from_x_y_ranges(
-            cursor_position.x..=cursor_position.x + table_width,
+            table_left..=table_left + table_width,
             table_top..=body_bottom.at_most(visible_body.bottom()),
         ) - outside;
         paint_table_outline(ui, table_rect);
 
-        let mut x = cursor_position.x;
+        // Accumulates the position of the boundary after each column:
+        let mut x = if right_to_left {
+            table_left + table_width
+        } else {
+            table_left
+        };
         for (i, column_width) in state.column_widths.iter_mut().enumerate() {
             let column = &columns[i];
             let column_is_resizable = column.resizable == Some(true);
@@ -1005,7 +1016,11 @@ impl Table<'_> {
             }
             *column_width = width_range.clamp(*column_width);
 
-            x += column.separator_left.width() + *column_width + margin_x;
+            if right_to_left {
+                x -= column.separator_left.width() + *column_width + margin_x;
+            } else {
+                x += column.separator_left.width() + *column_width + margin_x;
+            }
 
             if column.is_auto() && (is_sizing_pass || !column_is_resizable) {
                 *column_width = width_range.clamp(max_used_widths[i]);
@@ -1013,7 +1028,13 @@ impl Table<'_> {
                 let resize_id = column_resize_id(state_id, i);
 
                 let line_x = if let Some(next) = columns.get(i + 1) {
-                    x + 0.5 * next.separator_left.width()
+                    if right_to_left {
+                        x - 0.5 * next.separator_left.width()
+                    } else {
+                        x + 0.5 * next.separator_left.width()
+                    }
+                } else if right_to_left {
+                    table_rect.left()
                 } else {
                     table_rect.right()
                 };
@@ -1031,7 +1052,11 @@ impl Table<'_> {
                 } else if resize_response.dragged()
                     && let Some(pointer) = ui.ctx().pointer_latest_pos()
                 {
-                    let mut new_width = *column_width + pointer.x - line_x;
+                    let mut new_width = if right_to_left {
+                        *column_width + line_x - pointer.x
+                    } else {
+                        *column_width + pointer.x - line_x
+                    };
                     if !column.clip {
                         // Unless we clip we don't want to shrink below the
                         // size that was actually used.
@@ -1045,7 +1070,11 @@ impl Table<'_> {
                     }
                     new_width = width_range.clamp(new_width);
 
-                    let line_x = line_x - *column_width + new_width;
+                    let line_x = if right_to_left {
+                        line_x + *column_width - new_width
+                    } else {
+                        line_x - *column_width + new_width
+                    };
                     (p0.x, p1.x) = (line_x, line_x);
 
                     *column_width = new_width;

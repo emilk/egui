@@ -42,6 +42,15 @@ pub const NOTO_EMOJI_REGULAR: &[u8] = include_bytes!("../fonts/NotoEmoji-Regular
 /// See [Ubuntu design](https://design.ubuntu.com/font) for more information.
 pub const UBUNTU_LIGHT: &[u8] = include_bytes!("../fonts/Ubuntu-Light.ttf");
 
+/// A variable sans-serif typeface that covers the Arabic script (Arabic, Persian, Urdu, ...).
+///
+/// Used as the default fallback for Arabic text, so that Arabic renders correctly
+/// on every platform, including the web where no system fonts are available.
+///
+/// See [Noto Sans Arabic](https://fonts.google.com/noto/specimen/Noto+Sans+Arabic) for more information.
+/// Licensed under the SIL Open Font License, see `fonts/NotoSansArabic-OFL.txt`.
+pub const NOTO_SANS_ARABIC: &[u8] = include_bytes!("../fonts/NotoSansArabic-Variable.ttf");
+
 /// Requires the `monochrome_emoji_fonts` feature.
 ///
 /// An experimental typeface that uses standardized

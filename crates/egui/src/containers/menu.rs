@@ -242,6 +242,7 @@ impl MenuState {
         if !active || (!focus_first && !direction.is_cardinal()) {
             return;
         }
+        let right_to_left = ui.layout().prefer_right_to_left();
         let is_submenu = anchor_widget.is_some_and(|id| SubMenu::id_from_widget_id(id) == menu_id);
         let focused = ui.memory(|mem| mem.focused());
         let entries: Vec<Id> = ui.ctx().viewport(|viewport| {
@@ -271,8 +272,10 @@ impl MenuState {
                     .and_then(|index| entries.get(index))
                     .or_else(|| entries.last())
                     .copied(),
-                FocusDirection::Left => anchor_widget,
-                // SubMenu handles Right on its own button before we get here.
+                // Moving towards the parent menu leaves the submenu:
+                FocusDirection::Left if !right_to_left => anchor_widget,
+                FocusDirection::Right if right_to_left => anchor_widget,
+                // `SubMenu::show` handles the key that enters a submenu on its button.
                 _ => None,
             }
         };
@@ -364,13 +367,16 @@ impl MenuBar {
         // TODO(lucasmerlin): It'd be nice if we had a ui.horizontal_builder or something
         // So we don't need the nested scope here
         ui.horizontal(|ui| {
+            let button_layout = if ui.layout().prefer_right_to_left() {
+                Layout::right_to_left(Align::Center)
+            } else {
+                Layout::left_to_right(Align::Center)
+            };
             ui.scope_builder(
-                UiBuilder::new()
-                    .layout(Layout::left_to_right(Align::Center))
-                    .ui_stack_info(
-                        UiStackInfo::new(UiKind::Menu)
-                            .with_tag_value(MenuConfig::MENU_CONFIG_TAG, config),
-                    ),
+                UiBuilder::new().layout(button_layout).ui_stack_info(
+                    UiStackInfo::new(UiKind::Menu)
+                        .with_tag_value(MenuConfig::MENU_CONFIG_TAG, config),
+                ),
                 |ui| {
                     style.apply(ui.style_mut());
 
@@ -477,13 +483,17 @@ pub struct SubMenuButton<'a> {
 }
 
 impl<'a> SubMenuButton<'a> {
-    /// The submenu arrow triangle shape.
+    /// The submenu arrow triangle shape (pointing right, like in a left-to-right UI).
     pub fn arrow_shape(rect: Rect, color: impl Into<Color32>) -> Shape {
+        Self::arrow_shape_rotated(rect, color, -core::f32::consts::TAU / 4.0)
+    }
+
+    fn arrow_shape_rotated(rect: Rect, color: impl Into<Color32>, rotation: f32) -> Shape {
         let rect = Rect::from_center_size(
             rect.center(),
             vec2(rect.width() * 0.55, rect.height() * 0.35),
         );
-        Shape::rotated_triangle(rect, -core::f32::consts::TAU / 4.0, color)
+        Shape::rotated_triangle(rect, rotation, color)
     }
 
     /// An [`Atom`] painting the [`Self::arrow_shape`].
@@ -498,7 +508,14 @@ impl<'a> SubMenuButton<'a> {
                 sized: SizedAtomKind::Paint {
                     paint: Arc::new(move |ui: &Ui, args: AtomPaintArgs| {
                         let color = color.unwrap_or(args.fallback_text_color);
-                        ui.painter().add(Self::arrow_shape(args.rect, color));
+                        let rotation = if ui.layout().prefer_right_to_left() {
+                            // Submenus open to the left in a right-to-left UI.
+                            core::f32::consts::TAU / 4.0
+                        } else {
+                            -core::f32::consts::TAU / 4.0
+                        };
+                        ui.painter()
+                            .add(Self::arrow_shape_rotated(args.rect, color, rotation));
                     }),
                     size,
                 },
@@ -596,6 +613,7 @@ impl SubMenu {
         // This frame is only used to measure the offset we should set for the popup, so that
         // contents align
         let measurement_frame = Frame::menu(ui.style());
+        let right_to_left = ui.layout().prefer_right_to_left();
 
         let id = Self::id_from_widget_id(button_response.id);
 
@@ -649,12 +667,16 @@ impl SubMenu {
         let clicked_by_pointer = button_response.clicked_by(PointerButton::Primary);
         let clicked_by_keyboard_or_access = clicked && !clicked_by_pointer;
         let focused = button_response.enabled() && button_response.has_focus();
-        let arrow_right =
-            focused && ui.memory(|mem| mem.focus_direction() == FocusDirection::Right);
-        if arrow_right {
+        let enter_direction = if right_to_left {
+            FocusDirection::Left
+        } else {
+            FocusDirection::Right
+        };
+        let arrow_enter = focused && ui.memory(|mem| mem.focus_direction() == enter_direction);
+        if arrow_enter {
             ui.memory_mut(|mem| mem.move_focus(FocusDirection::None));
         }
-        let enter = arrow_right || (focused && clicked_by_keyboard_or_access);
+        let enter = arrow_enter || (focused && clicked_by_keyboard_or_access);
         // Only arrow keys open on focus, so Tab can still move past the submenu.
         let focus_open = focused && parent_arrow_focus == Some(button_response.id);
         let keyboard_open = enter || focus_open || (!was_open && clicked_by_keyboard_or_access);
@@ -704,12 +726,23 @@ impl SubMenu {
         let expand = Vec2::new(0.0, measurement_frame.total_margin().sum().y * 0.5);
         response.interact_rect = response.interact_rect.expand2(expand);
 
+        let (submenu_align, submenu_layout) = if right_to_left {
+            (
+                RectAlign::LEFT_START,
+                Layout::top_down_justified(Align::Max),
+            )
+        } else {
+            (
+                RectAlign::RIGHT_START,
+                Layout::top_down_justified(Align::Min),
+            )
+        };
         let popup_response = Popup::from_response(&response)
             .id(id)
             .kind(PopupKind::Menu)
             .open(is_open)
-            .align(RectAlign::RIGHT_START)
-            .layout(Layout::top_down_justified(Align::Min))
+            .align(submenu_align)
+            .layout(submenu_layout)
             .gap(gap)
             .style(menu_config.style.clone())
             // The close behavior is handled by the menu (see below)

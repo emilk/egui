@@ -20,9 +20,9 @@ use crate::{
 
 use super::{
     ByteRangeExt as _, Galley, Glyph, LayoutJob, LayoutSection, PlacedRow, Row, RowVisuals,
-    TextFormat, VariationCoords,
+    TextDirection, TextFormat, VariationCoords,
     family::FamilyKey,
-    font_face::{FontFace, GlyphInfo, ShapedGlyph},
+    font_face::{ClusterGlyph, FontFace, GlyphInfo, ShapedCluster, ShapedGlyph},
     glyph_atlas::{GlyphAllocation, OutlineGlyph, RasterGlyphAllocation},
 };
 
@@ -116,17 +116,19 @@ pub(crate) fn layout(fonts: &mut FontsImpl, pixels_per_point: f32, job: Arc<Layo
 
     // For most of this we ignore the y coordinate:
 
+    let bidi_levels = bidi_levels(&job.text, job.direction);
+
     let mut paragraphs = vec![Paragraph::from_section_index(0)];
     {
         let mut shape_buffer = fonts.take_shape_buffer();
-        for (section_index, section) in job.sections.iter().enumerate() {
+        for section_index in 0..job.sections.len() {
             layout_section(
                 fonts,
                 &mut shape_buffer,
                 pixels_per_point,
                 &job,
                 section_index as u32,
-                section,
+                bidi_levels.as_deref(),
                 &mut paragraphs,
             );
         }
@@ -144,6 +146,16 @@ pub(crate) fn layout(fonts: &mut FontsImpl, pixels_per_point: f32, job: Arc<Layo
         replace_last_glyph_with_overflow_character(fonts, pixels_per_point, &job, last_row);
         if let Some(last) = last_row.glyphs.last() {
             last_row.size.x = last.max_x();
+        }
+    }
+
+    // Up to here every glyph sits at its logical position. Now place
+    // right-to-left text where a reader expects it:
+    if bidi_levels.is_some() {
+        for placed_row in &mut rows {
+            if placed_row.row.glyphs.iter().any(Glyph::is_rtl) {
+                reorder_row_visually(point_scale, Arc::make_mut(&mut placed_row.row));
+            }
         }
     }
 
@@ -180,7 +192,9 @@ struct ShapingContext {
     section_index: u32,
     font_metrics: StyledMetrics,
     is_first_glyph_in_section: bool,
-    prev_cluster: Option<u32>,
+
+    /// Bidi embedding level of the run being emitted.
+    bidi_level: u8,
 }
 
 impl ShapingContext {
@@ -204,6 +218,7 @@ impl ShapingContext {
             font_ascent: self.font_metrics.ascent,
             uv_rect,
             is_color,
+            bidi_level: self.bidi_level,
             section_index: self.section_index,
             first_vertex: 0,
         }
@@ -221,6 +236,10 @@ struct TextRun {
     /// Byte range within the section text.
     byte_range: ByteRange,
 
+    /// Bidi embedding level (UAX #9) shared by every char in the run.
+    /// Odd means right-to-left.
+    bidi_level: u8,
+
     /// Set if a priority [`GlyphRasterizer`](crate::text::GlyphRasterizer) rendered this run.
     ///
     /// Such a run is exactly one grapheme cluster, and is not shaped.
@@ -229,10 +248,17 @@ struct TextRun {
 
 /// Emit shaped glyphs from a [`harfrust::Buffer`] into a [`Paragraph`].
 ///
-/// When a cluster maps multiple characters to fewer glyphs (e.g. flag emojis,
-/// ligatures), zero-width "continuation" glyphs are emitted for the extra
-/// characters so that `glyphs.len() == char_count` — an invariant that all
-/// cursor and selection code relies on.
+/// Every character gets exactly one [`Glyph`] (`glyphs.len() == char_count`),
+/// an invariant all cursor and selection code relies on, whatever the shaper did:
+///
+/// * a cluster with fewer glyphs than characters (flag emojis, ligatures) gets
+///   zero-width "continuation" glyphs for the extra characters;
+/// * a cluster with more glyphs than characters (a letter the font composes
+///   from a base and marks) is drawn as one bitmap, see [`emit_cluster_bitmap`].
+///
+/// The glyphs are emitted in _logical_ order with increasing x, whatever the
+/// run's direction; a right-to-left row is put in visual order later, by
+/// [`reorder_row_visually`], once the rows are known.
 fn layout_shaped_run(
     fonts: &mut FontsImpl,
     run: &TextRun,
@@ -242,28 +268,196 @@ fn layout_shaped_run(
     ctx: &mut ShapingContext,
     paragraph: &mut Paragraph,
 ) {
+    let shaped = ShapedRun {
+        run,
+        text: run_text,
+        face_metrics,
+        infos: glyph_buffer.glyph_infos(),
+        positions: glyph_buffer.glyph_positions(),
+    };
+
+    let mut clusters = logical_clusters(shaped.infos, run.bidi_level % 2 == 1).peekable();
+    while let Some(glyph_range) = clusters.next() {
+        let byte_range = shaped.cluster_bytes(&glyph_range, clusters.peek());
+        let char_count = run_text
+            .get(byte_range.clone())
+            .map_or(0, |cluster_text| cluster_text.chars().count());
+
+        // Apply extra_letter_spacing only at cluster boundaries,
+        // never between glyphs within the same cluster (e.g. base + mark).
+        if !ctx.is_first_glyph_in_section {
+            paragraph.cursor_x_px += ctx.extra_letter_spacing * ctx.pixels_per_point;
+        }
+        ctx.is_first_glyph_in_section = false;
+
+        let as_one_bitmap = if char_count < glyph_range.len() {
+            emit_cluster_bitmap(fonts, &shaped, glyph_range.clone(), ctx, paragraph)
+        } else {
+            None
+        };
+        let emitted = as_one_bitmap.unwrap_or_else(|| {
+            emit_cluster_glyphs(fonts, &shaped, glyph_range, &byte_range, ctx, paragraph)
+        });
+
+        emit_continuation_glyphs(ctx, paragraph, run_text, byte_range, emitted, face_metrics);
+    }
+}
+
+/// A shaped run being emitted: what every glyph in it shares.
+#[derive(Clone, Copy)]
+struct ShapedRun<'a> {
+    run: &'a TextRun,
+
+    /// The run's text; [`harfrust::GlyphInfo::cluster`] is a byte offset into it.
+    text: &'a str,
+
+    face_metrics: &'a StyledMetrics,
+    infos: &'a [harfrust::GlyphInfo],
+    positions: &'a [harfrust::GlyphPosition],
+}
+
+impl ShapedRun<'_> {
+    /// The bytes of the cluster shaped into `glyph_range`,
+    /// given the cluster after it in logical order (if any).
+    fn cluster_bytes(
+        &self,
+        glyph_range: &Range<usize>,
+        next: Option<&Range<usize>>,
+    ) -> Range<usize> {
+        let start = self.infos[glyph_range.start].cluster as usize;
+        let end = next.map_or(self.text.len(), |next| {
+            self.infos[next.start].cluster as usize
+        });
+        start..end
+    }
+
+    /// The first character of the cluster starting at byte `cluster`.
+    fn char_at(&self, cluster: u32) -> char {
+        self.text
+            .get(cluster as usize..)
+            .and_then(|s| s.chars().next())
+            .unwrap_or('\u{FFFD}') // Unicode Replacement Character
+    }
+}
+
+/// Emit a cluster that has more glyphs than characters as one glyph carrying one bitmap.
+///
+/// Some fonts compose a letter from a base glyph and mark glyphs (Hack's `ǻ`,
+/// Noto Naskh Arabic's `ب`), so one character shapes to several glyphs. Emitting
+/// one [`Glyph`] per shaped glyph would break `glyphs.len() == char_count`, so
+/// the cluster is rendered into one atlas entry ([`FontsImpl::allocate_cluster`])
+/// carried by its first character, with the cluster's whole advance.
+///
+/// `None` if the cluster cannot be drawn that way (a `.notdef` or a color glyph
+/// in it); the caller then falls back to one glyph per shaped glyph.
+fn emit_cluster_bitmap(
+    fonts: &mut FontsImpl,
+    shaped: &ShapedRun<'_>,
+    glyph_range: Range<usize>,
+    ctx: &ShapingContext,
+    paragraph: &mut Paragraph,
+) -> Option<usize> {
+    let px_scale = shaped.face_metrics.px_scale_factor;
+    let chr = shaped.char_at(shaped.infos[glyph_range.start].cluster);
+
+    let mut advance_px = 0.0;
+    let mut glyphs = Vec::with_capacity(glyph_range.len());
+    for (info, pos) in shaped.infos[glyph_range.clone()]
+        .iter()
+        .zip(&shaped.positions[glyph_range])
+    {
+        let glyph_id = skrifa::GlyphId::new(info.glyph_id);
+        if glyph_id == skrifa::GlyphId::NOTDEF {
+            return None;
+        }
+        glyphs.push(ClusterGlyph {
+            glyph_id,
+            offset_px: vec2(
+                advance_px + pos.x_offset as f32 * px_scale,
+                -(pos.y_offset as f32 * px_scale), // harfrust Y+ up → screen Y+ down
+            ),
+        });
+        advance_px += pos.x_advance as f32 * px_scale;
+    }
+
+    let OutlineGlyph { allocation, x_px } = fonts.allocate_cluster(
+        shaped.run.font_key,
+        shaped.face_metrics,
+        &ShapedCluster {
+            glyphs: &glyphs,
+            h_pos: paragraph.cursor_x_px,
+            is_cjk: is_cjk(chr),
+        },
+    )?;
+
+    paragraph.cursor_x_px += advance_px;
+    paragraph
+        .glyphs
+        .push(ctx.glyph(chr, x_px, advance_px, shaped.face_metrics, allocation));
+    Some(1)
+}
+
+/// Emit one [`Glyph`] per shaped glyph of a cluster, and return how many that was.
+///
+/// Fewer than the cluster's glyphs when the shaper could not map a character:
+/// its combining marks and repeated `.notdef` glyphs are dropped.
+fn emit_cluster_glyphs(
+    fonts: &mut FontsImpl,
+    shaped: &ShapedRun<'_>,
+    glyph_range: Range<usize>,
+    cluster_bytes: &Range<usize>,
+    ctx: &ShapingContext,
+    paragraph: &mut Paragraph,
+) -> usize {
+    let ShapedRun {
+        run,
+        text: run_text,
+        face_metrics,
+        infos,
+        positions,
+    } = *shaped;
     let px_scale = face_metrics.px_scale_factor;
+    let mut emitted = 0;
 
-    // Reset cluster tracking — cluster values are byte offsets within run_text,
-    // so they are not comparable across runs.
-    ctx.prev_cluster = None;
+    // All glyphs of a cluster share the same `cluster` byte offset.
+    // Assign the cluster's characters to its glyphs in order, so that a
+    // base letter and its marks each keep their own character
+    // (`Row::text` and the accessibility tree depend on this).
+    let mut cluster_chars = run_text.get(cluster_bytes.clone()).unwrap_or("").chars();
 
-    // Track how many glyphs we emit per cluster so we can add zero-width
-    // continuation glyphs when a cluster has more chars than glyphs.
-    let mut cluster_start_byte: usize = 0;
-    let mut cluster_glyph_count: usize = 0;
+    // Harfrust lists the glyphs of a right-to-left cluster in visual order,
+    // so the combining marks come before their base glyph. Emit the cluster in
+    // logical order (base first, marks after it) so that each character keeps
+    // its own advance and cursor geometry stays correct:
+    let rtl = run.bidi_level % 2 == 1;
+    let rtl_marks_cluster = rtl
+        && 1 < glyph_range.len()
+        && positions[glyph_range.start..glyph_range.end - 1]
+            .iter()
+            .all(|pos| pos.x_advance == 0)
+        && positions[glyph_range.end - 1].x_advance != 0;
+    let cluster_origin_px = paragraph.cursor_x_px;
 
-    for (info, pos) in iter::zip(glyph_buffer.glyph_infos(), glyph_buffer.glyph_positions()) {
+    for step in 0..glyph_range.len() {
+        let idx = if rtl_marks_cluster {
+            glyph_range.end - 1 - step
+        } else {
+            glyph_range.start + step
+        };
+        let first_in_cluster = if rtl_marks_cluster {
+            step == 0
+        } else {
+            idx == glyph_range.start
+        };
+        let (info, pos) = (&infos[idx], &positions[idx]);
         let glyph_id = skrifa::GlyphId::new(info.glyph_id);
         let cluster = info.cluster;
         let mut advance_width_px = pos.x_advance as f32 * px_scale;
         let x_offset_px = pos.x_offset as f32 * px_scale;
         let y_offset_px = -(pos.y_offset as f32 * px_scale); // harfrust Y+ up → screen Y+ down
 
-        let chr = run_text
-            .get(cluster as usize..)
-            .and_then(|s| s.chars().next())
-            .unwrap_or('\u{FFFD}'); // Unicode Replacement Character
+        // The glyphs of a cluster correspond, in order, to its characters:
+        let chr = cluster_chars.next().unwrap_or('\u{FFFD}');
 
         // Tab is a layout concept, not a glyph — the shaper doesn't know about tab stops.
         // Override the advance width using the font's configured tab size.
@@ -285,34 +479,11 @@ fn layout_shaped_run(
             advance_width_px = thin_space_width * space_width_px;
         }
 
-        // Apply extra_letter_spacing only at cluster boundaries,
-        // never between glyphs within the same cluster (e.g. base + mark).
-        let is_new_cluster = ctx.prev_cluster.is_none_or(|pc| pc != cluster);
-        if is_new_cluster {
-            if ctx.prev_cluster.is_some() {
-                emit_continuation_glyphs(
-                    ctx,
-                    paragraph,
-                    run_text,
-                    cluster_start_byte..cluster as usize,
-                    cluster_glyph_count,
-                    face_metrics,
-                );
-            }
-            if !ctx.is_first_glyph_in_section {
-                paragraph.cursor_x_px += ctx.extra_letter_spacing * ctx.pixels_per_point;
-            }
-            cluster_start_byte = cluster as usize;
-            cluster_glyph_count = 0;
-            ctx.is_first_glyph_in_section = false;
-        }
-        ctx.prev_cluster = Some(cluster);
-
         let glyph = if glyph_id == skrifa::GlyphId::NOTDEF {
             // The shaper couldn't map this character. Drop combining marks and duplicate
             // NOTDEF glyphs within the same cluster. The first base character is rasterized,
             // or rendered as the `.notdef` glyph ("tofu") if no rasterizer can handle the cluster.
-            if is_combining_mark(chr) || !is_new_cluster {
+            if is_combining_mark(chr) || !first_in_cluster {
                 continue;
             }
 
@@ -376,7 +547,12 @@ fn layout_shaped_run(
                 face_metrics,
                 &ShapedGlyph {
                     glyph_id,
-                    h_pos: paragraph.cursor_x_px + x_offset_px,
+                    h_pos: if rtl_marks_cluster {
+                        // Marks are anchored at the start of their base cluster:
+                        cluster_origin_px + x_offset_px
+                    } else {
+                        paragraph.cursor_x_px + x_offset_px
+                    },
                     is_cjk: is_cjk(chr),
                 },
             );
@@ -390,20 +566,10 @@ fn layout_shaped_run(
             ctx.glyph(chr, x_px, advance_width_px, face_metrics, glyph_alloc)
         };
         paragraph.glyphs.push(glyph);
-        cluster_glyph_count += 1;
+        emitted += 1;
     }
 
-    // Emit continuation glyphs for the last cluster in the run.
-    if ctx.prev_cluster.is_some() {
-        emit_continuation_glyphs(
-            ctx,
-            paragraph,
-            run_text,
-            cluster_start_byte..run_text.len(),
-            cluster_glyph_count,
-            face_metrics,
-        );
-    }
+    emitted
 }
 
 /// Put `glyph_info` in the atlas, or nothing at all if it is invisible.
@@ -525,9 +691,10 @@ fn layout_section(
     pixels_per_point: f32,
     job: &LayoutJob,
     section_index: u32,
-    section: &LayoutSection,
+    bidi_levels: Option<&[u8]>,
     out_paragraphs: &mut Vec<Paragraph>,
 ) {
+    let section = &job.sections[section_index as usize];
     let LayoutSection {
         leading_space,
         wrap_indent,
@@ -562,12 +729,19 @@ fn layout_section(
         section_index,
         font_metrics,
         is_first_glyph_in_section: paragraph.glyphs.is_empty(),
-        prev_cluster: None,
+        bidi_level: 0,
     };
     let mut runs = Vec::new();
 
+    // Byte offset of the current segment within `job.text`, to look up bidi levels:
+    let mut segment_start = byte_range.start.0;
+
     // Process each paragraph segment (split on newlines — the shaper can't handle them).
     for (seg_idx, segment) in SplitOrWhole::new(section_text, job.break_on_newline).enumerate() {
+        let segment_levels =
+            bidi_levels.map(|levels| &levels[segment_start..segment_start + segment.len()]);
+        segment_start += segment.len() + 1; // skip the `\n` we split on
+
         if 0 < seg_idx {
             paragraph = out_paragraphs.push_mut(Paragraph::from_section_index(section_index));
             paragraph.empty_paragraph_height = line_height;
@@ -579,11 +753,12 @@ fn layout_section(
             continue;
         }
 
-        segment_into_runs(fonts, &ctx, segment, &mut runs);
+        segment_into_runs(fonts, &ctx, segment, segment_levels, &mut runs);
 
         let num_runs = runs.len();
         for (run_idx, run) in runs.iter().enumerate() {
             let run_text = &segment[run.byte_range.as_usize()];
+            ctx.bidi_level = run.bidi_level;
             if let Some(raster) = &run.raster {
                 layout_raster_run(&mut ctx, paragraph, run_text, raster);
                 continue;
@@ -608,7 +783,14 @@ fn layout_section(
                 flags |= harfrust::BufferFlags::END_OF_TEXT;
             }
 
-            shape_text(font_face, run_text, &format.coords, shape_buffer, flags);
+            shape_text(
+                font_face,
+                run_text,
+                run.bidi_level % 2 == 1,
+                &format.coords,
+                shape_buffer,
+                flags,
+            );
 
             layout_shaped_run(
                 fonts,
@@ -932,6 +1114,7 @@ fn replace_last_glyph_with_overflow_character(
         } else {
             0.0 // TODO(emilk): heed paragraph leading_space 😬
         };
+        let bidi_level = row.glyphs.last().map_or(0, |glyph| glyph.bidi_level);
 
         let advance_width_px = match &raster {
             Some(raster) => raster.advance_px,
@@ -979,6 +1162,7 @@ fn replace_last_glyph_with_overflow_character(
                 font_ascent: font_metrics.ascent,
                 uv_rect: replacement_glyph_alloc.uv_rect,
                 is_color: replacement_glyph_alloc.is_color,
+                bidi_level,
                 section_index,
                 first_vertex: 0, // filled in later
             });
@@ -1037,8 +1221,21 @@ fn halign_and_justify_row(
     let num_glyphs_in_range = glyph_range.1 - glyph_range.0;
     assert!(num_glyphs_in_range > 0, "Should have at least one glyph");
 
-    let original_min_x = row.glyphs[glyph_range.0].logical_rect().min.x;
-    let original_max_x = row.glyphs[glyph_range.1 - 1].logical_rect().max.x;
+    // Glyphs are indexed in logical order but placed in visual order
+    // (see `reorder_row_visually`), so measure and shift them by x:
+    let order = visual_order(row);
+    let index_at = |pos: usize| order.as_ref().map_or(pos, |order| order[pos]);
+    let kept = |i: usize| glyph_range.0 <= i && i < glyph_range.1;
+    let first_kept = (0..row.glyphs.len())
+        .find(|&pos| kept(index_at(pos)))
+        .unwrap_or(0);
+    let last_kept = (0..row.glyphs.len())
+        .rev()
+        .find(|&pos| kept(index_at(pos)))
+        .unwrap_or(0);
+
+    let original_min_x = row.glyphs[index_at(first_kept)].logical_rect().min.x;
+    let original_max_x = row.glyphs[index_at(last_kept)].logical_rect().max.x;
     let original_width = original_max_x - original_min_x;
 
     let target_width = if justify && num_glyphs_in_range > 1 {
@@ -1079,9 +1276,10 @@ fn halign_and_justify_row(
     }
 
     placed_row.pos.x = point_scale.round_to_pixel(target_min_x);
-    let mut translate_x = -original_min_x - extra_x_per_glyph * glyph_range.0 as f32;
+    let mut translate_x = -original_min_x - extra_x_per_glyph * first_kept as f32;
 
-    for glyph in &mut row.glyphs {
+    for pos in 0..row.glyphs.len() {
+        let glyph = &mut row.glyphs[index_at(pos)];
         glyph.pos.x += translate_x;
         glyph.pos.x = point_scale.round_to_pixel(glyph.pos.x);
         translate_x += extra_x_per_glyph;
@@ -1321,7 +1519,10 @@ fn add_row_backgrounds(
     let mut run_start: Option<(&TextFormat, Rect)> = None;
     let mut last_rect = Rect::NAN;
 
-    for glyph in &row.glyphs {
+    let order = visual_order(row);
+    for pos in 0..row.glyphs.len() {
+        let i = order.as_ref().map_or(pos, |order| order[pos]);
+        let glyph = &row.glyphs[i];
         let format = &job.sections[glyph.section_index as usize].format;
         let rect = glyph.font_rect();
 
@@ -1428,7 +1629,10 @@ fn add_row_hline(
     let mut line_start = None;
     let mut last_right_x = f32::NAN;
 
-    for glyph in &row.glyphs {
+    let order = visual_order(row);
+    for pos in 0..row.glyphs.len() {
+        let i = order.as_ref().map_or(pos, |order| order[pos]);
+        let glyph = &row.glyphs[i];
         let (stroke, mut y) = stroke_and_y(glyph);
         stroke.round_center_to_pixel(point_scale.pixels_per_point, &mut y);
 
@@ -1564,10 +1768,13 @@ impl RowBreakCandidates {
 /// Clusters that a priority [`GlyphRasterizer`](crate::text::GlyphRasterizer)
 /// handles get a run of their own, with [`TextRun::raster`] set.
 ///
-/// NOTE: Segmentation is by font face, not by Unicode script. A run may
-/// mix scripts (e.g. Latin + Cyrillic) when they share the same font.
-/// This is acceptable for scripts with similar shaping rules, but would
-/// need script-aware splitting once RTL/bidi support is added.
+/// A run also never crosses a change of bidi embedding level (`levels`, one
+/// per byte of `text`, or `None` for text without right-to-left characters),
+/// so each run is shaped in one direction.
+///
+/// NOTE: Segmentation is by font face and direction, not by Unicode script.
+/// A run may mix scripts (e.g. Latin + Cyrillic) when they share the same
+/// font, which is acceptable for scripts with similar shaping rules.
 ///
 /// Results are appended to `out` (which is cleared first) to allow
 /// the caller to reuse the allocation across calls.
@@ -1575,6 +1782,7 @@ fn segment_into_runs(
     fonts: &mut FontsImpl,
     ctx: &ShapingContext,
     text: &str,
+    levels: Option<&[u8]>,
     out: &mut Vec<TextRun>,
 ) {
     use unicode_segmentation::UnicodeSegmentation as _;
@@ -1582,6 +1790,7 @@ fn segment_into_runs(
     out.clear();
 
     for (byte_offset, grapheme_str) in text.grapheme_indices(true) {
+        let bidi_level = levels.map_or(0, |levels| levels[byte_offset]);
         let byte_offset = ByteIndex(byte_offset);
         let byte_end = byte_offset + grapheme_str.len();
 
@@ -1595,6 +1804,7 @@ fn segment_into_runs(
             out.push(TextRun {
                 font_key: FontFaceKey::INVALID,
                 byte_range: byte_offset..byte_end,
+                bidi_level,
                 raster: Some(raster),
             });
             continue;
@@ -1614,6 +1824,7 @@ fn segment_into_runs(
             out.push(TextRun {
                 font_key,
                 byte_range: byte_offset..byte_end,
+                bidi_level,
                 raster: Some(raster),
             });
             continue;
@@ -1622,6 +1833,7 @@ fn segment_into_runs(
         if let Some(last_run) = out.last_mut()
             && last_run.raster.is_none()
             && last_run.font_key == font_key
+            && last_run.bidi_level == bidi_level
         {
             last_run.byte_range.end = byte_end;
             continue;
@@ -1629,8 +1841,172 @@ fn segment_into_runs(
         out.push(TextRun {
             font_key,
             byte_range: byte_offset..byte_end,
+            bidi_level,
             raster: None,
         });
+    }
+}
+
+/// The resolved bidi embedding level (UAX #9) of every byte of `text`,
+/// or `None` when the text has no right-to-left character, which keeps
+/// the common case free of any bidi work.
+///
+/// Paragraph direction is taken from the first strong character (rules P2/P3),
+/// the same as `dir="auto"` in a browser.
+fn bidi_levels(text: &str, direction: TextDirection) -> Option<Vec<u8>> {
+    if text.is_ascii() && direction != TextDirection::RightToLeft {
+        return None;
+    }
+    let default_paragraph_level = match direction {
+        TextDirection::Auto => None,
+        TextDirection::LeftToRight => Some(unicode_bidi::Level::ltr()),
+        TextDirection::RightToLeft => Some(unicode_bidi::Level::rtl()),
+    };
+    let info = unicode_bidi::BidiInfo::new(text, default_paragraph_level);
+    (direction == TextDirection::RightToLeft || info.has_rtl())
+        .then(|| info.levels.iter().map(|level| level.number()).collect())
+}
+
+/// The clusters of a shaped buffer, as ranges of glyph indices, in _logical_ order.
+///
+/// The shaper returns glyphs in visual order, which for a right-to-left run
+/// is cluster-by-cluster reversed. Walking the clusters backwards restores
+/// logical order while keeping the glyphs inside a cluster (a base and its
+/// marks) in shaper order, because the marks' offsets are relative to the base.
+fn logical_clusters(infos: &[harfrust::GlyphInfo], rtl: bool) -> LogicalClusters<'_> {
+    LogicalClusters {
+        infos,
+        remaining: 0..infos.len(),
+        rtl,
+    }
+}
+
+/// See [`logical_clusters`].
+struct LogicalClusters<'a> {
+    infos: &'a [harfrust::GlyphInfo],
+
+    /// The glyphs not yet yielded, consumed from the front (left-to-right)
+    /// or from the back (right-to-left).
+    remaining: Range<usize>,
+
+    rtl: bool,
+}
+
+impl Iterator for LogicalClusters<'_> {
+    type Item = Range<usize>;
+
+    fn next(&mut self) -> Option<Range<usize>> {
+        let infos = self.infos;
+        let unyielded = &infos[self.remaining.clone()];
+        let (first, last) = (unyielded.first()?, unyielded.last()?);
+        let offset = self.remaining.start;
+
+        if self.rtl {
+            let start = unyielded
+                .iter()
+                .rposition(|info| info.cluster != last.cluster)
+                .map_or(0, |i| i + 1);
+            self.remaining.end = offset + start;
+            Some(offset + start..offset + unyielded.len())
+        } else {
+            let end = unyielded
+                .iter()
+                .position(|info| info.cluster != first.cluster)
+                .unwrap_or(unyielded.len());
+            self.remaining.start = offset + end;
+            Some(offset..offset + end)
+        }
+    }
+}
+
+/// The glyph indices of `row` sorted by where the glyphs are placed.
+///
+/// `None` for rows without right-to-left glyphs, which are already in visual order
+/// (this keeps the common case allocation-free).
+fn visual_order(row: &Row) -> Option<Vec<usize>> {
+    if !row.glyphs.iter().any(Glyph::is_rtl) {
+        return None;
+    }
+    let mut order: Vec<usize> = (0..row.glyphs.len()).collect();
+    order.sort_by(|&a, &b| row.glyphs[a].pos.x.total_cmp(&row.glyphs[b].pos.x));
+    Some(order)
+}
+
+/// Place the glyphs of a row in visual order (UAX #9 rule L2) by rewriting their x.
+///
+/// On entry `row.glyphs` is in logical order with increasing x, as
+/// [`layout_shaped_run`] left it. It stays in logical order, so a glyph's
+/// index is still its char index; only the positions move.
+///
+/// A block is one advancing glyph and the zero-width glyphs after it
+/// (combining marks, the continuation glyphs of a cluster). Blocks move as
+/// units so a mark stays over its base.
+fn reorder_row_visually(point_scale: PointScale, row: &mut Row) {
+    let glyphs = &mut row.glyphs;
+    if glyphs.len() < 2 {
+        return;
+    }
+
+    let mut blocks: Vec<Range<usize>> = Vec::new();
+    for (i, glyph) in glyphs.iter().enumerate() {
+        match blocks.last_mut() {
+            Some(last) if glyph.advance_width <= 0.0 => last.end = i + 1,
+            _ => blocks.push(i..i + 1),
+        }
+    }
+    let levels: Vec<u8> = blocks
+        .iter()
+        .map(|block| glyphs[block.start].bidi_level)
+        .collect();
+    let origins: Vec<f32> = blocks
+        .iter()
+        .map(|block| glyphs[block.start].pos.x)
+        .collect();
+    // A block's width is the distance to the next one, which includes any
+    // extra letter spacing; the last block ends where its glyphs end.
+    let widths: Vec<f32> = blocks
+        .iter()
+        .enumerate()
+        .map(|(b, block)| match origins.get(b + 1) {
+            Some(next_origin) => next_origin - origins[b],
+            None => {
+                glyphs[block.clone()]
+                    .iter()
+                    .map(Glyph::max_x)
+                    .fold(origins[b], f32::max)
+                    - origins[b]
+            }
+        })
+        .collect();
+
+    // L2: from the highest level down to the lowest odd level,
+    // reverse every maximal sequence of blocks at that level or higher.
+    let Some(lowest_odd) = levels.iter().copied().filter(|l| l % 2 == 1).min() else {
+        return;
+    };
+    let highest = levels.iter().copied().max().unwrap_or(0);
+    let mut order: Vec<usize> = (0..blocks.len()).collect();
+    for level in (lowest_odd..=highest).rev() {
+        let mut i = 0;
+        while i < order.len() {
+            if levels[order[i]] < level {
+                i += 1;
+                continue;
+            }
+            let start = i;
+            while i < order.len() && level <= levels[order[i]] {
+                i += 1;
+            }
+            order[start..i].reverse();
+        }
+    }
+
+    let mut pen = origins[0];
+    for &b in &order {
+        for glyph in &mut glyphs[blocks[b].clone()] {
+            glyph.pos.x = point_scale.round_to_pixel(pen + (glyph.pos.x - origins[b]));
+        }
+        pen += widths[b];
     }
 }
 
@@ -1642,6 +2018,7 @@ fn segment_into_runs(
 fn shape_text(
     font_face: &FontFace,
     text: &str,
+    rtl: bool,
     coords: &VariationCoords,
     buffer: &mut harfrust::Buffer,
     flags: harfrust::BufferFlags,
@@ -1660,6 +2037,14 @@ fn shape_text(
 
     buffer.set_flags(flags);
     buffer.push_str(text);
+    // The direction is decided by the bidi algorithm, per run;
+    // the shaper only guesses the script (and would guess the direction wrong
+    // for digits inside right-to-left text).
+    buffer.set_direction(if rtl {
+        harfrust::Direction::RightToLeft
+    } else {
+        harfrust::Direction::LeftToRight
+    });
     buffer.guess_segment_properties();
 
     let shaper_font = harfrust::ShaperFont::new(font);
@@ -2034,6 +2419,41 @@ mod tests {
             .families
             .insert(FontFamily::Proportional, vec!["Hack".to_owned()]);
         definitions
+    }
+
+    /// Hack composes `ǻ` from `å` plus an acute: two glyphs for one character.
+    #[test]
+    #[cfg(feature = "default_fonts")]
+    fn a_letter_the_font_composes_from_several_glyphs_is_one_glyph() {
+        let mut fonts = FontsImpl::new(TextOptions::default(), hack_only());
+        let composed = layout_simple(&mut fonts, "aǻb");
+        let plain = layout_simple(&mut fonts, "aåb");
+
+        let glyphs = &composed.rows[0].row.glyphs;
+        let chars: Vec<char> = glyphs.iter().map(|glyph| glyph.chr).collect();
+        assert_eq!(chars, ['a', 'ǻ', 'b']);
+
+        let letter = &glyphs[1];
+        assert!(!letter.uv_rect.is_nothing(), "the composed letter is drawn");
+        assert!(
+            plain.rows[0].row.glyphs[1].uv_rect.size.y < letter.uv_rect.size.y,
+            "its bitmap covers the acute above the ring"
+        );
+        assert_eq!(
+            composed.size(),
+            plain.size(),
+            "the cluster keeps the shaper's advance"
+        );
+
+        for i in 0..=3 {
+            let cursor = CCursor {
+                index: CharIndex(i),
+                prefer_next_row: false,
+            };
+            let rect = composed.pos_from_cursor(cursor);
+            let back = composed.cursor_from_pos(rect.center().to_vec2());
+            assert_eq!(back.index.0, i, "cursor round-trip at {i}");
+        }
     }
 
     #[test]
@@ -2985,6 +3405,511 @@ mod tests {
                 cursor2.index,
             );
         }
+    }
+
+    /// The bundled fonts have no Hebrew, so these glyphs are `.notdef`;
+    /// levels, order, glyph count and cursor geometry do not depend on that.
+    #[test]
+    fn bidi_text_keeps_one_glyph_per_char_in_logical_order() {
+        let mut fonts = test_fonts();
+        for text in ["שלום 42 עולם", "abc אבג 12", "אב", "١٢٣ עברית"] {
+            let galley = layout_simple(&mut fonts, text);
+            let row = &galley.rows[0].row;
+            assert_eq!(row.glyphs.len(), text.chars().count(), "{text:?}");
+            assert_eq!(row.text(), text);
+            assert_eq!(galley.end().index.0, text.chars().count());
+        }
+    }
+
+    #[test]
+    fn rtl_rows_are_placed_in_visual_order() {
+        let mut fonts = test_fonts();
+        let x_of = |galley: &Galley, chr: char| {
+            galley.rows[0]
+                .row
+                .glyphs
+                .iter()
+                .find(|g| g.chr == chr)
+                .map(|g| g.pos.x)
+                .unwrap_or_else(|| panic!("no glyph for {chr:?}"))
+        };
+
+        // A right-to-left paragraph: the first word ends up on the right,
+        // and the number inside it still reads left to right.
+        let galley = layout_simple(&mut fonts, "אב 12");
+        let xs = ['1', '2', ' ', 'ב', 'א'].map(|c| x_of(&galley, c));
+        assert!(xs.is_sorted(), "visual order of \"אב 12\": {xs:?}");
+        // The space takes the paragraph direction (UAX #9 N1/N2); the digits do not.
+        for glyph in &galley.rows[0].row.glyphs {
+            assert_eq!(
+                glyph.is_rtl(),
+                matches!(glyph.chr, 'א' | 'ב' | ' '),
+                "{:?}",
+                glyph.chr
+            );
+        }
+
+        // A left-to-right paragraph with a Hebrew word in it:
+        // the word is mirrored, the line is not.
+        let galley = layout_simple(&mut fonts, "ab אב");
+        let xs = ['a', 'b', ' ', 'ב', 'א'].map(|c| x_of(&galley, c));
+        assert!(xs.is_sorted(), "visual order of \"ab אב\": {xs:?}");
+
+        // Plain text is untouched:
+        let galley = layout_simple(&mut fonts, "ab 12");
+        let xs = ['a', 'b', ' ', '1', '2'].map(|c| x_of(&galley, c));
+        assert!(xs.is_sorted(), "{xs:?}");
+    }
+
+    #[test]
+    fn rtl_cursor_sits_on_the_right_side_of_its_glyph() {
+        let mut fonts = test_fonts();
+        let galley = layout_simple(&mut fonts, "אב");
+        let row = &galley.rows[0].row;
+        let [alef, bet] = [&row.glyphs[0], &row.glyphs[1]];
+        assert!(bet.pos.x < alef.pos.x, "bet is drawn left of alef");
+        assert_eq!(row.x_offset(CharIndex(0)), alef.max_x());
+        assert_eq!(row.x_offset(CharIndex(1)), bet.max_x());
+        assert_eq!(row.x_offset(CharIndex(2)), bet.pos.x);
+
+        for i in 0..=2 {
+            let cursor = CCursor {
+                index: CharIndex(i),
+                prefer_next_row: false,
+            };
+            let rect = galley.pos_from_cursor(cursor);
+            let back = galley.cursor_from_pos(rect.center().to_vec2());
+            assert_eq!(back.index.0, i, "cursor round-trip at {i}");
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "default_fonts")]
+    fn arabic_text_is_shaped_by_the_bundled_font() {
+        let mut fonts = test_fonts();
+        let text = "مرحبا بالعالم";
+        let galley = layout_simple(&mut fonts, text);
+        let row = &galley.rows[0].row;
+        assert_eq!(row.glyphs.len(), text.chars().count());
+        assert_eq!(row.text(), text);
+        for glyph in &row.glyphs {
+            if !glyph.chr.is_whitespace() {
+                assert!(
+                    !glyph.uv_rect.is_nothing(),
+                    "no glyph rendered for {:?}",
+                    glyph.chr
+                );
+            }
+            assert!(
+                glyph.is_rtl(),
+                "Arabic letter {:?} should be RTL",
+                glyph.chr
+            );
+        }
+
+        // Arabic letters are drawn right-to-left: the first letter is the rightmost.
+        let x_of = |chr: char| row.glyphs.iter().find(|g| g.chr == chr).unwrap().pos.x;
+        assert!(x_of('م') > x_of('ب'), "meem must be right of baa");
+    }
+
+    #[test]
+    #[cfg(feature = "default_fonts")]
+    fn arabic_ligature_and_marks_keep_one_glyph_per_char() {
+        let mut fonts = test_fonts();
+        for text in ["لا", "سلام", "الله", "بِسْمِ اللَّهِ", "مرحبا 123 world"]
+        {
+            let galley = layout_simple(&mut fonts, text);
+            let row = &galley.rows[0].row;
+            assert_eq!(row.glyphs.len(), text.chars().count(), "{text:?}");
+            assert_eq!(row.text(), text, "{text:?}");
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "default_fonts")]
+    fn arabic_cursor_round_trips() {
+        let mut fonts = test_fonts();
+        for text in ["مرحبا", "لا", "مرحبا بالعالم"] {
+            let galley = layout_simple(&mut fonts, text);
+            for i in 0..=text.chars().count() {
+                let cursor = CCursor {
+                    index: CharIndex(i),
+                    prefer_next_row: false,
+                };
+                let rect = galley.pos_from_cursor(cursor);
+                let back = galley.cursor_from_pos(rect.center().to_vec2());
+                assert_eq!(back.index.0, i, "cursor round-trip at {i} in {text:?}");
+            }
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "default_fonts")]
+    fn mixed_arabic_and_latin_are_placed_correctly() {
+        let mut fonts = test_fonts();
+        let x_of = |galley: &Galley, chr: char| {
+            galley.rows[0]
+                .row
+                .glyphs
+                .iter()
+                .find(|g| g.chr == chr)
+                .unwrap()
+                .pos
+                .x
+        };
+
+        // Right-to-left paragraph (first strong char is Arabic):
+        // the Arabic word starts on the right, and "Hello" sits to its left.
+        let galley = layout_simple(&mut fonts, "مرحبا Hello");
+        assert!(
+            x_of(&galley, 'م') > x_of(&galley, 'ا'),
+            "meem is right of alef"
+        );
+        assert!(
+            x_of(&galley, 'H') < x_of(&galley, 'ا'),
+            "Hello is left of the Arabic word"
+        );
+
+        // Left-to-right paragraph: "Hello" stays on the left and Arabic follows it.
+        let galley = layout_simple(&mut fonts, "Hello مرحبا");
+        assert!(
+            x_of(&galley, 'H') < x_of(&galley, 'ا'),
+            "Hello is left of the Arabic word"
+        );
+        assert!(
+            x_of(&galley, 'ا') < x_of(&galley, 'م'),
+            "the Arabic word is still right-to-left"
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "default_fonts")]
+    fn rtl_paragraph_ending_in_latin_puts_the_end_caret_after_the_latin_run() {
+        let mut fonts = test_fonts();
+        let text = "مرحبا Hello";
+        let galley = layout_simple(&mut fonts, text);
+        let row = &galley.rows[0].row;
+        let end = CharIndex(text.chars().count());
+        let o = row.glyphs.iter().find(|g| g.chr == 'o').expect("Latin o");
+        let x_end = row.x_offset(end);
+        assert!(
+            (x_end - o.max_x()).abs() < 0.01,
+            "the end-of-text caret sits at the right edge of the last Latin glyph: {x_end} vs {}",
+            o.max_x()
+        );
+        let meem = row
+            .glyphs
+            .iter()
+            .find(|g| g.chr == 'م')
+            .expect("Arabic meem");
+        assert!(
+            x_end < meem.pos.x,
+            "the end-of-text caret is left of the Arabic word ({x_end} vs {})",
+            meem.pos.x
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "default_fonts")]
+    fn arabic_harakat_keep_caret_and_selection_geometry() {
+        let mut fonts = test_fonts();
+        // Meem + damma (a combining mark) + beh:
+        let text = "مُب";
+        let galley = layout_simple(&mut fonts, text);
+        let row = &galley.rows[0].row;
+        let chars: Vec<char> = row.glyphs.iter().map(|g| g.chr).collect();
+        assert_eq!(
+            chars,
+            ['م', '\u{064F}', 'ب'],
+            "glyphs stay in logical order"
+        );
+
+        let (meem, damma, beh) = (&row.glyphs[0], &row.glyphs[1], &row.glyphs[2]);
+        assert!(meem.is_rtl() && damma.is_rtl() && beh.is_rtl());
+        assert_eq!(damma.advance_width, 0.0, "the mark adds no advance");
+        assert!(
+            meem.advance_width > 1.0,
+            "the base letter keeps its advance"
+        );
+        assert!(beh.advance_width > 1.0);
+
+        let before_meem = row.x_offset(CharIndex(0));
+        let at_damma = row.x_offset(CharIndex(1));
+        let before_beh = row.x_offset(CharIndex(2));
+        let at_end = row.x_offset(CharIndex(3));
+
+        // The caret before the cluster is on its right edge:
+        assert!(
+            (before_meem - meem.max_x()).abs() < 0.01,
+            "caret before the base is at its right edge: {before_meem} vs {}",
+            meem.max_x()
+        );
+        // A caret position inside the base + mark cluster snaps to the cluster end:
+        assert!(
+            (at_damma - before_beh).abs() < 0.01,
+            "caret at the mark snaps to the end of the cluster: {at_damma} vs {before_beh}"
+        );
+        // The whole cluster is to the right of the next letter, and the end caret is at its left:
+        assert!(before_beh < before_meem);
+        assert!(at_end < before_beh);
+
+        let at = |index: usize| CCursor {
+            index: CharIndex(index),
+            prefer_next_row: false,
+        };
+        // Visual arrows cross whole clusters, not the mark position:
+        assert_eq!(galley.cursor_left_visually(&at(0)).index.0, 2);
+        assert_eq!(galley.cursor_right_visually(&at(2)).index.0, 0);
+        assert_eq!(galley.cursor_right_visually(&at(0)).index.0, 0);
+    }
+
+    #[test]
+    #[cfg(feature = "default_fonts")]
+    fn latin_combining_mark_keeps_caret_and_selection_geometry() {
+        let mut fonts = test_fonts();
+        // e + combining acute accent + x:
+        let text = "e\u{0301}x";
+        let galley = layout_simple(&mut fonts, text);
+        let row = &galley.rows[0].row;
+        let chars: Vec<char> = row.glyphs.iter().map(|g| g.chr).collect();
+        assert_eq!(chars, ['e', '\u{0301}', 'x']);
+
+        let (base, mark, next) = (&row.glyphs[0], &row.glyphs[1], &row.glyphs[2]);
+        assert!(!base.is_rtl() && !mark.is_rtl() && !next.is_rtl());
+        assert_eq!(mark.advance_width, 0.0, "the mark adds no advance");
+        assert!(base.advance_width > 1.0);
+
+        let before_base = row.x_offset(CharIndex(0));
+        let at_mark = row.x_offset(CharIndex(1));
+        let before_next = row.x_offset(CharIndex(2));
+        assert!((before_base - base.pos.x).abs() < 0.01);
+        assert!(
+            (at_mark - before_next).abs() < 0.01,
+            "caret at the mark snaps to the end of the cluster: {at_mark} vs {before_next}"
+        );
+        assert!(before_base < before_next);
+        // The next letter starts after the base letter:
+        assert!(
+            next.pos.x >= base.max_x() - 1.0,
+            "the next letter starts after the base letter (up to pixel rounding): {:?} vs {:?}",
+            next.pos,
+            base.pos
+        );
+
+        let at = |index: usize| CCursor {
+            index: CharIndex(index),
+            prefer_next_row: false,
+        };
+        // Visual arrows skip the mark column:
+        assert_eq!(galley.cursor_right_visually(&at(0)).index.0, 2);
+        assert_eq!(galley.cursor_left_visually(&at(2)).index.0, 0);
+
+        // A click on either half of the base letter lands on a cluster boundary:
+        let center = base.pos.x + base.advance_width * 0.5;
+        assert_eq!(
+            row.char_at(center - 0.25 * base.advance_width),
+            CharIndex(0)
+        );
+        assert_eq!(
+            row.char_at(center + 0.25 * base.advance_width),
+            CharIndex(2)
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "default_fonts")]
+    fn arabic_harakat_variants_and_bidi_boundaries() {
+        let mut fonts = test_fonts();
+        let at = |index: usize| CCursor {
+            index: CharIndex(index),
+            prefer_next_row: false,
+        };
+
+        // Two harakat on one base letter:
+        let galley = layout_simple(&mut fonts, "مُّ");
+        let row = &galley.rows[0].row;
+        let chars: Vec<char> = row.glyphs.iter().map(|g| g.chr).collect();
+        assert_eq!(chars, ['م', '\u{064F}', '\u{0651}']);
+        let meem = &row.glyphs[0];
+        assert!(meem.advance_width > 1.0);
+        assert_eq!(row.glyphs[1].advance_width, 0.0);
+        assert_eq!(row.glyphs[2].advance_width, 0.0);
+        assert!((row.x_offset(CharIndex(0)) - meem.max_x()).abs() < 0.01);
+        for column in 1..=3 {
+            assert!(
+                (row.x_offset(CharIndex(column)) - meem.pos.x).abs() < 0.01,
+                "caret at or after the marks is at the cluster end (column {column})"
+            );
+        }
+        assert_eq!(galley.cursor_left_visually(&at(0)).index.0, 3);
+        assert_eq!(galley.cursor_right_visually(&at(3)).index.0, 0);
+
+        // Lam + fatha + alef (contextual forms with a mark between letters):
+        let galley = layout_simple(&mut fonts, "لَا");
+        let row = &galley.rows[0].row;
+        let (lam, fatha, alef) = (&row.glyphs[0], &row.glyphs[1], &row.glyphs[2]);
+        assert_eq!(fatha.chr, '\u{064E}');
+        assert_eq!(fatha.advance_width, 0.0);
+        assert!(lam.advance_width > 1.0 && alef.advance_width > 1.0);
+        let at_fatha = row.x_offset(CharIndex(1));
+        let before_alef = row.x_offset(CharIndex(2));
+        assert!((at_fatha - before_alef).abs() < 0.01);
+        assert!((row.x_offset(CharIndex(0)) - lam.max_x()).abs() < 0.01);
+        assert!((row.x_offset(CharIndex(3)) - alef.pos.x).abs() < 0.01);
+        assert_eq!(galley.cursor_left_visually(&at(0)).index.0, 2);
+        assert_eq!(galley.cursor_right_visually(&at(2)).index.0, 0);
+
+        // Arabic haraka followed by a Latin letter (mixed right-to-left / left-to-right):
+        let galley = layout_simple(&mut fonts, "مُa");
+        let row = &galley.rows[0].row;
+        let (meem, damma, latin) = (&row.glyphs[0], &row.glyphs[1], &row.glyphs[2]);
+        assert_eq!(damma.chr, '\u{064F}');
+        assert_eq!(latin.chr, 'a');
+        assert!(meem.is_rtl() && damma.is_rtl() && !latin.is_rtl());
+        let at_damma = row.x_offset(CharIndex(1));
+        let before_latin = row.x_offset(CharIndex(2));
+        assert!(
+            (at_damma - before_latin).abs() < 0.01,
+            "mark snaps to the end of the cluster at the bidi boundary"
+        );
+        assert!((row.x_offset(CharIndex(0)) - meem.max_x()).abs() < 0.01);
+        assert!((row.x_offset(CharIndex(3)) - latin.max_x()).abs() < 0.01);
+        // Visual arrows skip the mark column in mixed text too:
+        assert_eq!(galley.cursor_left_visually(&at(0)).index.0, 3);
+        assert_eq!(galley.cursor_right_visually(&at(2)).index.0, 3);
+        assert_eq!(galley.cursor_right_visually(&at(3)).index.0, 0);
+
+        // A click inside the Arabic base letter lands on a cluster boundary:
+        let center = meem.pos.x + meem.advance_width * 0.5;
+        assert_eq!(
+            row.char_at(center - 0.25 * meem.advance_width),
+            CharIndex(2)
+        );
+        assert_eq!(
+            row.char_at(center + 0.25 * meem.advance_width),
+            CharIndex(0)
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "default_fonts")]
+    fn visual_arrows_across_rows() {
+        let at = |index: usize, prefer_next_row: bool| CCursor {
+            index: CharIndex(index),
+            prefer_next_row,
+        };
+
+        // Soft-wrapped rows have no newline character between them:
+        let mut fonts = test_fonts();
+        let job = LayoutJob::simple(
+            "aaa bbb ccc".to_owned(),
+            FontId::proportional(14.0),
+            Color32::WHITE,
+            40.0,
+        );
+        let galley = layout(&mut fonts, 1.0, Arc::new(job));
+        assert!(galley.rows.len() >= 2, "the text wraps onto several rows");
+        let first_row_end = galley.rows[0].row.char_count_excluding_newline().0;
+        assert!(!galley.rows[0].ends_with_newline, "soft wrap");
+
+        let right = galley.cursor_right_visually(&at(first_row_end, false));
+        assert_eq!(right.index.0, first_row_end, "does not skip a character");
+        assert_eq!(
+            galley.layout_from_cursor(right).row,
+            1,
+            "moves to the next row"
+        );
+
+        let left = galley.cursor_left_visually(&right);
+        assert_eq!(left.index.0, first_row_end);
+        assert_eq!(
+            galley.layout_from_cursor(left).row,
+            0,
+            "moves to the previous row"
+        );
+
+        // Hard-wrapped rows have a newline character between them:
+        let mut fonts = test_fonts();
+        let job = LayoutJob::simple(
+            "abc\nabc".to_owned(),
+            FontId::proportional(14.0),
+            Color32::WHITE,
+            f32::INFINITY,
+        );
+        let galley = layout(&mut fonts, 1.0, Arc::new(job));
+        assert_eq!(galley.rows.len(), 2);
+        assert!(galley.rows[0].ends_with_newline);
+        let first_row_end = galley.rows[0].row.char_count_excluding_newline().0;
+
+        let right = galley.cursor_right_visually(&at(first_row_end, false));
+        assert_eq!(
+            right.index.0,
+            first_row_end + 1,
+            "skips the newline character"
+        );
+        assert_eq!(galley.layout_from_cursor(right).row, 1);
+
+        let left = galley.cursor_left_visually(&right);
+        assert_eq!(left.index.0, first_row_end);
+        assert_eq!(galley.layout_from_cursor(left).row, 0);
+    }
+
+    #[test]
+    #[cfg(feature = "default_fonts")]
+    fn visual_arrow_movement_in_rtl_text() {
+        let mut fonts = test_fonts();
+        let galley = layout_simple(&mut fonts, "مرحبا");
+        let at = |i: usize| CCursor {
+            index: CharIndex(i),
+            prefer_next_row: false,
+        };
+        // Logical start is on the right; moving left goes to the next logical char.
+        assert_eq!(galley.cursor_left_visually(&at(0)).index.0, 1);
+        assert_eq!(galley.cursor_right_visually(&at(1)).index.0, 0);
+        // At the visual edges of a single-line RTL text, the cursor stays put.
+        assert_eq!(galley.cursor_left_visually(&at(5)).index.0, 5);
+        assert_eq!(galley.cursor_right_visually(&at(0)).index.0, 0);
+        // In left-to-right text, visual movement equals logical movement.
+        let galley = layout_simple(&mut fonts, "abc");
+        assert_eq!(galley.cursor_left_visually(&at(2)).index.0, 1);
+        assert_eq!(galley.cursor_right_visually(&at(1)).index.0, 2);
+    }
+
+    #[test]
+    #[cfg(feature = "default_fonts")]
+    fn visual_arrows_cross_a_bidi_boundary_where_two_stops_share_one_x() {
+        let mut fonts = test_fonts();
+        let text = "א a";
+        let mut job = LayoutJob::simple(
+            text.to_owned(),
+            FontId::default(),
+            Color32::WHITE,
+            f32::INFINITY,
+        );
+        job.direction = TextDirection::LeftToRight;
+        let galley = layout(&mut fonts, 1.0, job.into());
+        let row = &galley.rows[0].row;
+        let at = |i: usize| CCursor {
+            index: CharIndex(i),
+            prefer_next_row: false,
+        };
+
+        // In a left-to-right line the caret before the Hebrew letter (logical 0)
+        // and the caret after it (logical 1) share the same x:
+        assert!(
+            (row.x_offset(CharIndex(0)) - row.x_offset(CharIndex(1))).abs() < 0.01,
+            "the two stops should share one x: {} vs {}",
+            row.x_offset(CharIndex(0)),
+            row.x_offset(CharIndex(1))
+        );
+
+        // ArrowRight still steps past the Hebrew letter, and ArrowLeft steps back:
+        assert_eq!(galley.cursor_right_visually(&at(0)).index.0, 1);
+        assert_eq!(galley.cursor_left_visually(&at(1)).index.0, 0);
+        // The arrows move on both sides of the shared stop:
+        assert_eq!(galley.cursor_right_visually(&at(1)).index.0, 2);
+        assert_eq!(galley.cursor_left_visually(&at(2)).index.0, 1);
+        assert_eq!(galley.cursor_right_visually(&at(2)).index.0, 3);
     }
 
     #[cfg(feature = "default_fonts")]

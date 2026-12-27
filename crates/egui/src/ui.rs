@@ -130,10 +130,10 @@ impl Ui {
 
         let max_rect = max_rect.unwrap_or_else(|| ctx.content_rect());
         let clip_rect = max_rect;
-        let layout = layout.unwrap_or_default();
         let disabled = disabled || invisible;
         let sizing_pass = sizing_pass.unwrap_or(false);
         let style = style.unwrap_or_else(|| ctx.global_style());
+        let layout = layout.unwrap_or_else(|| style.default_layout());
         let sense = sense.unwrap_or_else(Sense::hover);
         let classes = classes.with_class(class::ROOT);
 
@@ -1079,7 +1079,7 @@ impl Ui {
     ) -> Response {
         self.ctx().register_accesskit_parent(id, self.unique_id);
 
-        self.ctx().create_widget(
+        let mut response = self.ctx().create_widget(
             WidgetRect {
                 id,
                 parent_id: self.unique_id,
@@ -1092,7 +1092,17 @@ impl Ui {
             },
             true,
             options,
-        )
+        );
+        self.stamp_layout_direction(&mut response);
+        response
+    }
+
+    /// Store the reading direction of this [`Ui`] on a [`Response`].
+    pub(crate) fn stamp_layout_direction(&self, response: &mut Response) {
+        response.flags |= crate::response::Flags::LAYOUT_DIRECTION_KNOWN;
+        if self.layout().prefer_right_to_left() {
+            response.flags |= crate::response::Flags::LAYOUT_RIGHT_TO_LEFT;
+        }
     }
 
     /// Run `add_contents`, then mark every input widget it added that has no accessible name
@@ -1206,6 +1216,7 @@ impl Ui {
         if self.should_close() {
             response.set_close();
         }
+        self.stamp_layout_direction(&mut response);
         response
     }
 
@@ -1241,6 +1252,7 @@ impl Ui {
         if self.should_close() {
             response.set_close();
         }
+        self.stamp_layout_direction(&mut response);
         response
     }
 
@@ -2665,10 +2677,8 @@ impl Ui {
     /// See also [`Self::with_layout`] for more options.
     #[inline]
     pub fn vertical<R>(&mut self, add_contents: impl FnOnce(&mut Ui) -> R) -> InnerResponse<R> {
-        self.scope_builder(
-            UiBuilder::new().layout(Layout::top_down(Align::Min)),
-            add_contents,
-        )
+        let layout = self.style().default_layout();
+        self.scope_builder(UiBuilder::new().layout(layout), add_contents)
     }
 
     /// Start a ui with vertical layout.

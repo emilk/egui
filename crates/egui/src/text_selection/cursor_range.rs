@@ -287,7 +287,7 @@ fn move_single_cursor(
                     } else if modifiers.mac_cmd {
                         (galley.cursor_begin_of_row(cursor), None)
                     } else {
-                        (galley.cursor_left_one_character(cursor), None)
+                        (galley.cursor_left_visually(cursor), None)
                     }
                 }
                 Key::ArrowRight => {
@@ -297,7 +297,7 @@ fn move_single_cursor(
                     } else if modifiers.mac_cmd {
                         (galley.cursor_end_of_row(cursor), None)
                     } else {
-                        (galley.cursor_right_one_character(cursor), None)
+                        (galley.cursor_right_visually(cursor), None)
                     }
                 }
                 Key::ArrowUp => {

@@ -240,11 +240,28 @@ impl<'a> Popup<'a> {
     }
 
     /// Show a popup when the widget was clicked.
-    /// Sets the layout to `Layout::top_down_justified(Align::Min)`.
+    /// Sets the layout to `Layout::top_down_justified(Align::Min)`,
+    /// or `Align::Max` in a right-to-left UI, with the popup aligned to the
+    /// matching end of the button.
+    ///
+    /// The reading direction comes from the [`crate::Ui`] layout that created the widget,
+    /// and falls back to [`crate::Style::right_to_left`] when it is not known.
     pub fn menu(button_response: &Response) -> Self {
+        let right_to_left = button_response.prefer_right_to_left();
+        let layout = if right_to_left {
+            Layout::top_down_justified(Align::Max)
+        } else {
+            Layout::top_down_justified(Align::Min)
+        };
+        let align = if right_to_left {
+            RectAlign::BOTTOM_END
+        } else {
+            RectAlign::BOTTOM_START
+        };
         Self::from_toggle_button_response(button_response)
             .kind(PopupKind::Menu)
-            .layout(Layout::top_down_justified(Align::Min))
+            .layout(layout)
+            .align(align)
             .style(menu_style)
             .gap(0.0)
     }

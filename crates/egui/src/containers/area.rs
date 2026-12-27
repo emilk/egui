@@ -675,11 +675,19 @@ impl Prepared {
     pub(crate) fn content_ui(&mut self, ctx: &Context) -> Ui {
         let max_rect = self.state.rect();
 
+        // An area with the default layout follows the global reading direction,
+        // so windows and other areas lay out right-to-left in a right-to-left UI:
+        let layout = if self.layout == Layout::default() {
+            ctx.global_style().default_layout()
+        } else {
+            self.layout
+        };
+
         let mut ui_builder = UiBuilder::new()
             .ui_stack_info(self.info.take().unwrap_or_default())
             .layer_id(self.layer_id)
             .max_rect(max_rect)
-            .layout(self.layout)
+            .layout(layout)
             .accessibility_parent(self.move_response.id)
             .closable();
 

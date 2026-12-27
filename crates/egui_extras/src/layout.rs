@@ -20,7 +20,8 @@ pub(crate) enum CellSize {
 /// Its cells go from left to right inside this [`StripLayout`].
 ///
 /// In a table there's a [`StripLayout`] for each table row with a horizontal [`CellDirection`].
-/// Its cells go from left to right. And the lines go from top to bottom.
+/// Its cells go from left to right, or from right to left in a right-to-left layout.
+/// And the lines go from top to bottom.
 pub(crate) enum CellDirection {
     /// Cells go from left to right.
     Horizontal,
@@ -132,6 +133,13 @@ pub struct StripLayout<'l> {
     /// The margins of the edge cells that stick out of the table.
     /// Nothing is painted there. Only used in tables.
     outside: Margin,
+
+    /// Table rows in a right-to-left layout place the first cell at the right edge
+    /// and grow to the left.
+    right_to_left: bool,
+
+    /// Leftmost used x in a right-to-left table row.
+    min_x: f32,
 }
 
 impl<'l> StripLayout<'l> {
@@ -156,6 +164,8 @@ impl<'l> StripLayout<'l> {
             spacing,
             cell_margin: Margin::ZERO,
             outside: Margin::ZERO,
+            right_to_left: false,
+            min_x: pos.x,
         }
     }
 
@@ -170,12 +180,20 @@ impl<'l> StripLayout<'l> {
         outside: Margin,
     ) -> Self {
         let cell_margin = ui.visuals().table.cell_margin;
-        Self {
+        let right_to_left = ui.layout().prefer_right_to_left();
+        let mut layout = Self {
             spacing: Vec2::ZERO,
             cell_margin,
             outside,
+            right_to_left,
             ..Self::new(ui, CellDirection::Horizontal, cell_layout, sense)
+        };
+        if right_to_left {
+            layout.cursor.x = layout.rect.right();
+            layout.max.x = layout.rect.right();
+            layout.min_x = layout.rect.right();
         }
+        layout
     }
 
     /// The outer rect of the next cell: [`Self::cell_margin`] around the given inner size
@@ -184,13 +202,26 @@ impl<'l> StripLayout<'l> {
     /// Rounded to the ui grid.
     fn outer_rect(&self, width: &CellSize, height: &CellSize) -> Rect {
         let margin = self.cell_margin.sum();
+        let x_range = if self.right_to_left {
+            let min_x = match width {
+                CellSize::Absolute(width) => self.cursor.x - width - margin.x,
+                CellSize::Remainder => self.rect.left(),
+            };
+            (min_x, self.cursor.x)
+        } else {
+            let max_x = match width {
+                CellSize::Absolute(width) => self.cursor.x + width + margin.x,
+                CellSize::Remainder => self.rect.right(),
+            };
+            (self.cursor.x, max_x)
+        };
         Rect {
-            min: self.cursor,
+            min: Pos2 {
+                x: x_range.0,
+                y: self.cursor.y,
+            },
             max: Pos2 {
-                x: match width {
-                    CellSize::Absolute(width) => self.cursor.x + width + margin.x,
-                    CellSize::Remainder => self.rect.right(),
-                },
+                x: x_range.1,
                 y: match height {
                     CellSize::Absolute(height) => self.cursor.y + height + margin.y,
                     CellSize::Remainder => self.rect.bottom(),
@@ -202,6 +233,13 @@ impl<'l> StripLayout<'l> {
     }
 
     fn set_pos(&mut self, rect: Rect) {
+        if self.right_to_left {
+            self.min_x = self.min_x.min(rect.left());
+            self.max.y = self.max.y.max(rect.bottom());
+            self.cursor.x = rect.left() - self.spacing.x;
+            return;
+        }
+
         self.max.x = self.max.x.max(rect.right());
         self.max.y = self.max.y.max(rect.bottom());
 
@@ -236,23 +274,40 @@ impl<'l> StripLayout<'l> {
             .table_cell
             .map_or(ColumnSeparator::None, |cell| cell.separator_left);
         let gap_left = separator.width();
-        self.cursor.x += gap_left;
+        if self.right_to_left {
+            self.cursor.x -= gap_left;
+        } else {
+            self.cursor.x += gap_left;
+        }
         let outer_rect = self.outer_rect(&width, &height);
         let table_style = self.ui.visuals().table;
 
         // Make sure we don't have a gap in the stripe/frame/selection background:
         let mut fill_rect = outer_rect.expand2(0.5 * self.spacing).round_ui();
-        fill_rect.min.x -= gap_left;
+        if self.right_to_left {
+            fill_rect.max.x += gap_left;
+        } else {
+            fill_rect.min.x -= gap_left;
+        }
 
         let mut corner_radius = egui::CornerRadius::ZERO;
         if let Some(cell) = flags.table_cell {
             // With `edge_margin` off, the outer margins of the edge cells stick out of the table.
             // Don't paint those. (With `edge_margin` on, `outside` is zero.)
-            if cell.first_col {
-                fill_rect.min.x += f32::from(self.outside.left);
-            }
-            if cell.last_col {
-                fill_rect.max.x -= f32::from(self.outside.right);
+            if self.right_to_left {
+                if cell.first_col {
+                    fill_rect.max.x -= f32::from(self.outside.right);
+                }
+                if cell.last_col {
+                    fill_rect.min.x += f32::from(self.outside.left);
+                }
+            } else {
+                if cell.first_col {
+                    fill_rect.min.x += f32::from(self.outside.left);
+                }
+                if cell.last_col {
+                    fill_rect.max.x -= f32::from(self.outside.right);
+                }
             }
             if cell.row.top {
                 fill_rect.min.y += f32::from(self.outside.top);
@@ -264,11 +319,20 @@ impl<'l> StripLayout<'l> {
             // Round the corners of the table, inside the outline:
             let radius = table_style.corner_radius;
             let corner = |is_corner: bool, r: u8| if is_corner { r } else { 0 };
-            corner_radius = egui::CornerRadius {
-                nw: corner(cell.row.top && cell.first_col, radius.nw),
-                ne: corner(cell.row.top && cell.last_col, radius.ne),
-                sw: corner(cell.row.bottom && cell.first_col, radius.sw),
-                se: corner(cell.row.bottom && cell.last_col, radius.se),
+            corner_radius = if self.right_to_left {
+                egui::CornerRadius {
+                    nw: corner(cell.row.top && cell.last_col, radius.nw),
+                    ne: corner(cell.row.top && cell.first_col, radius.ne),
+                    sw: corner(cell.row.bottom && cell.last_col, radius.sw),
+                    se: corner(cell.row.bottom && cell.first_col, radius.se),
+                }
+            } else {
+                egui::CornerRadius {
+                    nw: corner(cell.row.top && cell.first_col, radius.nw),
+                    ne: corner(cell.row.top && cell.last_col, radius.ne),
+                    sw: corner(cell.row.bottom && cell.first_col, radius.sw),
+                    se: corner(cell.row.bottom && cell.last_col, radius.se),
+                }
             };
 
             if cell.row.header {
@@ -299,7 +363,11 @@ impl<'l> StripLayout<'l> {
 
         let stroke = Stroke::new(gap_left, table_style.column_stroke.color);
         if matches!(separator, ColumnSeparator::Fixed(_)) && !stroke.is_empty() {
-            let x = fill_rect.left() + 0.5 * gap_left;
+            let x = if self.right_to_left {
+                fill_rect.right() - 0.5 * gap_left
+            } else {
+                fill_rect.left() + 0.5 * gap_left
+            };
             self.ui.painter().vline(x, fill_rect.y_range(), stroke);
         }
         if flags.overline {
@@ -354,10 +422,17 @@ impl<'l> StripLayout<'l> {
     /// Call this between two rows.
     pub(crate) fn add_row_line(&mut self, stroke: Stroke) {
         if !stroke.is_empty() {
-            let x_range = Rangef::new(
-                self.rect.left() + f32::from(self.outside.left),
-                self.max.x - f32::from(self.outside.right),
-            );
+            let x_range = if self.right_to_left {
+                Rangef::new(
+                    self.min_x.min(self.rect.right()) + f32::from(self.outside.left),
+                    self.rect.right() - f32::from(self.outside.right),
+                )
+            } else {
+                Rangef::new(
+                    self.rect.left() + f32::from(self.outside.left),
+                    self.max.x - f32::from(self.outside.right),
+                )
+            };
             let y = self.cursor.y + 0.5 * stroke.width;
             self.ui.painter().hline(x_range, y, stroke);
         }
@@ -370,7 +445,11 @@ impl<'l> StripLayout<'l> {
         match self.direction {
             CellDirection::Horizontal => {
                 self.cursor.y = self.max.y + self.spacing.y;
-                self.cursor.x = self.rect.left();
+                self.cursor.x = if self.right_to_left {
+                    self.rect.right()
+                } else {
+                    self.rect.left()
+                };
             }
             CellDirection::Vertical => {
                 self.cursor.x = self.max.x + self.spacing.x;
@@ -382,7 +461,12 @@ impl<'l> StripLayout<'l> {
     /// Skip a lot of space.
     pub(crate) fn skip_space(&mut self, delta: egui::Vec2) {
         let before = self.cursor;
-        self.cursor += delta;
+        if self.right_to_left {
+            self.cursor.x -= delta.x;
+            self.cursor.y += delta.y;
+        } else {
+            self.cursor += delta;
+        }
         let rect = Rect::from_two_pos(before, self.cursor);
         self.ui.expand_to_include_rect(rect);
     }
@@ -433,7 +517,11 @@ impl<'l> StripLayout<'l> {
     /// Allocate the rect in [`Self::ui`] so that the scrollview knows about our size
     pub fn allocate_rect(&mut self) -> Response {
         let mut rect = self.rect;
-        rect.set_right(self.max.x);
+        if self.right_to_left {
+            rect.set_left(self.min_x.min(self.rect.right()));
+        } else {
+            rect.set_right(self.max.x);
+        }
         rect.set_bottom(self.max.y);
 
         self.ui.allocate_rect(rect, Sense::hover())

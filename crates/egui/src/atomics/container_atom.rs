@@ -143,6 +143,15 @@ impl<'a> ContainerAtom<'a> {
             fallback_text_color.unwrap_or_else(|| ui.style().visuals.text_color());
         let gap = gap.unwrap_or_else(|| ui.spacing().icon_spacing);
 
+        // In a right-to-left UI, widgets that lay out their content along atoms
+        // (buttons, checkboxes, combo boxes, ...) also read right-to-left:
+        let direction = if direction == Direction::LeftToRight && ui.layout().prefer_right_to_left()
+        {
+            Direction::RightToLeft
+        } else {
+            direction
+        };
+
         // max_size has no effect in justified layouts. If we'd limit the available size here,
         // the content would be sized differently than the frame which would look weird.
         // This only applies along the main axis (the direction we lay atoms out along).

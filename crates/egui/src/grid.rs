@@ -4,7 +4,7 @@ use emath::GuiRounding as _;
 
 use crate::{
     Align2, AsIdSalt, Color32, Context, Id, IdSalt, InnerResponse, Margin, NumExt as _, Painter,
-    Rect, Region, Style, Ui, UiBuilder, Vec2, Vec2b, vec2,
+    Rect, Region, Style, Ui, UiBuilder, Vec2, Vec2b, pos2, vec2,
 };
 
 #[cfg(debug_assertions)]
@@ -94,6 +94,9 @@ pub(crate) struct GridLayout {
     curr_state: State,
     initial_available: Rect,
 
+    /// Does the grid read right-to-left (columns start on the right)?
+    right_to_left: bool,
+
     /// Are we inside an enclosing sizing pass (e.g. [`crate::Resize`] measuring
     /// the minimum content width)? If so we must not remember the (narrow) sizes
     /// we measure during it.
@@ -132,7 +135,7 @@ impl GridLayout {
         let initial_available = ui.placer().max_rect().intersect(ui.cursor());
         debug_assert!(
             initial_available.min.x.is_finite(),
-            "Grid not yet available for right-to-left layouts"
+            "Grid needs a finite available width"
         );
 
         ui.ctx().check_for_id_clash(id, initial_available, "Grid");
@@ -145,6 +148,7 @@ impl GridLayout {
             prev_state,
             curr_state: State::default(),
             initial_available,
+            right_to_left: ui.layout().prefer_right_to_left(),
             sizing_pass,
 
             num_columns: None,
@@ -160,6 +164,29 @@ impl GridLayout {
 }
 
 impl GridLayout {
+    /// The x coordinate where the current column starts, in left-to-right coordinates.
+    fn logical_col_left(&self) -> f32 {
+        let mut x = self.initial_available.min.x;
+        let margin = self.cell_margin.sum().x;
+        for col in 0..self.col {
+            x += self.prev_col_width(col) + margin;
+        }
+        x
+    }
+
+    /// Mirror `rect` horizontally inside the grid's available width in a right-to-left UI.
+    fn flip_rect(&self, rect: Rect) -> Rect {
+        if self.right_to_left {
+            let mirror_x = self.initial_available.min.x + self.initial_available.max.x;
+            Rect::from_min_max(
+                pos2(mirror_x - rect.max.x, rect.min.y),
+                pos2(mirror_x - rect.min.x, rect.max.y),
+            )
+        } else {
+            rect
+        }
+    }
+
     fn prev_col_width(&self, col: usize) -> f32 {
         self.prev_state
             .col_width(col)
@@ -179,6 +206,7 @@ impl GridLayout {
     pub(crate) fn available_rect(&self, region: &Region) -> Rect {
         let is_last_column = Some(self.col + 1) == self.num_columns;
         let margin = self.cell_margin;
+        let left = self.logical_col_left();
 
         let width = if is_last_column {
             // The first frame we don't really know the widths of the previous columns,
@@ -189,7 +217,7 @@ impl GridLayout {
                     .unwrap_or(self.min_cell_size.x)
             } else {
                 // The space left includes the margins of the last column:
-                (self.initial_available.right() - region.cursor.left() - margin.sum().x)
+                (self.initial_available.right() - left - margin.sum().x)
                     .at_most(self.max_cell_size.x)
             }
         } else if self.max_cell_size.x.is_finite() {
@@ -207,14 +235,15 @@ impl GridLayout {
         // If something above was wider, we can be wider:
         let width = width.max(self.curr_state.col_width(self.col).unwrap_or(0.0));
 
-        let available = region.max_rect.intersect(region.cursor);
+        let top = region.cursor.top().max(region.max_rect.top());
 
-        let height = region.max_rect.max.y - available.top() - margin.sum().y;
+        let height = region.max_rect.max.y - top - margin.sum().y;
         let height = height
             .at_least(self.min_cell_size.y)
             .at_most(self.max_cell_size.y);
 
-        Rect::from_min_size(available.min + margin.left_top(), vec2(width, height))
+        let logical = Rect::from_min_size(pos2(left, top) + margin.left_top(), vec2(width, height));
+        self.flip_rect(logical)
     }
 
     pub(crate) fn next_cell(&self, cursor: Rect, child_size: Vec2) -> Rect {
@@ -225,7 +254,12 @@ impl GridLayout {
         };
         let height = self.prev_row_height(self.row);
         let size = child_size.max(vec2(width, height));
-        Rect::from_min_size(cursor.min + self.cell_margin.left_top(), size).round_ui()
+        let logical = Rect::from_min_size(
+            pos2(self.logical_col_left(), cursor.top()) + self.cell_margin.left_top(),
+            size,
+        )
+        .round_ui();
+        self.flip_rect(logical)
     }
 
     /// The whole cell around `content_rect`, including its margin.
@@ -233,12 +267,14 @@ impl GridLayout {
         content_rect + self.cell_margin
     }
 
-    #[expect(clippy::unused_self)]
     pub(crate) fn align_size_within_rect(&self, size: Vec2, frame: Rect) -> Rect {
         // TODO(emilk): allow this alignment to be customized
-        Align2::LEFT_CENTER
-            .align_size_within_rect(size, frame)
-            .round_ui()
+        let align = if self.right_to_left {
+            Align2::RIGHT_CENTER
+        } else {
+            Align2::LEFT_CENTER
+        };
+        align.align_size_within_rect(size, frame).round_ui()
     }
 
     pub(crate) fn justify_and_align(&self, frame: Rect, size: Vec2) -> Rect {
@@ -301,7 +337,10 @@ impl GridLayout {
         // and a bit more on the sides. This may stick out of the grid.
         let margin = self.cell_margin.sum();
         let outer_size = Vec2::new(self.prev_state.outer_width(margin.x), height + margin.y);
-        let content_rect = Rect::from_min_size(cursor.min, outer_size) - self.cell_margin;
+        let logical =
+            Rect::from_min_size(pos2(self.initial_available.min.x, cursor.min.y), outer_size)
+                - self.cell_margin;
+        let content_rect = self.flip_rect(logical);
         let rect = content_rect.expand2(0.5 * margin.y * Vec2::Y);
         let rect = rect.expand2(2.0 * Vec2::X); // HACK: just looks better with some spacing on the sides
 
@@ -336,8 +375,9 @@ impl GridLayout {
 
 /// A simple grid layout.
 ///
-/// The cells are always laid out left to right, top-down.
-/// The contents of each cell will be aligned to the left and center.
+/// The cells are laid out left to right, top-down.
+/// In a right-to-left UI the columns start on the right instead, and the contents
+/// of each cell align to the right and center.
 ///
 /// If you want to add multiple widgets to a cell you need to group them with
 /// [`Ui::horizontal`], [`Ui::vertical`] etc.

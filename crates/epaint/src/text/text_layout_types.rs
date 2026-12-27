@@ -11,6 +11,24 @@ use emath::{Align, GuiRounding as _, NumExt as _, OrderedFloat, Pos2, Rect, Vec2
 pub use font_types::Tag;
 use smallvec::SmallVec;
 
+/// The base direction of a paragraph of text, for bidirectional layout (UAX #9).
+///
+/// Text is always shaped and ordered bidirectionally; this only decides
+/// the paragraph direction: where the paragraph starts, and how numbers
+/// and punctuation at the edges are ordered.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Deserialize, serde::Serialize))]
+pub enum TextDirection {
+    /// Take the direction from the first strong character of each paragraph,
+    /// like `dir="auto"` in HTML.
+    #[default]
+    Auto,
+    /// Left-to-right paragraph.
+    LeftToRight,
+    /// Right-to-left paragraph (Arabic, Hebrew, Persian, ...).
+    RightToLeft,
+}
+
 /// Describes the task of laying out text.
 ///
 /// This supports mixing different fonts, color and formats (underline etc).
@@ -78,6 +96,13 @@ pub struct LayoutJob {
     /// Default: `true`.
     pub break_on_newline: bool,
 
+    /// The base direction of each paragraph.
+    ///
+    /// Default: [`TextDirection::Auto`], which takes the direction from the first
+    /// strong character of each paragraph, like `dir="auto"` in HTML.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub direction: TextDirection,
+
     /// How to horizontally align the text (`Align::LEFT`, `Align::Center`, `Align::RIGHT`).
     pub halign: Align,
 
@@ -105,6 +130,7 @@ impl Default for LayoutJob {
             wrap: Default::default(),
             first_row_min_height: 0.0,
             break_on_newline: true,
+            direction: TextDirection::Auto,
             halign: Align::LEFT,
             justify: false,
             round_output_to_gui: true,
@@ -302,6 +328,7 @@ impl core::hash::Hash for LayoutJob {
             wrap,
             first_row_min_height,
             break_on_newline,
+            direction,
             halign,
             justify,
             round_output_to_gui,
@@ -313,6 +340,7 @@ impl core::hash::Hash for LayoutJob {
         wrap.hash(state);
         emath::OrderedFloat(*first_row_min_height).hash(state);
         break_on_newline.hash(state);
+        direction.hash(state);
         halign.hash(state);
         justify.hash(state);
         round_output_to_gui.hash(state);
@@ -983,6 +1011,13 @@ pub struct Glyph {
     /// Whether this glyph carries its own color, e.g. a color emoji.
     pub is_color: bool,
 
+    /// Resolved bidi embedding level of the character (UAX #9).
+    ///
+    /// `0` for plain left-to-right text; odd levels are right-to-left.
+    /// Glyphs stay in logical order in [`Row::glyphs`]; this decides where
+    /// they are placed on the row and which side of them a cursor sits.
+    pub bidi_level: u8,
+
     /// Index into [`LayoutJob::sections`]. Decides color etc.
     ///
     /// Only used during layout, then set to an invalid value in order to
@@ -1021,6 +1056,12 @@ impl Glyph {
             vec2(self.advance_width, self.font_height),
         )
     }
+
+    /// Is this glyph part of a right-to-left run?
+    #[inline]
+    pub fn is_rtl(&self) -> bool {
+        self.bidi_level % 2 == 1
+    }
 }
 
 // ----------------------------------------------------------------------------
@@ -1039,20 +1080,87 @@ impl Row {
 
     /// Closest char at the desired x coordinate in row-relative coordinates.
     /// Returns something in the range `[0, char_count_excluding_newline()]`.
+    ///
+    /// Glyphs are in logical order but positioned in visual order (see
+    /// [`Glyph::bidi_level`]), so this finds the glyph nearest to `desired_x`
+    /// and then decides which side of it the cursor belongs on: for a
+    /// left-to-right glyph the cursor _before_ it is on its left, for a
+    /// right-to-left glyph it is on its right.
     pub fn char_at(&self, desired_x: f32) -> CharIndex {
+        let mut nearest: Option<(f32, usize)> = None;
         for (i, glyph) in self.glyphs.iter().enumerate() {
-            if desired_x < glyph.logical_rect().center().x {
-                return CharIndex(i);
+            let rect = glyph.logical_rect();
+            let distance = (rect.min.x - desired_x)
+                .max(desired_x - rect.max.x)
+                .max(0.0);
+            if nearest.is_none_or(|(best, _)| distance < best) {
+                nearest = Some((distance, i));
             }
         }
-        self.char_count_excluding_newline()
+        let Some((_, i)) = nearest else {
+            return CharIndex(0);
+        };
+        let glyph = &self.glyphs[i];
+        let past_center = glyph.logical_rect().center().x <= desired_x;
+        let column = if past_center == glyph.is_rtl() {
+            CharIndex(i)
+        } else {
+            CharIndex(i + 1)
+        };
+        // A click inside a base letter and its combining marks lands on the
+        // nearest cluster boundary, never between the base and its marks:
+        self.cluster_end(column)
     }
 
+    /// A zero-width combining mark (such as an Arabic haraka) belongs to the
+    /// base letter before it. Spacing marks keep their own advance and column.
+    fn is_zero_width_mark(glyph: &Glyph) -> bool {
+        glyph.advance_width <= 0.0 && super::unicode::is_combining_mark(glyph.chr)
+    }
+
+    /// Whether `column` points at a combining mark inside a base letter cluster.
+    pub(crate) fn is_inside_cluster(&self, column: usize) -> bool {
+        self.glyphs
+            .get(column)
+            .is_some_and(Self::is_zero_width_mark)
+    }
+
+    /// The first column after the cluster that `column` belongs to.
+    /// Outside a base letter + combining marks cluster this is `column` itself.
+    pub(crate) fn cluster_end(&self, column: CharIndex) -> CharIndex {
+        let mut end = column.0;
+        while self.is_inside_cluster(end) {
+            end += 1;
+        }
+        CharIndex(end)
+    }
+
+    /// The x coordinate of a cursor placed before the char at `column`
+    /// (or after the last char if `column` is the char count), in row-relative coordinates.
+    ///
+    /// For a right-to-left glyph "before" is its right edge.
     pub fn x_offset(&self, column: CharIndex) -> f32 {
-        if let Some(glyph) = self.glyphs.get(column.0) {
-            glyph.pos.x
-        } else {
-            self.size.x
+        // Caret positions inside a base letter + combining marks cluster snap
+        // to the end of the whole cluster, so selecting the base letter covers
+        // the marks and the marks add no width of their own.
+        match self.glyphs.get(self.cluster_end(column).0) {
+            Some(glyph) if glyph.is_rtl() => glyph.max_x(),
+            Some(glyph) => glyph.pos.x,
+            None => match self
+                .glyphs
+                .iter()
+                .rev()
+                .find(|glyph| !Self::is_zero_width_mark(glyph))
+                .or_else(|| self.glyphs.last())
+            {
+                // The caret after a right-to-left glyph sits on its left side,
+                // and after a left-to-right glyph on its right side.
+                // (An RTL paragraph may end with an LTR run, e.g. "مرحبا Hello".)
+                // A trailing combining mark belongs to the base letter before it.
+                Some(last) if last.is_rtl() => last.pos.x,
+                Some(last) => last.max_x(),
+                None => 0.0,
+            },
         }
     }
 
@@ -1415,6 +1523,121 @@ impl Galley {
         CCursor {
             index: (cursor.index + 1).min(self.end().index),
             prefer_next_row: true, // default to this when navigating. It is more often useful to put cursor at the beginning of a row than at the end.
+        }
+    }
+
+    /// Move the cursor one step to the left _as seen on screen_, across bidi runs.
+    ///
+    /// In right-to-left text the logical previous character is drawn to the right,
+    /// so moving visually left means moving to the logical next character.
+    pub fn cursor_left_visually(&self, cursor: &CCursor) -> CCursor {
+        self.cursor_visually(cursor, true)
+    }
+
+    /// Move the cursor one step to the right _as seen on screen_, across bidi runs.
+    pub fn cursor_right_visually(&self, cursor: &CCursor) -> CCursor {
+        self.cursor_visually(cursor, false)
+    }
+
+    fn cursor_visually(&self, cursor: &CCursor, left: bool) -> CCursor {
+        let layout_cursor = self.layout_from_cursor(*cursor);
+        let Some(placed_row) = self.rows.get(layout_cursor.row) else {
+            return *cursor;
+        };
+        let row = &placed_row.row;
+
+        let row_start = cursor.index - layout_cursor.column;
+        let char_count = row.char_count_excluding_newline().0;
+
+        // Every caret position on this row, as `(x, char index)`.
+        // Positions inside a base letter + combining marks cluster (harakat)
+        // are not visual stops; arrows jump over the whole cluster:
+        let mut stops: Vec<(f32, CharIndex)> = (0..=char_count)
+            .filter(|&column| !row.is_inside_cluster(column))
+            .map(|column| {
+                let x = placed_row.pos.x + row.x_offset(CharIndex(column));
+                (x, row_start + CharIndex(column))
+            })
+            .collect();
+        stops.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+
+        let cur_x = placed_row.pos.x + row.x_offset(layout_cursor.column);
+        // At a bidi boundary two logical stops can share one x (for example
+        // the caret before and after a right-to-left letter in a left-to-right
+        // line). Pixel rounding can leave them less than a pixel apart. Arrow
+        // keys still pass through both, so step to the logical neighbor when
+        // it sits at the same x:
+        const SAME_X_TOLERANCE: f32 = 1.0;
+        let same_x_neighbor = if left {
+            layout_cursor
+                .column
+                .0
+                .checked_sub(1)
+                .filter(|&column| !row.is_inside_cluster(column))
+                .filter(|&column| {
+                    (placed_row.pos.x + row.x_offset(CharIndex(column)) - cur_x).abs()
+                        <= SAME_X_TOLERANCE
+                })
+        } else {
+            (layout_cursor.column.0 < char_count)
+                .then_some(layout_cursor.column.0 + 1)
+                .filter(|&column| !row.is_inside_cluster(column))
+                .filter(|&column| {
+                    (placed_row.pos.x + row.x_offset(CharIndex(column)) - cur_x).abs()
+                        <= SAME_X_TOLERANCE
+                })
+        };
+
+        let row_target: Option<CharIndex> = if let Some(column) = same_x_neighbor {
+            Some(row_start + CharIndex(column))
+        } else if left {
+            // The nearest stop strictly to the left. Among stops at the same x,
+            // the logically last one is the first one met when moving left.
+            stops
+                .iter()
+                .filter(|(x, _)| *x < cur_x - SAME_X_TOLERANCE)
+                .max_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)))
+                .map(|(_, index)| *index)
+                .or_else(|| {
+                    // No stop to the left on this row: go to the end of the previous row.
+                    layout_cursor.row.checked_sub(1).map(|prev_row| {
+                        if self.rows[prev_row].ends_with_newline {
+                            row_start - CharIndex(1) // the newline character itself
+                        } else {
+                            // Soft-wrapped: the previous row ends right where this one starts.
+                            row_start
+                        }
+                    })
+                })
+        } else {
+            // The nearest stop strictly to the right. Among stops at the same x,
+            // the logically first one is the first one met when moving right.
+            stops
+                .iter()
+                .filter(|(x, _)| *x > cur_x + SAME_X_TOLERANCE)
+                .min_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)))
+                .map(|(_, index)| *index)
+                .or_else(|| {
+                    // No stop to the right on this row: go to the start of the next row.
+                    let next_row = layout_cursor.row + 1;
+                    (next_row < self.rows.len()).then(|| {
+                        let after_last = row_start + CharIndex(char_count);
+                        if placed_row.ends_with_newline {
+                            after_last + CharIndex(1) // skip the newline character
+                        } else {
+                            after_last // soft-wrapped: the next row starts right here
+                        }
+                    })
+                })
+        };
+
+        match row_target {
+            Some(index) => CCursor {
+                index: index.min(self.end().index),
+                prefer_next_row: !left,
+            },
+            // Already at the visual edge of the first/last row: stay put.
+            None => *cursor,
         }
     }
 

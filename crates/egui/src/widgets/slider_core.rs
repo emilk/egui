@@ -61,9 +61,19 @@ pub struct SliderGeometry {
 
     /// The space the widget was given, handles included.
     pub rect: Rect,
+
+    /// Does a horizontal rail run right-to-left (a right-to-left UI)?
+    ///
+    /// Then the smallest value sits at the right end of the rail.
+    pub right_to_left: bool,
 }
 
 impl SliderGeometry {
+    /// Is the rail horizontal and running right-to-left?
+    fn is_right_to_left(&self) -> bool {
+        self.right_to_left && matches!(self.orientation, SliderOrientation::Horizontal)
+    }
+
     /// Half the width of a handle, before any interaction expansion.
     pub fn handle_radius(&self) -> f32 {
         let limit = match self.orientation {
@@ -128,7 +138,13 @@ impl SliderGeometry {
     /// False on a vertical rail, whose top is its high end, and on a rail that runs high-to-low.
     pub fn position_grows_with_value(&self) -> bool {
         let position_range = self.position_range();
-        (self.range.start() < self.range.end()) == (position_range.min < position_range.max)
+        let grows =
+            (self.range.start() < self.range.end()) == (position_range.min < position_range.max);
+        if self.is_right_to_left() {
+            !grows
+        } else {
+            grows
+        }
     }
 
     /// The coordinate of `pointer_position_2d` along the rail.
@@ -141,13 +157,19 @@ impl SliderGeometry {
 
     /// For instance, `position` is the mouse position along the rail.
     pub fn value_from_position(&self, position: f32) -> f64 {
-        let normalized = remap_clamp(position, self.position_range(), 0.0..=1.0) as f64;
+        let mut normalized = remap_clamp(position, self.position_range(), 0.0..=1.0) as f64;
+        if self.is_right_to_left() {
+            normalized = 1.0 - normalized;
+        }
         value_from_normalized(normalized, self.range.clone(), &self.spec)
     }
 
     /// Where along the rail a handle standing for `value` belongs.
     pub fn position_from_value(&self, value: f64) -> f32 {
-        let normalized = normalized_from_value(value, self.range.clone(), &self.spec);
+        let mut normalized = normalized_from_value(value, self.range.clone(), &self.spec);
+        if self.is_right_to_left() {
+            normalized = 1.0 - normalized;
+        }
         lerp(self.position_range(), normalized as f32)
     }
 
@@ -280,6 +302,7 @@ impl SliderCore<'_> {
             range: self.range.clone(),
             spec: self.spec,
             rect,
+            right_to_left: ui.layout().prefer_right_to_left(),
         }
     }
 
@@ -349,7 +372,9 @@ impl SliderCore<'_> {
             _ => self
                 .drag_value
                 .speed
-                .unwrap_or_else(|| geom.gradient_at(value)),
+                // The gradient is signed on a right-to-left rail, but a drag/arrow
+                // speed must stay positive so ArrowUp and AccessKit Increment raise the value.
+                .unwrap_or_else(|| geom.gradient_at(value).abs()),
         }
     }
 
@@ -752,6 +777,7 @@ mod tests {
                 largest_finite: f64::INFINITY,
             },
             rect: Rect::from_min_max(pos2(0.0, 0.0), pos2(200.0, 20.0)),
+            right_to_left: false,
         }
     }
 
@@ -776,5 +802,64 @@ mod tests {
         let positions = geom.position_range();
         assert_eq!(geom.value_from_position(positions.min), 0.0);
         assert_eq!(geom.value_from_position(positions.max), 100.0);
+    }
+
+    #[test]
+    fn right_to_left_horizontal_rail_runs_right_to_left() {
+        let mut geom = geometry(SliderOrientation::Horizontal);
+        geom.right_to_left = true;
+        let positions = geom.position_range();
+        assert_eq!(
+            geom.value_from_position(positions.min),
+            100.0,
+            "the largest value sits at the left end"
+        );
+        assert_eq!(
+            geom.value_from_position(positions.max),
+            0.0,
+            "the smallest value sits at the right end"
+        );
+        assert!(!geom.position_grows_with_value());
+
+        for value in [0.0, 1.0, 50.0, 99.0, 100.0] {
+            let round_tripped = geom.value_from_position(geom.position_from_value(value));
+            assert!(
+                (round_tripped - value).abs() < 0.1,
+                "{value} came back as {round_tripped}"
+            );
+        }
+    }
+
+    #[test]
+    fn right_to_left_drag_value_has_positive_speed() {
+        crate::__run_test_ui(|ui| {
+            ui.with_layout(crate::Layout::right_to_left(crate::Align::Center), |ui| {
+                let core = super::SliderCore::new(0.0..=100.0);
+                let rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(200.0, 20.0));
+                let geom = core.geometry(rect, ui);
+                assert!(geom.right_to_left, "the layout is right-to-left");
+                assert!(
+                    core.drag_value_speed_at(ui, &geom, 50.0) > 0.0,
+                    "the number field must still step up on ArrowUp and Increment"
+                );
+            });
+        });
+    }
+
+    #[test]
+    fn right_to_left_keeps_vertical_rail_unchanged() {
+        let ltr = geometry(SliderOrientation::Vertical);
+        let mut rtl = geometry(SliderOrientation::Vertical);
+        rtl.right_to_left = true;
+        for value in [0.0, 25.0, 100.0] {
+            assert_eq!(
+                rtl.position_from_value(value),
+                ltr.position_from_value(value)
+            );
+        }
+        assert_eq!(
+            rtl.position_grows_with_value(),
+            ltr.position_grows_with_value()
+        );
     }
 }

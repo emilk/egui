@@ -562,6 +562,10 @@ impl Slider<'_> {
                 // The fill runs from the start of the rail to the handle. A range slider hands
                 // the same function two handles instead.
                 let span = match self.core.orientation {
+                    SliderOrientation::Horizontal if geom.right_to_left => {
+                        // The rail starts at the right end in a right-to-left UI.
+                        Rangef::new(center.x, rail_rect.right())
+                    }
                     SliderOrientation::Horizontal => Rangef::new(rail_rect.left(), center.x),
                     SliderOrientation::Vertical => Rangef::new(center.y, rail_rect.bottom()),
                 };

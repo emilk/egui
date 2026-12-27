@@ -6,7 +6,7 @@ use crate::text::{FontData, FontFamily, font_provider::FontProvider};
 use crate::text::FontTweak;
 
 #[cfg(feature = "default_fonts")]
-use epaint_default_fonts::{EGUI_ICONS, HACK_REGULAR, UBUNTU_LIGHT};
+use epaint_default_fonts::{EGUI_ICONS, HACK_REGULAR, NOTO_SANS_ARABIC, UBUNTU_LIGHT};
 #[cfg(feature = "monochrome_emoji_fonts")]
 use epaint_default_fonts::{EMOJI_ICON, NOTO_EMOJI_REGULAR};
 
@@ -134,6 +134,13 @@ impl Default for FontDefinitions {
             Arc::new(FontData::from_static(UBUNTU_LIGHT)),
         );
 
+        // Arabic script (Arabic, Persian, Urdu, ...). Bundled so that Arabic works
+        // out of the box on every platform, including the web.
+        font_data.insert(
+            "Noto-Sans-Arabic".to_owned(),
+            Arc::new(FontData::from_static(NOTO_SANS_ARABIC)),
+        );
+
         // The handful of icons in `egui::special_emojis`, which no platform font has:
         font_data.insert(
             "egui-icons".to_owned(),
@@ -180,10 +187,17 @@ impl Default for FontDefinitions {
             FontFamily::Monospace,
             family(&[
                 "Hack",
-                "Ubuntu-Light", // fallback for √ etc
+                "Ubuntu-Light",     // fallback for √ etc
+                "Noto-Sans-Arabic", // Arabic script
             ]),
         );
-        families.insert(FontFamily::Proportional, family(&["Ubuntu-Light"]));
+        families.insert(
+            FontFamily::Proportional,
+            family(&[
+                "Ubuntu-Light",
+                "Noto-Sans-Arabic", // Arabic script
+            ]),
+        );
 
         Self {
             font_data,

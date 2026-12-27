@@ -737,6 +737,9 @@ struct Prepared {
     /// Does this `ScrollArea` have horizontal/vertical scrolling enabled?
     direction_enabled: Vec2b,
 
+    /// Does the surrounding UI read right-to-left? Then the vertical bar sits on the left.
+    right_to_left: bool,
+
     /// Smoothly interpolated boolean of whether or not to show the scroll bars.
     show_bars_factor: Vec2,
 
@@ -753,6 +756,9 @@ struct Prepared {
 
     scroll_bar_visibility: ScrollBarVisibility,
     scroll_bar_rect: Option<Rect>,
+
+    /// The top-left corner of the space the scroll area was given.
+    outer_min: Pos2,
 
     /// Where on the screen the content is (excludes scroll bars; includes `content_margin`).
     inner_rect: Rect,
@@ -809,6 +815,7 @@ impl ScrollArea {
         } = self;
 
         let ctx = ui.ctx().clone();
+        let right_to_left = ui.layout().prefer_right_to_left();
 
         let id_salt = id_salt.unwrap_or_else(|| IdSalt::new("scroll_area"));
         let id = ui.make_persistent_id(id_salt);
@@ -859,7 +866,12 @@ impl ScrollArea {
             inner_size
         };
 
-        let inner_rect = Rect::from_min_size(available_outer.min, inner_size);
+        let mut inner_min = available_outer.min;
+        if right_to_left && direction_enabled[1] {
+            // Leave the space of the vertical scroll bar on the left side:
+            inner_min.x += current_bar_use.x;
+        }
+        let inner_rect = Rect::from_min_size(inner_min, inner_size);
 
         let mut content_max_size = inner_size;
 
@@ -875,7 +887,19 @@ impl ScrollArea {
             }
         }
 
-        let content_max_rect = Rect::from_min_size(inner_rect.min - state.offset, content_max_size);
+        let content_max_rect = Rect::from_min_size(
+            pos2(
+                if right_to_left {
+                    // Right-to-left content grows to the left,
+                    // so increasing the offset shifts it right:
+                    inner_rect.min.x + state.offset.x
+                } else {
+                    inner_rect.min.x - state.offset.x
+                },
+                inner_rect.min.y - state.offset.y,
+            ),
+            content_max_size,
+        );
 
         // Round to pixels to avoid widgets appearing to "float" when scrolling fractional amounts:
         let content_max_rect = content_max_rect
@@ -899,6 +923,9 @@ impl ScrollArea {
                 if direction_enabled[d] {
                     content_clip_rect.min[d] = inner_rect.min[d];
                     content_clip_rect.max[d] = inner_rect.max[d];
+                } else if right_to_left && d == 0 {
+                    // The vertical scroll bar takes its space on the left:
+                    content_clip_rect.min[d] = ui.clip_rect().min[d] + current_bar_use[d];
                 } else {
                     // Nice handling of forced resizing beyond the possible:
                     content_clip_rect.max[d] = ui.clip_rect().max[d] - current_bar_use[d];
@@ -909,7 +936,12 @@ impl ScrollArea {
             content_ui.set_clip_rect(content_clip_rect);
         }
 
-        let viewport = Rect::from_min_size(Pos2::ZERO + state.offset, inner_size);
+        let viewport_x = if right_to_left {
+            (state.max_offset.x.max(0.0) - state.offset.x).max(0.0)
+        } else {
+            state.offset.x
+        };
+        let viewport = Rect::from_min_size(pos2(viewport_x, state.offset.y), inner_size);
         let dt = ui.input(|i| i.stable_dt).at_most(0.1);
 
         let kinetic_style = ui.spacing().scroll.kinetic;
@@ -964,8 +996,11 @@ impl ScrollArea {
             for d in 0..2 {
                 if direction_enabled[d] {
                     let physics = &axis_physics[d];
-                    // Offset has an inverted coordinate system compared to the pointer:
-                    state.offset[d] = physics.drag(state.offset[d], -pointer_delta[d]);
+                    // Offset has an inverted coordinate system compared to the pointer
+                    // (and right-to-left horizontal offsets are inverted once more):
+                    let pointer_sign = if right_to_left && d == 0 { 1.0 } else { -1.0 };
+                    state.offset[d] =
+                        physics.drag(state.offset[d], pointer_sign * pointer_delta[d]);
                     rubber_banding[d] = physics.is_rubber_banding(state.offset[d]);
                     state.scroll_stuck_to_end[d] = false;
                     state.offset_target[d] = None;
@@ -977,9 +1012,18 @@ impl ScrollArea {
                 .as_ref()
                 .is_some_and(|response| response.drag_stopped())
             {
-                // Offset has an inverted coordinate system compared to the pointer:
-                state.vel =
-                    -(direction_enabled.to_vec2() * ui.input(|input| input.pointer.velocity()));
+                // Offset has an inverted coordinate system compared to the pointer
+                // (and right-to-left horizontal offsets are inverted once more):
+                let pointer_velocity = ui.input(|input| input.pointer.velocity());
+                let signed_velocity = Vec2::new(
+                    if right_to_left {
+                        pointer_velocity.x
+                    } else {
+                        -pointer_velocity.x
+                    },
+                    -pointer_velocity.y,
+                );
+                state.vel = direction_enabled.to_vec2() * signed_velocity;
             }
 
             // While the fingers are still on the trackpad,
@@ -1038,10 +1082,12 @@ impl ScrollArea {
             state,
             auto_shrink,
             direction_enabled,
+            right_to_left,
             show_bars_factor,
             current_bar_use,
             scroll_bar_visibility,
             scroll_bar_rect,
+            outer_min: available_outer.min,
             inner_rect,
             content_ui,
             viewport,
@@ -1169,10 +1215,12 @@ impl Prepared {
             inner_rect,
             auto_shrink,
             direction_enabled,
+            right_to_left,
             mut show_bars_factor,
             current_bar_use,
             scroll_bar_visibility,
             scroll_bar_rect,
+            outer_min,
             content_ui,
             viewport: _,
             scroll_source,
@@ -1206,7 +1254,16 @@ impl Prepared {
                 });
 
                 // PassState::scroll_delta is inverted from the way we apply the delta, so we need to negate it.
-                let mut delta = -scroll_delta;
+                // Horizontal right-to-left offsets run the other way, so flip them back:
+                let rtl_horizontal = right_to_left && d == 0;
+                let to_offset = |physical_delta: f32| {
+                    if rtl_horizontal {
+                        -physical_delta
+                    } else {
+                        physical_delta
+                    }
+                };
+                let mut delta = to_offset(-scroll_delta);
                 let mut animation = scroll_animation;
 
                 if let Some(target) = scroll_target {
@@ -1215,35 +1272,39 @@ impl Prepared {
                         align,
                         animation: animation_update,
                     } = target;
-                    let min = content_ui.min_rect().min[d];
                     let clip_rect = content_ui.clip_rect();
-                    let visible_range = min..=min + clip_rect.size()[d];
                     let (start, end) = (range.min, range.max);
                     let clip_start = clip_rect.min[d];
                     let clip_end = clip_rect.max[d];
                     let mut spacing = content_ui.spacing().item_spacing[d];
 
-                    let delta_update = if let Some(align) = align {
+                    animation = animation_update;
+
+                    if let Some(align) = align {
                         let center_factor = align.to_factor();
+                        let clip_point = lerp(clip_rect.min[d]..=clip_rect.max[d], center_factor);
+                        let target_point = lerp(range, center_factor);
 
-                        let offset =
-                            lerp(range, center_factor) - lerp(visible_range, center_factor);
-
-                        // Depending on the alignment we need to add or subtract the spacing
+                        // Depending on the alignment we need to add or subtract the spacing:
                         spacing *= remap(center_factor, 0.0..=1.0, -1.0..=1.0);
 
-                        offset + spacing - state.offset[d]
-                    } else if start < clip_start && end < clip_end {
-                        -(clip_start - start + spacing).min(clip_end - end - spacing)
-                    } else if end > clip_end && start > clip_start {
-                        (end - clip_end + spacing).min(start - clip_start - spacing)
+                        delta = if rtl_horizontal {
+                            // Right-to-left content moves right when the offset grows:
+                            clip_point - target_point - spacing
+                        } else {
+                            target_point - clip_point + spacing
+                        };
                     } else {
-                        // Ui is already in view, no need to adjust scroll.
-                        0.0
-                    };
-
-                    animation = animation_update;
-                    delta += delta_update;
+                        let delta_update = if start < clip_start && end < clip_end {
+                            -(clip_start - start + spacing).min(clip_end - end - spacing)
+                        } else if end > clip_end && start > clip_start {
+                            (end - clip_end + spacing).min(start - clip_start - spacing)
+                        } else {
+                            // Ui is already in view, no need to adjust scroll.
+                            0.0
+                        };
+                        delta += to_offset(delta_update);
+                    }
                 }
 
                 if delta != 0.0 {
@@ -1299,7 +1360,18 @@ impl Prepared {
             Rect::from_min_size(inner_rect.min, inner_size)
         };
 
-        let outer_rect = Rect::from_min_size(inner_rect.min, inner_rect.size() + current_bar_use);
+        let outer_rect = Rect::from_min_max(
+            pos2(outer_min.x, inner_rect.min.y),
+            pos2(
+                inner_rect.max.x
+                    + if right_to_left {
+                        0.0
+                    } else {
+                        current_bar_use.x
+                    },
+                inner_rect.max.y + current_bar_use.y,
+            ),
+        );
 
         let limit_rect = if ui.spacing().scroll.floating {
             outer_rect
@@ -1334,15 +1406,28 @@ impl Prepared {
 
             for d in 0..2 {
                 if direction_enabled[d] {
-                    let scroll_delta = ui.input(|input| {
-                        if always_scroll_enabled_direction {
-                            // no bidirectional scrolling; allow horizontal scrolling without pressing shift
-                            input.smooth_scroll_delta()[0] + input.smooth_scroll_delta()[1]
-                        } else {
-                            input.smooth_scroll_delta()[d]
-                        }
-                    });
-                    let scroll_delta = scroll_delta * wheel_scroll_multiplier[d];
+                    let offset_delta = if right_to_left && d == 0 {
+                        // Right-to-left horizontal scrolling: a horizontal scroll moves the
+                        // content with the gesture, and a vertical wheel over a horizontal-only
+                        // area still scrolls forward toward the logical end.
+                        ui.input(|input| {
+                            if always_scroll_enabled_direction {
+                                input.smooth_scroll_delta()[0] - input.smooth_scroll_delta()[1]
+                            } else {
+                                input.smooth_scroll_delta()[0]
+                            }
+                        })
+                    } else {
+                        -ui.input(|input| {
+                            if always_scroll_enabled_direction {
+                                // no bidirectional scrolling; allow horizontal scrolling without pressing shift
+                                input.smooth_scroll_delta()[0] + input.smooth_scroll_delta()[1]
+                            } else {
+                                input.smooth_scroll_delta()[d]
+                            }
+                        })
+                    };
+                    let offset_delta = offset_delta * wheel_scroll_multiplier[d];
 
                     let physics = AxisPhysics {
                         bounds: scroll_bounds(max_offset[d]), // We know this frame's bounds now
@@ -1353,8 +1438,7 @@ impl Prepared {
                         &mut state.offset[d],
                         &mut state.vel[d],
                         WheelScroll {
-                            // Offset has an inverted coordinate system compared to the scroll delta:
-                            delta: -scroll_delta,
+                            delta: offset_delta,
                             source: scroll_source,
                             can_chain_to_parent: has_scrolling_ancestor,
                             dt: ui.input(|i| i.stable_dt).at_most(0.1),
@@ -1401,7 +1485,15 @@ impl Prepared {
         // Reserve the scroll area before painting fades, because fade painting uses ui.min_rect().
         ui.advance_cursor_after_rect(outer_rect);
 
-        paint_fade_areas_impl(ui, inner_rect, content_size, state.offset);
+        let fade_offset = if right_to_left {
+            Vec2::new(
+                (content_size.x - inner_rect.width()) - state.offset.x,
+                state.offset.y,
+            )
+        } else {
+            state.offset
+        };
+        paint_fade_areas_impl(ui, inner_rect, content_size, fade_offset);
 
         // How visible the floating bars are when hovering the scroll area:
         let outer_hover_t = if scroll_style.floating {
@@ -1424,7 +1516,12 @@ impl Prepared {
             // unless this axis had an explicit scroll adjustment.
             if stick_to_end[d] && state.scroll_stuck_to_end[d] && !had_explicit_scroll_adjustment[d]
             {
-                state.offset[d] = content_size[d] - inner_rect.size()[d];
+                state.offset[d] = if right_to_left && d == 0 {
+                    // The right edge is the start of right-to-left content:
+                    0.0
+                } else {
+                    content_size[d] - inner_rect.size()[d]
+                };
             }
 
             let show_factor = show_bars_factor[d];
@@ -1439,22 +1536,32 @@ impl Prepared {
             let inner_margin = show_factor * scroll_style.bar_inner_margin;
             let outer_margin = show_factor * scroll_style.bar_outer_margin;
 
-            // bottom of a horizontal scroll (d==0).
-            // right of a vertical scroll (d==1).
-            let mut max_cross = outer_rect.max[1 - d] - outer_margin;
-
-            if ui.clip_rect().max[1 - d] - outer_margin < max_cross {
-                // Move the scrollbar so it is visible. This is needed in some cases.
-                // For instance:
-                // * When we have a vertical-only scroll area in a top level panel,
-                //   and that panel is not wide enough for the contents.
-                // * When one ScrollArea is nested inside another, and the outer
-                //   is scrolled so that the scroll-bars of the inner ScrollArea (us)
-                //   is outside the clip rectangle.
-                max_cross = ui.clip_rect().max[1 - d] - outer_margin;
-            }
-
             let full_width = scroll_style.bar_width;
+
+            // bottom of a horizontal scroll (d==0).
+            // right of a vertical scroll (d==1), or left of it in a right-to-left UI.
+            let vertical_bar_on_left = right_to_left && d == 1;
+            let max_cross = if vertical_bar_on_left {
+                let mut max_cross = outer_rect.min[1 - d] + outer_margin + full_width;
+                if max_cross - full_width < ui.clip_rect().min[1 - d] + outer_margin {
+                    // Move the scrollbar so it is visible:
+                    max_cross = ui.clip_rect().min[1 - d] + outer_margin + full_width;
+                }
+                max_cross
+            } else {
+                let mut max_cross = outer_rect.max[1 - d] - outer_margin;
+                if ui.clip_rect().max[1 - d] - outer_margin < max_cross {
+                    // Move the scrollbar so it is visible. This is needed in some cases.
+                    // For instance:
+                    // * When we have a vertical-only scroll area in a top level panel,
+                    //   and that panel is not wide enough for the contents.
+                    // * When one ScrollArea is nested inside another, and the outer
+                    //   is scrolled so that the scroll-bars of the inner ScrollArea (us)
+                    //   is outside the clip rectangle.
+                    max_cross = ui.clip_rect().max[1 - d] - outer_margin;
+                }
+                max_cross
+            };
 
             // The bounding rect of a fully visible bar.
             // When we hover this area, we should show the full bar.
@@ -1499,7 +1606,19 @@ impl Prepared {
                 FadeOut::Animated,
             );
 
-            let cross = if scroll_style.floating {
+            let cross = if vertical_bar_on_left {
+                if scroll_style.floating {
+                    let width =
+                        show_factor * lerp(scroll_style.floating_width..=full_width, hover_t);
+                    let min_cross = outer_rect.min[1 - d] + outer_margin;
+                    Rangef::new(min_cross, min_cross + width)
+                } else {
+                    Rangef::new(
+                        outer_rect.min[1 - d] + outer_margin,
+                        inner_rect.min[1 - d] - inner_margin,
+                    )
+                }
+            } else if scroll_style.floating {
                 let width = show_factor * lerp(scroll_style.floating_width..=full_width, hover_t);
 
                 let min_cross = max_cross - width;
@@ -1531,11 +1650,22 @@ impl Prepared {
                 }
                 .max(scroll_style.handle_min_length);
 
-                let handle_start_point = remap_clamp(
-                    offset[d],
-                    0.0..=max_offset[d],
-                    scroll_bar_rect.min[d]..=(scroll_bar_rect.max[d] - handle_size),
-                );
+                let handle_start_point = if d == 0 && right_to_left {
+                    // Right-to-left: offset zero puts the handle at the right end.
+                    let travel = (scroll_bar_rect.width() - handle_size).max(0.0);
+                    let fraction = if max_offset[0] > 0.0 {
+                        (offset[0] / max_offset[0]).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    scroll_bar_rect.max[0] - handle_size - fraction * travel
+                } else {
+                    remap_clamp(
+                        offset[d],
+                        0.0..=max_offset[d],
+                        scroll_bar_rect.min[d]..=(scroll_bar_rect.max[d] - handle_size),
+                    )
+                };
 
                 if d == 0 {
                     Rect::from_min_max(
@@ -1574,6 +1704,8 @@ impl Prepared {
                     scroll_bar_rect.min[d]..=(scroll_bar_rect.max[d] - handle_rect.size()[d]);
                 state.offset[d] = if handle_travel.start() == handle_travel.end() {
                     0.0
+                } else if d == 0 && right_to_left {
+                    remap(new_handle_top, handle_travel, max_offset[d]..=0.0)
                 } else {
                     remap(new_handle_top, handle_travel, 0.0..=max_offset[d])
                 };
@@ -1695,13 +1827,18 @@ impl Prepared {
         // has appropriate effect.
         // Keep explicit target requests from being reclassified as "still stuck" in the same
         // frame, otherwise animated scroll-to requests never get a chance to pull away from the end.
+        // Right-to-left horizontal areas start (are "stuck") at the right edge, offset zero:
+        let at_stick_end = |d: usize| {
+            let at_end = if right_to_left && d == 0 {
+                state.offset[d] == 0.0
+            } else {
+                state.offset[d] == available_offset[d]
+            };
+            at_end || (stick_to_end[d] && available_offset[d] < 0.0)
+        };
         state.scroll_stuck_to_end = Vec2b::new(
-            !suppress_stuck_recompute[0]
-                && ((state.offset[0] == available_offset[0])
-                    || (stick_to_end[0] && available_offset[0] < 0.0)),
-            !suppress_stuck_recompute[1]
-                && ((state.offset[1] == available_offset[1])
-                    || (stick_to_end[1] && available_offset[1] < 0.0)),
+            !suppress_stuck_recompute[0] && at_stick_end(0),
+            !suppress_stuck_recompute[1] && at_stick_end(1),
         );
 
         state.show_scroll = show_scroll_this_frame;

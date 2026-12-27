@@ -24,6 +24,8 @@ pub struct MiscDemoWindow {
     dummy_bool: bool,
     dummy_usize: usize,
     checklist: [bool; 3],
+
+    arabic_text: String,
 }
 
 impl Default for MiscDemoWindow {
@@ -42,6 +44,8 @@ impl Default for MiscDemoWindow {
             dummy_bool: false,
             dummy_usize: 0,
             checklist: core::array::from_fn(|i| i == 0),
+
+            arabic_text: "اكتب هنا: مرحبا Hello 123".to_owned(),
         }
     }
 }
@@ -94,6 +98,15 @@ impl View for MiscDemoWindow {
             .default_open(false)
             .show(ui, |ui| {
                 system_font_fallback_demo(ui);
+                ui.vertical_centered(|ui| {
+                    ui.add(crate::egui_github_link_file_line!());
+                });
+            });
+
+        CollapsingHeader::new("Arabic and right-to-left")
+            .default_open(false)
+            .show(ui, |ui| {
+                arabic_demo(ui, &mut self.arabic_text);
                 ui.vertical_centered(|ui| {
                     ui.add(crate::egui_github_link_file_line!());
                 });
@@ -746,6 +759,41 @@ fn system_font_fallback_demo(ui: &mut Ui) {
                 ui.end_row();
             }
         });
+}
+
+/// Demo of Arabic text shaping, bidirectional layout and the right-to-left UI switch.
+fn arabic_demo(ui: &mut Ui, editable_text: &mut String) {
+    let mut right_to_left = ui.ctx().right_to_left();
+    if ui
+        .checkbox(&mut right_to_left, "Right-to-left UI")
+        .on_hover_text("Mirror the layout of panels, windows and horizontal widgets, and align text to the right")
+        .changed()
+    {
+        ui.ctx().set_right_to_left(right_to_left);
+    }
+
+    ui.separator();
+    ui.label("Arabic text is shaped and ordered bidirectionally automatically:");
+    for sample in [
+        "مرحبا بالعالم",
+        "اللغة العربية جميلة وواسعة",
+        "Hello مرحبا 123",
+        "مرحبا Hello 123",
+        "لا إله إلا الله",
+        "بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ",
+        "السعر: ١٢٣٤٥ ريالًا، والتاريخ: 2026/12/27؟",
+        "(مرحبا) [بالعالم] {العربية}",
+    ] {
+        ui.label(sample);
+    }
+
+    ui.separator();
+    ui.label("Editable Arabic text (use the arrow keys to move the caret):");
+    ui.add(
+        egui::TextEdit::multiline(editable_text)
+            .desired_rows(3)
+            .desired_width(f32::INFINITY),
+    );
 }
 
 fn text_layout_demo(ui: &mut Ui) {

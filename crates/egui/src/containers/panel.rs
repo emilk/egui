@@ -18,9 +18,9 @@
 use emath::GuiRounding as _;
 
 use crate::{
-    Align, AsIdSalt, Context, CursorIcon, Frame, HighlightState, Id, IdSalt, InnerResponse,
-    LayerId, Layout, Margin, NumExt as _, Order, Rangef, Rect, Response, Role, Sense, Stroke, Ui,
-    UiBuilder, UiKind, UiStackInfo, Vec2, WidgetInfo, lerp,
+    AsIdSalt, Context, CursorIcon, Frame, HighlightState, Id, IdSalt, InnerResponse, LayerId,
+    Margin, NumExt as _, Order, Rangef, Rect, Response, Role, Sense, Stroke, Ui, UiBuilder, UiKind,
+    UiStackInfo, Vec2, WidgetInfo, lerp,
 };
 
 fn animate_expansion(ctx: &Context, id: Id, is_expanded: bool) -> f32 {
@@ -835,7 +835,7 @@ impl Panel {
                 .id_salt(id)
                 .ui_stack_info(UiStackInfo::new(side.ui_kind()))
                 .max_rect(shifted_outer_rect)
-                .layout(Layout::top_down(Align::Min)),
+                .layout(parent_ui.style().default_layout()),
         );
         panel_ui.expand_to_include_rect(shifted_outer_rect);
         // Hides the off-screen part during a slide; also prevents overflow (#4475).
@@ -1394,7 +1394,7 @@ impl CentralPanel {
             UiBuilder::new()
                 .ui_stack_info(UiStackInfo::new(UiKind::CentralPanel))
                 .max_rect(outer_rect)
-                .layout(Layout::top_down(Align::Min)),
+                .layout(ui.style().default_layout()),
         );
         // If we overflow, don't do so visibly (#4475)
         // Intersected with the parent's clip rect so a tighter clip (for instance, from window
