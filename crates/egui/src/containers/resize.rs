@@ -1,6 +1,6 @@
 use crate::{
-    Align2, AsIdSalt, Color32, Context, CursorIcon, Id, IdSalt, NumExt as _, Rect, Response, Sense,
-    Shape, Ui, UiBuilder, UiKind, UiStackInfo, Vec2, Vec2b, pos2, vec2,
+    Align2, AsIdSalt, Color32, Context, CursorIcon, Id, IdSalt, NumExt as _, Rect, Sense, Shape,
+    Ui, UiBuilder, UiKind, UiStackInfo, Vec2, Vec2b, pos2, vec2,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -36,7 +36,8 @@ impl State {
     }
 }
 
-/// A region that can be resized by dragging the bottom right corner.
+/// A region that can be resized by dragging the bottom right corner,
+/// or the bottom left corner in a right-to-left layout.
 #[derive(Clone, Copy, Debug)]
 #[must_use = "You should call .show()"]
 pub struct Resize {
@@ -52,6 +53,11 @@ pub struct Resize {
     pub(crate) default_size: Vec2,
 
     with_stroke: bool,
+
+    /// Overrides the layout direction used for anchoring and the resize corner.
+    ///
+    /// Used by [`crate::Window`], which handles its own resizing.
+    right_to_left_override: Option<bool>,
 }
 
 impl Default for Resize {
@@ -64,6 +70,7 @@ impl Default for Resize {
             max_size: Vec2::splat(f32::INFINITY),
             default_size: vec2(320.0, 128.0), // TODO(emilk): preferred size of [`Resize`] area.
             with_stroke: true,
+            right_to_left_override: None,
         }
     }
 }
@@ -195,6 +202,12 @@ impl Resize {
         self.with_stroke = with_stroke;
         self
     }
+
+    /// Override the layout direction used for the right-to-left anchoring and resize corner.
+    pub(crate) fn right_to_left_override(mut self, right_to_left: Option<bool>) -> Self {
+        self.right_to_left_override = right_to_left;
+        self
+    }
 }
 
 struct Prepared {
@@ -203,11 +216,15 @@ struct Prepared {
     state: State,
     content_ui: Ui,
     sizing_pass: bool,
+    right_to_left: bool,
 }
 
 impl Resize {
     fn begin(&self, ui: &mut Ui) -> Prepared {
-        let position = ui.available_rect_before_wrap().min;
+        let available_rect = ui.available_rect_before_wrap();
+        let right_to_left = self
+            .right_to_left_override
+            .unwrap_or_else(|| ui.layout().prefer_right_to_left());
         let id = self.id.unwrap_or_else(|| {
             let id_salt = self.id_salt.unwrap_or_else(|| IdSalt::new("resize"));
             ui.make_persistent_id(id_salt)
@@ -248,7 +265,16 @@ impl Resize {
             && let Some(pointer_pos) = corner_response.interact_pointer_pos()
         {
             // Respond to the interaction early to avoid frame delay.
-            user_requested_size = Some(pointer_pos - position + 0.5 * corner_response.rect.size());
+            let half_corner = 0.5 * corner_response.rect.size();
+            user_requested_size = Some(if right_to_left {
+                // The region is anchored at its right edge and resized from the bottom left corner:
+                vec2(
+                    available_rect.right() - pointer_pos.x + half_corner.x,
+                    pointer_pos.y - available_rect.top() + half_corner.y,
+                )
+            } else {
+                pointer_pos - available_rect.min + half_corner
+            });
         }
 
         let is_actively_resizing = user_requested_size.is_some();
@@ -278,6 +304,16 @@ impl Resize {
             .at_most(self.max_size);
 
         // ------------------------------
+
+        let position = if right_to_left {
+            // Anchor the region at the right edge, like other widgets in a right-to-left layout:
+            pos2(
+                available_rect.right() - state.desired_size.x,
+                available_rect.top(),
+            )
+        } else {
+            available_rect.min
+        };
 
         // For the sizing pass, offer the tightest possible rect so widgets shrink to
         // their natural minimum. We render the frame invisibly and discard it so the
@@ -317,6 +353,7 @@ impl Resize {
             state,
             content_ui,
             sizing_pass: needs_sizing_pass,
+            right_to_left,
         }
     }
 
@@ -334,6 +371,7 @@ impl Resize {
             mut state,
             content_ui,
             sizing_pass,
+            right_to_left,
         } = prepared;
 
         if sizing_pass {
@@ -362,17 +400,22 @@ impl Resize {
                 size[d] = state.last_content_size[d];
             }
         }
-        ui.advance_cursor_after_rect(Rect::from_min_size(content_ui.min_rect().min, size));
+        let region_origin = content_ui.max_rect().min;
+        ui.advance_cursor_after_rect(Rect::from_min_size(region_origin, size));
 
         // ------------------------------
 
         let corner_response = if let Some(corner_id) = corner_id {
             // We do the corner interaction last to place it on top of the content:
             let corner_size = Vec2::splat(ui.visuals().resize_corner_size);
-            let corner_rect = Rect::from_min_size(
-                content_ui.min_rect().left_top() + size - corner_size,
-                corner_size,
-            );
+            let origin = region_origin;
+            let corner_min = if right_to_left {
+                // Bottom-left corner:
+                pos2(origin.x, origin.y + size.y - corner_size.y)
+            } else {
+                origin + size - corner_size
+            };
+            let corner_rect = Rect::from_min_size(corner_min, corner_size);
             Some(ui.interact(corner_rect, corner_id, Sense::drag()))
         } else {
             None
@@ -381,7 +424,7 @@ impl Resize {
         // ------------------------------
 
         if self.with_stroke && corner_response.is_some() {
-            let rect = Rect::from_min_size(content_ui.min_rect().left_top(), state.desired_size);
+            let rect = Rect::from_min_size(region_origin, state.desired_size);
             let rect = rect.expand(2.0); // breathing room for content
             ui.painter().add(Shape::rect_stroke(
                 rect,
@@ -392,10 +435,20 @@ impl Resize {
         }
 
         if let Some(corner_response) = corner_response {
-            paint_resize_corner(ui, &corner_response);
+            let corner = if right_to_left {
+                Align2::LEFT_BOTTOM
+            } else {
+                Align2::RIGHT_BOTTOM
+            };
+            let stroke = ui.style().interact(&corner_response).fg_stroke;
+            paint_resize_corner_with_style(ui, &corner_response.rect, stroke.color, corner);
 
             if corner_response.hovered() || corner_response.dragged() {
-                ui.set_cursor_icon(CursorIcon::ResizeNwSe);
+                ui.set_cursor_icon(if right_to_left {
+                    CursorIcon::ResizeNeSw
+                } else {
+                    CursorIcon::ResizeNwSe
+                });
             }
         }
 
@@ -404,12 +457,12 @@ impl Resize {
         #[cfg(debug_assertions)]
         if ui.global_style().debug.show_resize {
             ui.debug_painter().debug_rect(
-                Rect::from_min_size(content_ui.min_rect().left_top(), state.desired_size),
+                Rect::from_min_size(region_origin, state.desired_size),
                 Color32::GREEN,
                 "desired_size",
             );
             ui.debug_painter().debug_rect(
-                Rect::from_min_size(content_ui.min_rect().left_top(), state.last_content_size),
+                Rect::from_min_size(region_origin, state.last_content_size),
                 Color32::LIGHT_BLUE,
                 "last_content_size",
             );
@@ -419,11 +472,6 @@ impl Resize {
 
 use emath::GuiRounding as _;
 use epaint::Stroke;
-
-pub fn paint_resize_corner(ui: &Ui, response: &Response) {
-    let stroke = ui.style().interact(response).fg_stroke;
-    paint_resize_corner_with_style(ui, &response.rect, stroke.color, Align2::RIGHT_BOTTOM);
-}
 
 pub fn paint_resize_corner_with_style(
     ui: &Ui,

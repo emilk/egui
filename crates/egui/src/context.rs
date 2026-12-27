@@ -2673,6 +2673,28 @@ impl Context {
         });
     }
 
+    /// Make the whole UI right-to-left (for Arabic, Hebrew, Persian, ...), or back to left-to-right.
+    ///
+    /// This sets [`Style::right_to_left`] for both the dark and light theme:
+    /// panels, windows and horizontal layouts then flow from right to left,
+    /// and labels and buttons align their text to the right.
+    ///
+    /// Text shaping and bidirectional ordering work the same either way;
+    /// this only controls the direction of the surrounding UI.
+    ///
+    /// Default: `false` (left-to-right).
+    pub fn set_right_to_left(&self, right_to_left: bool) {
+        self.all_styles_mut(|style| style.right_to_left = right_to_left);
+        self.request_repaint();
+    }
+
+    /// Is the UI right-to-left?
+    ///
+    /// See [`Self::set_right_to_left`].
+    pub fn right_to_left(&self) -> bool {
+        self.global_style().right_to_left
+    }
+
     /// The [`Style`] used by all subsequent popups, menus, etc.
     pub fn style_of(&self, theme: Theme) -> Arc<Style> {
         self.options(|opt| match theme {

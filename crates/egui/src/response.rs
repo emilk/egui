@@ -152,6 +152,12 @@ bitflags::bitflags! {
         /// Was the widget visible?
         /// If `false`, it is not exposed to accessibility.
         const VISIBLE = 1<<13;
+
+        /// Do we know the layout direction of the [`crate::Ui`] that created this widget?
+        const LAYOUT_DIRECTION_KNOWN = 1<<14;
+
+        /// Was the widget created in a right-to-left [`crate::Ui`]?
+        const LAYOUT_RIGHT_TO_LEFT = 1<<15;
     }
 }
 
@@ -170,6 +176,17 @@ impl Response {
         });
         debug_assert!(id.is_some(), "WidgetRect for Response not found!");
         id.unwrap_or(Id::NULL)
+    }
+
+    /// The reading direction of the [`crate::Ui`] layout that created this widget.
+    ///
+    /// Falls back to the global style direction if the layout direction is not known.
+    pub(crate) fn prefer_right_to_left(&self) -> bool {
+        if self.flags.contains(Flags::LAYOUT_DIRECTION_KNOWN) {
+            self.flags.contains(Flags::LAYOUT_RIGHT_TO_LEFT)
+        } else {
+            self.ctx.global_style().right_to_left
+        }
     }
 
     /// Returns true if this widget was clicked this frame by the primary button.
@@ -916,7 +933,7 @@ impl Response {
         // call. But that would break calling `interact` on a response from `Context::read_response`
         // or `Ui::response`. (See https://github.com/emilk/egui/pull/7713 for more details.)
 
-        self.ctx.create_widget(
+        let mut response = self.ctx.create_widget(
             WidgetRect {
                 layer_id: self.layer_id,
                 id: self.id,
@@ -929,7 +946,10 @@ impl Response {
             },
             true,
             Default::default(),
-        )
+        );
+        response.flags |=
+            self.flags & (Flags::LAYOUT_DIRECTION_KNOWN | Flags::LAYOUT_RIGHT_TO_LEFT);
+        response
     }
 
     /// Adjust the scroll position until this UI becomes visible.

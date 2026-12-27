@@ -1,6 +1,6 @@
 use crate::{
     Color32, CornerRadius, NumExt as _, Pos2, Rect, Response, Rgba, Role, Sense, Shape, Stroke,
-    TextStyle, TextWrapMode, Ui, Vec2, Widget, WidgetInfo, WidgetText, lerp, vec2,
+    TextStyle, TextWrapMode, Ui, Vec2, Widget, WidgetInfo, WidgetText, lerp, pos2, vec2,
 };
 
 enum ProgressBarText {
@@ -141,8 +141,15 @@ impl Widget for ProgressBar {
             let min_width =
                 2.0 * f32::max(corner_radius.sw as _, corner_radius.nw as _).at_most(half_height);
             let filled_width = (outer_rect.width() * progress).at_least(min_width);
-            let inner_rect =
-                Rect::from_min_size(outer_rect.min, vec2(filled_width, outer_rect.height()));
+            let inner_rect = if ui.layout().prefer_right_to_left() {
+                // Fill from the right edge in a right-to-left UI:
+                Rect::from_min_max(
+                    pos2(outer_rect.max.x - filled_width, outer_rect.min.y),
+                    outer_rect.max,
+                )
+            } else {
+                Rect::from_min_size(outer_rect.min, vec2(filled_width, outer_rect.height()))
+            };
 
             let (dark, bright) = (0.7, 1.0);
             let color_factor = if animate {

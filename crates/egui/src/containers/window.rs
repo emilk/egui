@@ -662,7 +662,8 @@ impl Window<'_> {
         let is_collapsed = with_title_bar && !collapsing.is_open();
         let possible = PossibleInteractions::new(&area, &resize, is_collapsed);
 
-        let resize = resize.resizable(false); // We resize it manually
+        // We resize the window manually, so keep `Resize` in left-to-right mode inside the window:
+        let resize = resize.resizable(false).right_to_left_override(Some(false));
         let mut resize = resize.id(resize_id);
 
         let on_top = Some(area_layer_id) == ctx.top_layer_id();
@@ -1328,6 +1329,18 @@ fn paint_frame_interaction(ui: &Ui, rect: Rect, interaction: ResizeInteraction, 
 /// Should be placed inside a `Frame::window`. The [`Frame`] it was placed inside should be passed as
 /// an arg and will be used to paint the divider line at the bottom and the highlighted background
 /// when `active` is true.
+/// Remove a title-bar button from the draggable part of the title bar.
+///
+/// Right-to-left layouts put the buttons on the other side, so we can't assume
+/// left or right: keep the part of the title bar on the side away from the button.
+fn exclude_title_button(title_click_rect: Rect, button_rect: Rect) -> Rect {
+    if button_rect.center().x < title_click_rect.center().x {
+        title_click_rect.with_min_x(button_rect.max.x)
+    } else {
+        title_click_rect.with_max_x(button_rect.min.x)
+    }
+}
+
 #[expect(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
 fn title_ui(
     ui: &mut Ui,
@@ -1415,7 +1428,7 @@ fn title_ui(
     // Collapse triangle icon
     if collapsible && let Some(rect) = layout_response.rect(collapse_atom_id) {
         let rect = rect.shrink2(button_shrink);
-        title_click_rect = title_click_rect.with_min_x(rect.max.x);
+        title_click_rect = exclude_title_button(title_click_rect, rect);
         let icon_response = child_ui.interact(
             rect,
             child_ui.auto_id_with("collapse_button"),
@@ -1440,7 +1453,7 @@ fn title_ui(
         && let Some(rect) = layout_response.rect(close_atom_id)
     {
         let rect = rect.shrink2(button_shrink);
-        title_click_rect = title_click_rect.with_max_x(rect.min.x);
+        title_click_rect = exclude_title_button(title_click_rect, rect);
         if close_button(&mut child_ui, rect).clicked() {
             *open = false;
         }

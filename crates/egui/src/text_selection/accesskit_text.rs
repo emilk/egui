@@ -8,6 +8,19 @@ use super::{CCursorRange, text_cursor_state::is_word_char};
 /// AccessKit's `word_starts` uses `u8` indices, so text runs cannot exceed this length.
 pub(crate) const MAX_CHARS_PER_TEXT_RUN: usize = 255;
 
+/// Does a run read right-to-left? The first glyph that is not a digit, punctuation
+/// or whitespace decides; `fallback` is used when the run has no strong glyph.
+fn run_is_rtl(glyphs: &[epaint::text::Glyph], fallback: bool) -> bool {
+    glyphs
+        .iter()
+        .find(|glyph| {
+            !glyph.chr.is_whitespace()
+                && !glyph.chr.is_ascii_digit()
+                && !glyph.chr.is_ascii_punctuation()
+        })
+        .map_or(fallback, epaint::text::Glyph::is_rtl)
+}
+
 /// Convert a (row, column) layout cursor position to a text run node ID and character index,
 /// accounting for rows that are split into multiple text runs.
 fn text_run_position(parent_id: Id, row: usize, column: CharIndex) -> accesskit::TextPosition {
@@ -94,6 +107,14 @@ pub fn update_accesskit_for_text_widget(
         }
 
         let total_chars = character_lengths.len();
+        // The direction of a run follows its first strong glyph ("Hello مرحبا"
+        // is a left-to-right run, "123 مرحبا" is a right-to-left run):
+        let row_is_rtl = run_is_rtl(&row.glyphs, false);
+        let row_direction = if row_is_rtl {
+            accesskit::TextDirection::RightToLeft
+        } else {
+            accesskit::TextDirection::LeftToRight
+        };
 
         if total_chars <= MAX_CHARS_PER_TEXT_RUN {
             let run_id = parent_id.with(row_index).with(0usize);
@@ -101,7 +122,7 @@ pub fn update_accesskit_for_text_widget(
 
             ctx.accesskit_node_builder(run_id, |builder| {
                 builder.set_role(accesskit::Role::TextRun);
-                builder.set_text_direction(accesskit::TextDirection::LeftToRight);
+                builder.set_text_direction(row_direction);
                 // TODO(mwcampbell): Set more node fields for the row
                 // once AccessKit adapters expose text formatting info.
 
@@ -144,9 +165,19 @@ pub fn update_accesskit_for_text_widget(
                 let run_id = parent_id.with(row_index).with(chunk_idx);
                 ctx.register_accesskit_parent(run_id, parent_id);
 
+                let chunk_is_rtl = run_is_rtl(
+                    &row.glyphs[char_start.min(glyph_count)..char_end.min(glyph_count)],
+                    row_is_rtl,
+                );
+                let chunk_direction = if chunk_is_rtl {
+                    accesskit::TextDirection::RightToLeft
+                } else {
+                    accesskit::TextDirection::LeftToRight
+                };
+
                 ctx.accesskit_node_builder(run_id, |builder| {
                     builder.set_role(accesskit::Role::TextRun);
-                    builder.set_text_direction(accesskit::TextDirection::LeftToRight);
+                    builder.set_text_direction(chunk_direction);
                     // TODO(mwcampbell): Set more node fields for the row
                     // once AccessKit adapters expose text formatting info.
 

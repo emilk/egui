@@ -107,6 +107,17 @@ pub struct Style {
     /// Set to `None` to use align that depends on the current layout.
     pub override_text_valign: Option<Align>,
 
+    /// If `true`, the whole UI reads right-to-left (for Arabic, Hebrew, Persian, ...).
+    ///
+    /// Panels, windows and horizontal layouts then flow from right to left,
+    /// and text is aligned to the right by default.
+    /// Text layout itself is always bidirectional, whatever this is set to.
+    ///
+    /// Use [`crate::Context::set_right_to_left`] to change this for the whole app.
+    ///
+    /// Default: `false` (left-to-right).
+    pub right_to_left: bool,
+
     /// The [`crate::FontFamily`] and size you want to use for a specific [`TextStyle`].
     ///
     /// The most convenient way to look something up in this is to use [`TextStyle::resolve`].
@@ -201,6 +212,15 @@ const _: () = {
 };
 
 impl Style {
+    /// The default layout for a UI: top-down, aligned to the right in a right-to-left UI.
+    pub fn default_layout(&self) -> crate::Layout {
+        crate::Layout::top_down(if self.right_to_left {
+            Align::RIGHT
+        } else {
+            Align::Min
+        })
+    }
+
     // TODO(emilk): rename style.interact() to maybe… `style.interactive` ?
     /// Use this style for interactive things.
     /// Note that you must already have a response,
@@ -237,6 +257,7 @@ impl Default for Style {
             override_font_id: None,
             override_text_style: None,
             override_text_valign: Some(Align::Center),
+            right_to_left: false,
             text_styles: default_text_styles(),
             drag_value_text_style: TextStyle::Button,
             number_formatter: NumberFormatter::new(emath::format_with_decimals_in_range),
@@ -262,6 +283,7 @@ impl Style {
             override_font_id,
             override_text_style,
             override_text_valign,
+            right_to_left,
             text_styles,
             drag_value_text_style,
             number_formatter: _, // can't change callbacks in the UI
@@ -331,6 +353,10 @@ impl Style {
                         ui.selectable_value(override_text_valign, Some(align), valign_name(align));
                     }
                 });
+            ui.end_row();
+
+            ui.label("Reading direction");
+            ui.checkbox(right_to_left, "Right-to-left layout");
             ui.end_row();
 
             ui.label("Text style of DragValue");

@@ -557,9 +557,14 @@ impl<'t> TextEdit<'t> {
         // the same way it does for a button.
         let min_size = min_size.at_least(atom_layout_style.min_size);
 
-        let align = align
-            .or(atom_layout_style.align2)
-            .unwrap_or_else(|| default_align(multiline));
+        let align = align.or(atom_layout_style.align2).unwrap_or_else(|| {
+            let mut align = default_align(multiline);
+            if ui.layout().prefer_right_to_left() {
+                // In a right-to-left UI, text edits align their text to the right by default.
+                align.set_x(Align::RIGHT);
+            }
+            align
+        });
 
         let text_color = text_color
             .or_else(|| ui.visuals().override_text_color)
@@ -591,6 +596,11 @@ impl<'t> TextEdit<'t> {
                 LayoutJob::simple_singleline(text, font_id.clone(), text_color)
             };
             layout_job.halign = align.x();
+            if ui.layout().prefer_right_to_left() {
+                // In a right-to-left UI the paragraph base direction is right-to-left,
+                // so the start of the text (and the caret in an empty field) is on the right.
+                layout_job.direction = epaint::text::TextDirection::RightToLeft;
+            }
             // We want to keep the trailing whitespace, since hiding it feels really weird when typing
             layout_job.keep_trailing_whitespace = true;
 

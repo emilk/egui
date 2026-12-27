@@ -421,10 +421,11 @@ fn combo_box_dyn<'c, R>(
                 .response;
             outer_response
                 .widget_info(|| WidgetInfo::labeled(Role::Label, ui.is_enabled(), &label_text));
-            let button_response = ui
+            let mut button_response = ui
                 .ctx()
                 .read_response(button_id)
                 .unwrap_or_else(|| outer_response.clone());
+            ui.stamp_layout_direction(&mut button_response);
             (
                 button_response,
                 Some((outer_response, !label_text.is_empty())),
