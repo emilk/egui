@@ -14,7 +14,26 @@ use egui_winit::accesskit_winit;
 /// These windows don't receive `RedrawRequested` events on Windows,
 /// so they need special handling to keep processing viewport commands.
 pub fn is_invisible_or_minimized(window: &Window) -> bool {
-    window.is_visible() == Some(false) || window.is_minimized() == Some(true)
+    // Only trust `is_visible` where winit implements it (Windows and macOS).
+    // On X11 it is documented as not implemented, yet can return
+    // `Some(false)` for a mapped, viewable window, which would make a
+    // visible window sleep and ignore input. On Wayland, iOS, Android and
+    // Web it is unsupported and returns `None`.
+    // See https://github.com/emilk/egui/issues/9349
+    let is_visible_is_reliable = cfg!(any(target_os = "macos", target_os = "windows"));
+    invisible_or_minimized(
+        window.is_visible(),
+        window.is_minimized(),
+        is_visible_is_reliable,
+    )
+}
+
+fn invisible_or_minimized(
+    is_visible: Option<bool>,
+    is_minimized: Option<bool>,
+    is_visible_is_reliable: bool,
+) -> bool {
+    (is_visible_is_reliable && is_visible == Some(false)) || is_minimized == Some(true)
 }
 
 /// On Mac, a minimized window uses up all CPU:
@@ -223,5 +242,34 @@ pub(crate) fn on_accesskit_window_event(
             // so there's no need to repaint.
             EventResult::Wait
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::invisible_or_minimized;
+
+    #[test]
+    fn unreliable_is_visible_is_ignored() {
+        // X11 can report `Some(false)` for a mapped, viewable window.
+        assert!(!invisible_or_minimized(Some(false), Some(false), false));
+        assert!(!invisible_or_minimized(Some(false), None, false));
+        assert!(!invisible_or_minimized(None, None, false));
+        assert!(!invisible_or_minimized(Some(true), Some(false), false));
+    }
+
+    #[test]
+    fn minimized_still_counts_when_is_visible_is_unreliable() {
+        assert!(invisible_or_minimized(Some(false), Some(true), false));
+        assert!(invisible_or_minimized(None, Some(true), false));
+    }
+
+    #[test]
+    fn reliable_is_visible_is_honored() {
+        assert!(invisible_or_minimized(Some(false), Some(false), true));
+        assert!(invisible_or_minimized(Some(false), None, true));
+        assert!(!invisible_or_minimized(Some(true), Some(false), true));
+        assert!(!invisible_or_minimized(None, None, true));
+        assert!(invisible_or_minimized(Some(true), Some(true), true));
     }
 }
