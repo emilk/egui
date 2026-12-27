@@ -909,6 +909,8 @@ impl Table<'_> {
         let columns_ref = &columns;
         let widths_ref = &state.column_widths;
         let max_used_widths_ref = &mut max_used_widths;
+        let mut has_rows = has_header;
+        let has_rows_ref = &mut has_rows;
 
         let scroll_area_out = scroll_area.show(ui, move |ui| {
             let mut scroll_to_y_range = None;
@@ -929,6 +931,7 @@ impl Table<'_> {
                 add_body_contents(TableBody {
                     layout,
                     has_header,
+                    has_rows: has_rows_ref,
                     columns: columns_ref,
                     widths: widths_ref,
                     max_used_widths: max_used_widths_ref,
@@ -1076,9 +1079,16 @@ impl Table<'_> {
             available_width -= *column_width;
         }
 
-        state.max_used_widths = max_used_widths;
-
-        state.store(ui, state_id);
+        // Without a row there was nothing to measure. Keep the previous widths,
+        // or let the first populated frame perform the initial sizing pass.
+        if has_rows || !columns.iter().any(Column::is_auto) {
+            state.max_used_widths = max_used_widths;
+            state.store(ui, state_id);
+            if is_sizing_pass && !ui.is_sizing_pass() {
+                // Show the measured widths even if the table was idle when the rows arrived.
+                ui.ctx().request_repaint();
+            }
+        }
 
         // Make room for the outline in the parent:
         parent.advance_cursor_after_rect((table_ui.min_rect() - outside).expand2(inset));
@@ -1094,6 +1104,7 @@ pub struct TableBody<'a> {
     layout: StripLayout<'a>,
 
     has_header: bool,
+    has_rows: &'a mut bool,
 
     columns: &'a [Column],
 
@@ -1372,6 +1383,7 @@ impl<'a> TableBody<'a> {
         is_last_row: bool,
         add_row_content: impl FnOnce(TableRow<'a, '_>),
     ) {
+        *self.has_rows = true;
         let mut response: Option<Response> = None;
         add_row_content(TableRow {
             layout: &mut self.layout,
