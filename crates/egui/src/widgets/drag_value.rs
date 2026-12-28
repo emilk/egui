@@ -826,6 +826,85 @@ mod tests {
         total_assert_eq!(1.0_f64, clamp_value_to_range(-5.0, 5.0..=1.0));
     }
 
+    /// Regression test for <https://github.com/emilk/egui/issues/9320>:
+    /// a digit typed in the same frame as Tab must not be dropped.
+    #[test]
+    fn slider_digit_and_tab_in_same_frame() {
+        use crate::{
+            Context, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Slider, vec2,
+        };
+
+        const SLIDER_WIDTH: f32 = 120.0;
+
+        fn frame(context: &Context, value: &mut f32, events: Vec<Event>) -> (Pos2, bool) {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600.0, 400.0))),
+                events,
+                ..RawInput::default()
+            };
+            let mut field = Pos2::ZERO;
+            let mut focused = false;
+            let mut output = context.run_ui(input, |ui| {
+                ui.spacing_mut().slider_width = SLIDER_WIDTH;
+                let spacing = ui.spacing().item_spacing.x;
+                let response = ui.add(Slider::new(value, 0.0..=1.0).text("Clip volume"));
+                field = Pos2::new(
+                    response.rect.left() + SLIDER_WIDTH + spacing + 8.0,
+                    response.rect.center().y,
+                );
+                focused = response.has_focus();
+                let _ = ui.button("Apply");
+            });
+            output.textures_delta.clear();
+            (field, focused)
+        }
+
+        fn mouse(pos: Pos2, pressed: bool) -> Event {
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            }
+        }
+
+        fn play(batch: bool) -> f32 {
+            let context = Context::default();
+            let mut value = 1.0;
+            let (position, _) = frame(&context, &mut value, vec![]);
+            frame(
+                &context,
+                &mut value,
+                vec![Event::PointerMoved(position), mouse(position, true)],
+            );
+            frame(&context, &mut value, vec![mouse(position, false)]);
+            let (_, focused) = frame(&context, &mut value, vec![]);
+            assert!(focused, "numeric editor was not focused at {position:?}");
+            frame(&context, &mut value, vec![Event::Text("0.".into())]);
+            assert_eq!(value, 0.0);
+            let tab = Event::Key {
+                key: Key::Tab,
+                physical_key: Some(Key::Tab),
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            };
+            if batch {
+                frame(&context, &mut value, vec![Event::Text("5".into()), tab]);
+            } else {
+                frame(&context, &mut value, vec![Event::Text("5".into())]);
+                assert_eq!(value, 0.5);
+                frame(&context, &mut value, vec![tab]);
+            }
+            let (_, focused) = frame(&context, &mut value, vec![]);
+            assert!(!focused, "Tab did not leave the editor");
+            value
+        }
+
+        assert_eq!(play(false), 0.5, "separate frames");
+        assert_eq!(play(true), 0.5, "digit and Tab in one frame");
+    }
+
     #[test]
     fn test_default_parser() {
         assert_eq!(super::default_parser("123"), Some(123.0));

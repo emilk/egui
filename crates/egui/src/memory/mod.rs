@@ -655,6 +655,17 @@ impl Focus {
             self.focused_widget = Some(FocusWidget::new(found_widget).via(self.focus_direction));
         }
 
+        if self.give_to_next
+            && let Some(focused_widget) = self.focused_widget
+            && self.id_previous_frame == Some(focused_widget.id)
+        {
+            // Tab was pressed, but no later widget took the focus this frame
+            // (the focused widget kept it while rendering, see
+            // `interested_in_focus`). Clear it now; `give_to_next` stays set
+            // so the first widget next frame gets it (wrap-around).
+            self.focused_widget = None;
+        }
+
         if let Some(focused_widget) = self.focused_widget {
             // Allow calling `request_focus` one frame and not using it until next frame
             let recently_gained_focus = self.id_previous_frame != Some(focused_widget.id);
@@ -683,7 +694,11 @@ impl Focus {
             self.give_to_next = false;
         } else if self.focused() == Some(id) {
             if self.focus_direction == FocusDirection::Next {
-                self.focused_widget = None;
+                // Keep the focus on this widget for the rest of its own
+                // rendering, so that it can still process the events that
+                // preceded the Tab key in this frame (e.g. a typed digit).
+                // The next widget interested in focus will take it over;
+                // if there is none, `end_pass` clears it.
                 self.give_to_next = true;
                 self.reset_focus();
             } else if self.focus_direction == FocusDirection::Previous {
