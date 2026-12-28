@@ -212,8 +212,9 @@ impl<'a> Iterator for Parser<'a> {
 
             // \ escape (to show e.g. a backtick)
             if self.s.starts_with('\\') && self.s.len() >= 2 {
-                let text = &self.s[1..2];
-                self.s = &self.s[2..];
+                let escaped_len = self.s[1..].chars().next().map_or(0, |c| c.len_utf8());
+                let text = &self.s[1..1 + escaped_len];
+                self.s = &self.s[1 + escaped_len..];
                 self.start_of_line = false;
                 return Some(Item::Text(self.style, text));
             }
