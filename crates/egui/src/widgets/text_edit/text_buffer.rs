@@ -96,26 +96,82 @@ pub trait TextBuffer {
     fn decrease_indentation(&mut self, ccursor: &mut CCursor) {
         let line_start = find_line_start(self.as_str(), *ccursor);
 
-        let remove_len = if self.as_str().chars().nth(line_start.index.0) == Some('\t') {
-            Some(1)
-        } else if self
-            .as_str()
-            .chars()
-            .skip(line_start.index.0)
-            .take(TAB_SIZE)
-            .all(|c| c == ' ')
-        {
-            Some(TAB_SIZE)
-        } else {
-            None
-        };
-
-        if let Some(len) = remove_len {
+        if let Some(len) = indentation_len(self.as_str(), line_start.index) {
             self.delete_char_range(line_start.index..(line_start.index + len));
             if *ccursor != line_start {
                 *ccursor -= len;
             }
         }
+    }
+
+    /// Insert a `\t` at the start of each selected line that isn't empty.
+    ///
+    /// Returns the new selection.
+    fn increase_indentation_of_selected_lines(
+        &mut self,
+        cursor_range: &CCursorRange,
+        char_limit: usize,
+    ) -> CCursorRange {
+        let mut new_range = CCursorRange {
+            h_pos: None,
+            ..*cursor_range
+        };
+        let mut num_inserted = 0;
+
+        for line_start in selected_line_starts(self.as_str(), cursor_range) {
+            let line_start = line_start + num_inserted;
+            if matches!(
+                self.as_str().chars().nth(line_start.0),
+                None | Some('\n' | '\r')
+            ) {
+                continue; // Don't add trailing whitespace
+            }
+
+            let mut ccursor = CCursor::new(line_start);
+            self.insert_text_at(&mut ccursor, "\t", char_limit);
+            let len = ccursor.index.0 - line_start.0;
+            num_inserted += len;
+
+            for cursor in [&mut new_range.primary, &mut new_range.secondary] {
+                if line_start < cursor.index {
+                    *cursor += len;
+                }
+            }
+        }
+
+        new_range
+    }
+
+    /// Remove one level of indentation from each selected line.
+    ///
+    /// Returns the new selection.
+    fn decrease_indentation_of_selected_lines(
+        &mut self,
+        cursor_range: &CCursorRange,
+    ) -> CCursorRange {
+        let mut new_range = CCursorRange {
+            h_pos: None,
+            ..*cursor_range
+        };
+        let mut num_deleted = 0;
+
+        for line_start in selected_line_starts(self.as_str(), cursor_range) {
+            let line_start = CharIndex(line_start.0 - num_deleted);
+            let Some(len) = indentation_len(self.as_str(), line_start) else {
+                continue;
+            };
+            self.delete_char_range(line_start..(line_start + len));
+            num_deleted += len;
+
+            for cursor in [&mut new_range.primary, &mut new_range.secondary] {
+                if line_start < cursor.index {
+                    // The cursor may be inside of the indentation we just removed:
+                    *cursor -= len.min(cursor.index.0 - line_start.0);
+                }
+            }
+        }
+
+        new_range
     }
 
     fn delete_selected(&mut self, cursor_range: &CCursorRange) -> CCursor {
@@ -346,6 +402,37 @@ impl TextBuffer for &str {
     }
 }
 
+/// The length in characters of the first level of indentation of the line, if any.
+fn indentation_len(text: &str, line_start: CharIndex) -> Option<usize> {
+    let mut line = text.chars().skip(line_start.0);
+    if line.clone().next() == Some('\t') {
+        Some(1)
+    } else if line.by_ref().take(TAB_SIZE).all(|c| c == ' ') {
+        Some(TAB_SIZE)
+    } else {
+        None
+    }
+}
+
+/// The start of each line that is at least partially selected.
+///
+/// If the selection ends at the very start of a line, that line is not included.
+fn selected_line_starts(text: &str, cursor_range: &CCursorRange) -> Vec<CharIndex> {
+    let [min, max] = cursor_range.sorted_cursors();
+    let mut line_starts = vec![find_line_start(text, min).index];
+    for (i, c) in text
+        .chars()
+        .enumerate()
+        .take(max.index.0.saturating_sub(1))
+        .skip(min.index.0)
+    {
+        if c == '\n' {
+            line_starts.push(CharIndex(i + 1));
+        }
+    }
+    line_starts
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -449,5 +536,51 @@ mod tests {
 
         // mixed
         test_case(txt_n_sel("<<L˻左[_]R˼右>>"), 3, 3, txt_n_sel("<<[_]>>"));
+    }
+
+    #[test]
+    fn test_increase_indentation_of_selected_lines() {
+        fn test_case(input: &str, char_limit: usize, expected: &str) {
+            let (mut text, cursor_range) = txt_n_sel(input);
+            let new_cursor_range =
+                text.increase_indentation_of_selected_lines(&cursor_range, char_limit);
+            assert_eq!((text, new_cursor_range), txt_n_sel(expected), "{input:?}");
+        }
+
+        test_case("[a\nb]\nc", usize::MAX, "[\ta\n\tb]\nc");
+        test_case("]a\nb[\nc", usize::MAX, "]\ta\n\tb[\nc");
+        test_case("左右[左\n右]左\nc", usize::MAX, "\t左右[左\n\t右]左\nc");
+
+        // The selection ends before the first character of the last line, so leave that line alone:
+        test_case("[a\nb\n]c", usize::MAX, "[\ta\n\tb\n]c");
+
+        // No trailing whitespace on empty lines:
+        test_case("[a\n\nb]", usize::MAX, "[\ta\n\n\tb]");
+
+        test_case("[a\nb]", 4, "[\ta\nb]");
+        test_case("[a\nb]", 3, "[a\nb]");
+    }
+
+    #[test]
+    fn test_decrease_indentation_of_selected_lines() {
+        fn test_case(input: &str, expected: &str) {
+            let (mut text, cursor_range) = txt_n_sel(input);
+            let new_cursor_range = text.decrease_indentation_of_selected_lines(&cursor_range);
+            assert_eq!((text, new_cursor_range), txt_n_sel(expected), "{input:?}");
+        }
+
+        test_case("[\ta\n    b]\n\tc", "[a\nb]\n\tc");
+        test_case("]\ta\n    b[\n\tc", "]a\nb[\n\tc");
+        test_case("\t左[左\n    右]右", "左[左\n右]右");
+
+        // The selection starts and ends inside of the indentation:
+        test_case("  [  a\n   ] b", "[a\n]b");
+
+        // Lines without indentation, and the untouched last line:
+        test_case("[a\n\n\tb\n]\tc", "[a\n\nb\n]\tc");
+
+        // A selection within a single line:
+        test_case("\tab[cd]ef", "ab[cd]ef");
+        test_case("ab[cd]ef", "ab[cd]ef");
     }
 }

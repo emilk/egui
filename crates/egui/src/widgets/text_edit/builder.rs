@@ -1330,14 +1330,21 @@ fn events(
                 modifiers,
                 ..
             } if multiline => {
-                let mut ccursor = text.delete_selected(&cursor_range);
-                if modifiers.shift {
-                    // TODO(emilk): support removing indentation over a selection?
-                    text.decrease_indentation(&mut ccursor);
+                let new_cursor_range = if modifiers.shift {
+                    if let Some(mut ccursor) = cursor_range.single() {
+                        text.decrease_indentation(&mut ccursor);
+                        CCursorRange::one(ccursor)
+                    } else {
+                        text.decrease_indentation_of_selected_lines(&cursor_range)
+                    }
+                } else if cursor_range.slice_str(text.as_str()).contains('\n') {
+                    text.increase_indentation_of_selected_lines(&cursor_range, char_limit)
                 } else {
+                    let mut ccursor = text.delete_selected(&cursor_range);
                     text.insert_text_at(&mut ccursor, "\t", char_limit);
-                }
-                Some(CursorMutation::Selection(CCursorRange::one(ccursor)))
+                    CCursorRange::one(ccursor)
+                };
+                Some(CursorMutation::Selection(new_cursor_range))
             }
             Event::Key {
                 key,
