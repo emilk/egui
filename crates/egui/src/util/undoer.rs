@@ -160,6 +160,14 @@ where
         }
     }
 
+    /// The latest undo point, for updating the parts of it that are not worth an undo step of
+    /// their own, e.g. the position of the text cursor.
+    ///
+    /// This keeps the redos.
+    pub(crate) fn latest_undo_mut(&mut self) -> Option<&mut State> {
+        self.undos.back_mut()
+    }
+
     /// Add an undo point if, and only if, there has been a change since the latest undo point.
     pub fn add_undo(&mut self, current_state: &State) {
         if self.undos.back() != Some(current_state) {
