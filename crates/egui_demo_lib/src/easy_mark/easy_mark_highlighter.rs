@@ -59,19 +59,19 @@ pub fn highlight_easymark(egui_style: &egui::Style, mut text: &str) -> egui::tex
         let mut skip;
 
         if text.starts_with('\\') && text.len() >= 2 {
-            skip = 2;
+            skip = 1 + text[1..].chars().next().map_or(0, |c| c.len_utf8());
         } else if start_of_line && text.starts_with(' ') {
             // we don't preview indentation, because it is confusing
             skip = 1;
         } else if start_of_line && text.starts_with("# ") {
             style.heading = true;
-            skip = 2;
+            skip = 1 + text[1..].chars().next().map_or(0, |c| c.len_utf8());
         } else if start_of_line && text.starts_with("> ") {
             style.quoted = true;
-            skip = 2;
+            skip = 1 + text[1..].chars().next().map_or(0, |c| c.len_utf8());
             // we don't preview indentation, because it is confusing
         } else if start_of_line && text.starts_with("- ") {
-            skip = 2;
+            skip = 1 + text[1..].chars().next().map_or(0, |c| c.len_utf8());
             // we don't preview indentation, because it is confusing
         } else if text.starts_with('*') {
             skip = 1;
