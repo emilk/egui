@@ -1238,10 +1238,11 @@ fn events(
 
     // We feed state to the undoer both before and after handling input
     // so that the undoer creates automatic saves even when there are no events for a while.
-    state.undoer.lock().feed_state(
-        ui.input(|i| i.time),
-        &(cursor_range, text.as_str().to_owned()),
-    );
+    let undo_state = state.undo_state(cursor_range, text.as_str());
+    state
+        .undoer
+        .lock()
+        .feed_state(ui.input(|i| i.time), &undo_state);
 
     let copy_if_not_password = |ui: &Ui, text: String| {
         if !password {
@@ -1368,10 +1369,8 @@ fn events(
                 || (modifiers.matches_logically(Modifiers::SHIFT | Modifiers::COMMAND)
                     && *key == Key::Z) =>
             {
-                if let Some((redo_ccursor_range, redo_txt)) = state
-                    .undoer
-                    .lock()
-                    .redo(&(cursor_range, text.as_str().to_owned()))
+                let undo_state = state.undo_state(cursor_range, text.as_str());
+                if let Some((redo_ccursor_range, redo_txt)) = state.undoer.lock().redo(&undo_state)
                 {
                     text.replace_with(redo_txt);
                     Some(CursorMutation::Selection(*redo_ccursor_range))
@@ -1386,10 +1385,8 @@ fn events(
                 modifiers,
                 ..
             } if modifiers.matches_logically(Modifiers::COMMAND) => {
-                if let Some((undo_ccursor_range, undo_txt)) = state
-                    .undoer
-                    .lock()
-                    .undo(&(cursor_range, text.as_str().to_owned()))
+                let undo_state = state.undo_state(cursor_range, text.as_str());
+                if let Some((undo_ccursor_range, undo_txt)) = state.undoer.lock().undo(&undo_state)
                 {
                     text.replace_with(undo_txt);
                     Some(CursorMutation::Selection(*undo_ccursor_range))
@@ -1542,10 +1539,11 @@ fn events(
 
     state.cursor.set_char_range(Some(cursor_range));
 
-    state.undoer.lock().feed_state(
-        ui.input(|i| i.time),
-        &(cursor_range, text.as_str().to_owned()),
-    );
+    let undo_state = state.undo_state(cursor_range, text.as_str());
+    state
+        .undoer
+        .lock()
+        .feed_state(ui.input(|i| i.time), &undo_state);
 
     (any_change, cursor_range)
 }

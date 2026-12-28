@@ -83,6 +83,23 @@ impl TextEditState {
     pub fn clear_undoer(&mut self) {
         self.set_undoer(TextEditUndoer::default());
     }
+
+    /// The state to give the undoer.
+    ///
+    /// Moving the cursor is not an edit. While the text is that of the latest undo point, the
+    /// cursor of that undo point follows along, so the undoer sees no change.
+    pub(crate) fn undo_state(
+        &self,
+        cursor_range: CCursorRange,
+        text: &str,
+    ) -> (CCursorRange, String) {
+        if let Some((latest_cursor_range, latest_text)) = self.undoer.lock().latest_undo_mut()
+            && latest_text == text
+        {
+            *latest_cursor_range = cursor_range;
+        }
+        (cursor_range, text.to_owned())
+    }
 }
 
 #[derive(Clone, Default)]
