@@ -1506,6 +1506,31 @@ impl Tessellator {
             return;
         }
 
+        if let Shape::Rect(rect_shape) = &shape
+            && rect_shape.fill_texture_id() != TextureId::default()
+            && !rect_shape.stroke.is_empty()
+        {
+            // A mesh has a single texture, and the stroke has none, so paint it on its own.
+            let mut fill = rect_shape.clone();
+            fill.stroke.color = Color32::TRANSPARENT; // Keep the width, since it affects the fill.
+
+            let mut stroke = rect_shape.clone();
+            stroke.fill = Color32::TRANSPARENT;
+            stroke.brush = None;
+
+            for rect_shape in [fill, stroke] {
+                self.tessellate_clipped_shape(
+                    ClippedShape {
+                        clip_rect,
+                        shape: rect_shape.into(),
+                        transform_after_tessellation: transform,
+                    },
+                    out_primitives,
+                );
+            }
+            return;
+        }
+
         if let Shape::Callback(mut callback) = shape {
             callback.rect = transform * callback.rect;
             out_primitives.push(ClippedPrimitive {
@@ -1998,6 +2023,9 @@ impl Tessellator {
     ///
     /// * `rect`: the rectangle to tessellate.
     /// * `out`: triangles are appended to this.
+    ///
+    /// A [`Mesh`] has a single texture, so `rect` must not have both a texture and a stroke.
+    /// Use [`Self::tessellate_clipped_shape`] for that.
     pub fn tessellate_rect(&mut self, rect_shape: &RectShape, out: &mut Mesh) {
         if self.options.coarse_tessellation_culling
             && !rect_shape.visual_bounding_rect().intersects(self.clip_rect)
@@ -2961,4 +2989,42 @@ fn tessellate_band_stroke_kind() {
         tessellate(StrokeKind::Outside).calc_bounds().y_range(),
         -2.0..=12.0
     );
+}
+
+/// The stroke of a textured rectangle must not be multiplied by the texture.
+#[test]
+fn textured_rect_stroke_is_untextured() {
+    use crate::*;
+
+    let texture_id = TextureId::User(1);
+    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    let rect = Rect::from_min_size(pos2(10.0, 10.0), vec2(100.0, 100.0));
+
+    let tessellate = |shape: RectShape| {
+        Tessellator::new(1.0, TessellationOptions::default(), [1, 1], vec![])
+            .tessellate_shapes(vec![ClippedShape {
+                clip_rect: Rect::EVERYTHING,
+                shape: shape.into(),
+                transform_after_tessellation: TSTransform::IDENTITY,
+            }])
+            .into_iter()
+            .map(|primitive| match primitive.primitive {
+                Primitive::Mesh(mesh) => mesh,
+                _ => panic!("Expected a mesh"),
+            })
+            .collect::<Vec<_>>()
+    };
+
+    for stroke_kind in [StrokeKind::Inside, StrokeKind::Middle, StrokeKind::Outside] {
+        let stroke = Stroke::new(2.0, Color32::RED);
+        let textured = RectShape::new(rect, 8, Color32::WHITE, stroke, stroke_kind)
+            .with_texture(texture_id, uv);
+        let only_stroke = RectShape::stroke(rect, 8, stroke, stroke_kind);
+
+        let meshes = tessellate(textured);
+        assert_eq!(meshes.len(), 2, "{stroke_kind:?}");
+        assert_eq!(meshes[0].texture_id, texture_id);
+        assert!(meshes[0].vertices.iter().all(|v| v.color != Color32::RED));
+        assert_eq!(meshes[1..], tessellate(only_stroke));
+    }
 }
