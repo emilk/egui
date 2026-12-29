@@ -666,12 +666,14 @@ impl FontFace {
         let location = axes.location(settings);
         let location_hash = LocationHash::new(&location);
 
+        let half_leading = (0.5 * line_gap).round_ui();
+
         StyledMetrics {
             pixels_per_point,
             px_scale_factor,
             scale,
             y_offset_in_points,
-            ascent,
+            ascent: ascent + half_leading,
             row_height: ascent - descent + line_gap,
             location,
             location_hash,
