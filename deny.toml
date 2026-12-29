@@ -66,7 +66,6 @@ skip = [
   { name = "phf_shared" }, # same phf split as phf
   { name = "rand_core" }, # rand ecosystem is migrating 0.8 -> 0.10; phf_generator's rand 0.8 needs rand_core 0.6, getrandom 0.4/chacha20 need rand_core 0.10
   { name = "redox_syscall" }, # old version via winit
-  { name = "roxmltree" }, # usvg 0.50 depends on 0.21, its fontdb's fontconfig-parser on 0.20
   { name = "rustc-hash" }, # Small enough
   { name = "syn" }, # ecosystem is in the process of migrating from 2.x to 3.x; build-time only
   { name = "thiserror" }, # ecosystem is in the process of migrating from 1.x to 2.x
