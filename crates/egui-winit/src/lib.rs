@@ -2399,7 +2399,8 @@ pub fn create_winit_window_attributes(
     #[cfg(all(feature = "wayland", target_os = "linux"))]
     if let Some(app_id) = _app_id {
         use winit::platform::wayland::WindowAttributesExtWayland as _;
-        window_attributes = window_attributes.with_name(app_id, "");
+        // On X11 the second name becomes the instance name in `WM_CLASS`.
+        window_attributes = window_attributes.with_name(app_id.clone(), app_id);
     }
 
     // Consume the activation token our launcher handed us, so the first
