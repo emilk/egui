@@ -92,7 +92,9 @@ pub struct Painter {
     srgb_textures: bool,
     supports_srgb_framebuffer: bool,
     vbo: glow::Buffer,
+    vbo_capacity: usize,
     element_array_buffer: glow::Buffer,
+    element_array_capacity: usize,
 
     textures: HashMap<egui::TextureId, glow::Texture>,
 
@@ -263,7 +265,9 @@ impl Painter {
                 srgb_textures,
                 supports_srgb_framebuffer,
                 vbo,
+                vbo_capacity: 0,
                 element_array_buffer,
+                element_array_capacity: 0,
                 textures: Default::default(),
                 next_native_tex_id: 1 << 32,
                 textures_to_destroy: Vec::new(),
@@ -486,18 +490,20 @@ impl Painter {
         if let Some(texture) = self.texture(mesh.texture_id) {
             unsafe {
                 self.gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.vbo));
-                self.gl.buffer_data_u8_slice(
+                upload(
+                    &self.gl,
                     glow::ARRAY_BUFFER,
+                    &mut self.vbo_capacity,
                     bytemuck::cast_slice(&mesh.vertices),
-                    glow::STREAM_DRAW,
                 );
 
                 self.gl
                     .bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(self.element_array_buffer));
-                self.gl.buffer_data_u8_slice(
+                upload(
+                    &self.gl,
                     glow::ELEMENT_ARRAY_BUFFER,
+                    &mut self.element_array_capacity,
                     bytemuck::cast_slice(&mesh.indices),
-                    glow::STREAM_DRAW,
                 );
 
                 self.gl.bind_texture(glow::TEXTURE_2D, Some(texture));
@@ -733,6 +739,21 @@ impl Painter {
 
     fn assert_not_destroyed(&self) {
         assert!(!self.destroyed, "the egui glow has already been destroyed!");
+    }
+}
+
+/// Writes `data` to the buffer bound to `target`, which has room for `capacity` bytes.
+///
+/// The storage is given up before each write, so the driver need not wait for earlier draws, but
+/// always for one of the same size. NVIDIA's driver keeps some memory each time a buffer that is
+/// drawn from changes size, and lets it pile up: <https://github.com/emilk/egui/issues/9286>.
+unsafe fn upload(gl: &glow::Context, target: u32, capacity: &mut usize, data: &[u8]) {
+    if data.len() > *capacity {
+        *capacity = data.len().next_power_of_two();
+    }
+    unsafe {
+        gl.buffer_data_size(target, *capacity as i32, glow::STREAM_DRAW);
+        gl.buffer_sub_data_u8_slice(target, 0, data);
     }
 }
 
