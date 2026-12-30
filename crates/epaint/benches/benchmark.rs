@@ -116,6 +116,26 @@ fn thick_large_line_solid(c: &mut Criterion) {
     });
 }
 
+fn tessellate_spectrum(c: &mut Criterion) {
+    // A thin trace with one sample per horizontal pixel.
+    let points = (0..1000)
+        .map(|i| {
+            let x = i as f32;
+            pos2(x, 75.0 + 36.0 * (x * 0.025).sin())
+        })
+        .collect();
+    let line = Shape::line(points, Stroke::new(0.25, Color32::from_rgb(0, 185, 230)));
+    let clip = Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 600.0));
+    let shapes = vec![ClippedShape::new(clip, line)];
+
+    c.bench_function("tessellate_spectrum", |b| {
+        b.iter(|| {
+            Tessellator::new(1.0, Default::default(), [1024, 256], vec![])
+                .tessellate_shapes(shapes.clone())
+        });
+    });
+}
+
 fn thin_line_solid(c: &mut Criterion) {
     c.bench_function("thin_solid_line", move |b| {
         let line = [pos2(0.0, 0.0), pos2(50.0, 0.0), pos2(100.0, 1.0)];
@@ -281,6 +301,7 @@ criterion_group!(
     tessellate_circles,
     thick_line_solid,
     thick_large_line_solid,
+    tessellate_spectrum,
     thin_line_solid,
     thin_large_line_solid,
     thick_line_uv,
