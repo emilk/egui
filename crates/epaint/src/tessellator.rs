@@ -1146,6 +1146,10 @@ fn stroke_and_fill_path(
             // TODO(emilk): add line caps (if this is an open line).
 
             let opacity = stroke.width / feathering;
+            let solid_color = match color_middle {
+                ColorMode::Solid(color) => Some(mul_color(*color, opacity)),
+                ColorMode::UV(_) => None,
+            };
 
             /*
             We paint the line using three edges: outer, middle, fill.
@@ -1164,15 +1168,19 @@ fn stroke_and_fill_path(
                 let p = p1.pos;
                 let n = p1.normal;
                 out.colored_vertex(p + n * feathering, color_outer);
-                out.colored_vertex(p, mul_color(get_color(color_middle, p), opacity));
+                let color =
+                    solid_color.unwrap_or_else(|| mul_color(get_color(color_middle, p), opacity));
+                out.colored_vertex(p, color);
                 out.colored_vertex(p - n * feathering, color_fill);
 
                 if connect_with_previous {
-                    out.add_triangle(idx + 3 * i0 + 0, idx + 3 * i0 + 1, idx + 3 * i1 + 0);
-                    out.add_triangle(idx + 3 * i0 + 1, idx + 3 * i1 + 0, idx + 3 * i1 + 1);
-
-                    out.add_triangle(idx + 3 * i0 + 1, idx + 3 * i0 + 2, idx + 3 * i1 + 1);
-                    out.add_triangle(idx + 3 * i0 + 2, idx + 3 * i1 + 1, idx + 3 * i1 + 2);
+                    let a = idx + 3 * i0;
+                    let b = idx + 3 * i1;
+                    #[rustfmt::skip]
+                    out.indices.extend_from_slice(&[
+                        a,     a + 1, b,     a + 1, b,     b + 1,
+                        a + 1, a + 2, b + 1, a + 2, b + 1, b + 2,
+                    ]);
                 }
 
                 i0 = i1;
@@ -2685,6 +2693,36 @@ fn transform_before_and_after_rounding() {
     assert_eq!(
         tessellated_bounds(after_rounding),
         Rect::from_min_max(pos2(3.0, 3.0), pos2(33.0, 33.0))
+    );
+}
+
+#[test]
+fn thin_stroke_colors_and_indices() {
+    let mut path = Path::default();
+    path.add_line_segment([pos2(0.0, 0.0), pos2(1.0, 0.0)]);
+
+    let mut mesh = Mesh::default();
+    let solid = PathStroke::new(0.5, Color32::RED);
+    path.stroke_open(1.0, &solid, &mut mesh);
+    let red = Color32::RED.gamma_multiply(0.5);
+    assert_eq!(mesh.vertices[1].color, red);
+    assert_eq!(mesh.vertices[4].color, red);
+    assert_eq!(mesh.indices, [0, 1, 3, 1, 3, 4, 1, 2, 4, 2, 4, 5]);
+
+    // Append a gradient to the same mesh to exercise the vertex offset.
+    let gradient = PathStroke::new_uv(0.5, |_, p| {
+        if p.x == 0.0 {
+            Color32::RED
+        } else {
+            Color32::BLUE
+        }
+    });
+    path.stroke_open(1.0, &gradient, &mut mesh);
+    assert_eq!(mesh.vertices[7].color, red);
+    assert_eq!(mesh.vertices[10].color, Color32::BLUE.gamma_multiply(0.5));
+    assert_eq!(
+        &mesh.indices[12..],
+        &[6, 7, 9, 7, 9, 10, 7, 8, 10, 8, 10, 11]
     );
 }
 
