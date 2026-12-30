@@ -1597,9 +1597,7 @@ impl Tessellator {
                 }
                 // note: `append` still checks if the mesh is valid if extra asserts are enabled.
 
-                if self.options.coarse_tessellation_culling
-                    && !self.clip_rect.intersects(mesh.calc_bounds())
-                {
+                if self.should_cull_mesh(&mesh) {
                     return;
                 }
 
@@ -1772,6 +1770,23 @@ impl Tessellator {
             .fill_and_stroke(self.feathering, fill, &path_stroke, out);
     }
 
+    fn should_cull_mesh(&self, mesh: &Mesh) -> bool {
+        if !self.options.coarse_tessellation_culling {
+            return false;
+        }
+
+        // One visible vertex proves the bounds intersect, without scanning the whole mesh.
+        if mesh
+            .vertices
+            .first()
+            .is_some_and(|v| self.clip_rect.contains(v.pos))
+        {
+            return false;
+        }
+
+        !self.clip_rect.intersects(mesh.calc_bounds())
+    }
+
     /// Tessellate a single [`Mesh`] into a [`Mesh`].
     ///
     /// * `mesh`: the mesh to tessellate.
@@ -1782,9 +1797,7 @@ impl Tessellator {
             return;
         }
 
-        if self.options.coarse_tessellation_culling
-            && !self.clip_rect.intersects(mesh.calc_bounds())
-        {
+        if self.should_cull_mesh(mesh) {
             return;
         }
 
@@ -2646,6 +2659,40 @@ fn test_tessellator() {
         .tessellate_shapes(clipped_shapes);
 
     assert_eq!(primitives.len(), 2);
+}
+
+#[test]
+fn mesh_culling_uses_the_whole_bounds() {
+    use crate::*;
+
+    let mut mesh = Mesh::default();
+    mesh.add_colored_rect(
+        Rect::from_min_max(Pos2::ZERO, pos2(10.0, 10.0)),
+        Color32::WHITE,
+    );
+    let mut tessellator = Tessellator::new(1.0, Default::default(), [1, 1], vec![]);
+
+    for (clip_rect, visible) in [
+        (Rect::from_min_max(pos2(-1.0, -1.0), Pos2::ZERO), true), // touches first vertex
+        (Rect::from_min_max(pos2(2.0, 2.0), pos2(3.0, 3.0)), true), // no vertices inside
+        (Rect::from_min_max(pos2(11.0, 2.0), pos2(12.0, 3.0)), false),
+    ] {
+        tessellator.set_clip_rect(clip_rect);
+        let mut out = Mesh::default();
+        tessellator.tessellate_mesh(&mesh, &mut out);
+        assert_eq!(
+            out,
+            if visible {
+                mesh.clone()
+            } else {
+                Mesh::default()
+            }
+        );
+
+        let mut from_shape = Mesh::default();
+        tessellator.tessellate_shape(Shape::mesh(mesh.clone()), &mut from_shape);
+        assert_eq!(from_shape, out);
+    }
 }
 
 #[test]

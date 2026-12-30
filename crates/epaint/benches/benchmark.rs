@@ -48,6 +48,27 @@ fn many_dashed_lines(c: &mut Criterion) {
     });
 }
 
+fn tessellate_heatmap(c: &mut Criterion) {
+    // Like egui_plot's Heatmap, draw all tiles in a single mesh.
+    let mut mesh = Mesh::default();
+    for y in 0..48 {
+        for x in 0..64 {
+            let pos = pos2(30.0 + 10.0 * x as f32, 510.0 - 10.0 * y as f32);
+            let rect = Rect::from_min_size(pos, Vec2::splat(10.0));
+            mesh.add_colored_rect(rect, Color32::from_rgb(x * 3, 128, y * 5));
+        }
+    }
+    let clip = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
+    let shapes = vec![ClippedShape::new(clip, Shape::mesh(mesh))];
+
+    c.bench_function("tessellate_heatmap", |b| {
+        b.iter(|| {
+            Tessellator::new(1.0, Default::default(), [1024, 256], vec![])
+                .tessellate_shapes(shapes.clone())
+        });
+    });
+}
+
 fn tessellate_circles(c: &mut Criterion) {
     c.bench_function("tessellate_circles_100k", move |b| {
         let radii: [f32; 10] = [1.0, 2.0, 3.6, 4.0, 5.7, 8.0, 10.0, 13.0, 15.0, 17.0];
@@ -278,6 +299,7 @@ criterion_group!(
     benches,
     single_dashed_lines,
     many_dashed_lines,
+    tessellate_heatmap,
     tessellate_circles,
     thick_line_solid,
     thick_large_line_solid,
