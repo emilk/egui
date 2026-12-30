@@ -234,6 +234,33 @@ fn thin_large_line_uv(c: &mut Criterion) {
     });
 }
 
+fn tessellate_histogram(c: &mut Criterion) {
+    let clip = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 400.0));
+    let shapes: Vec<_> = (0..80)
+        .map(|i| {
+            let x = i as f32 * 10.0;
+            let t = (x - 395.0) / 100.0;
+            let top = 400.0 - 390.0 * (-0.5 * t * t).exp();
+            let rect = Rect::from_min_max(pos2(x, top), pos2(x + 10.0, 400.0));
+            let bar = epaint::RectShape::new(
+                rect,
+                0,
+                Color32::LIGHT_BLUE.linear_multiply(0.2),
+                Stroke::new(1.0, Color32::LIGHT_BLUE),
+                epaint::StrokeKind::Inside,
+            );
+            ClippedShape::new(clip, Shape::Rect(bar))
+        })
+        .collect();
+
+    c.bench_function("tessellate_histogram", |b| {
+        b.iter(|| {
+            Tessellator::new(1.0, Default::default(), [1024, 256], vec![])
+                .tessellate_shapes(shapes.clone())
+        });
+    });
+}
+
 fn rgba_values() -> [[u8; 4]; 1000] {
     core::array::from_fn(|i| [5, 7, 11, 13].map(|m| (i * m) as u8))
 }
@@ -287,6 +314,7 @@ criterion_group!(
     thick_large_line_uv,
     thin_line_uv,
     thin_large_line_uv,
+    tessellate_histogram,
     from_rgba_unmultiplied_0,
     from_rgba_unmultiplied_other,
     from_rgba_unmultiplied_255,

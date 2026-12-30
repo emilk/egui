@@ -2182,21 +2182,35 @@ impl Tessellator {
 
         let path = &mut self.scratchpad_path;
         path.clear();
-        path::rounded_rectangle(
-            &mut self.scratchpad_points,
-            RoundedRect::new(rect, corner_radius),
-        );
 
-        // Apply rotation if angle is non-zero
-        if angle != 0.0 {
-            let rot = emath::Rot2::from_angle(angle);
-            let center = rect.center();
-            for point in &mut self.scratchpad_points {
-                *point = center + rot * (*point - center);
+        if angle == 0.0
+            && corner_radius == CornerRadiusF32::ZERO
+            && rect.is_positive()
+            && rect.size().is_finite()
+        {
+            // The miter normals of an axis-aligned rectangle are known at each corner.
+            path.reserve(4);
+            path.add_point(rect.left_top(), vec2(-1.0, -1.0));
+            path.add_point(rect.right_top(), vec2(1.0, -1.0));
+            path.add_point(rect.right_bottom(), vec2(1.0, 1.0));
+            path.add_point(rect.left_bottom(), vec2(-1.0, 1.0));
+        } else {
+            path::rounded_rectangle(
+                &mut self.scratchpad_points,
+                RoundedRect::new(rect, corner_radius),
+            );
+
+            // Apply rotation if angle is non-zero
+            if angle != 0.0 {
+                let rot = emath::Rot2::from_angle(angle);
+                let center = rect.center();
+                for point in &mut self.scratchpad_points {
+                    *point = center + rot * (*point - center);
+                }
             }
-        }
 
-        path.add_line_loop(&self.scratchpad_points);
+            path.add_line_loop(&self.scratchpad_points);
+        }
 
         let path_stroke = PathStroke::from(stroke).with_kind(stroke_kind);
 
@@ -2617,6 +2631,33 @@ impl Tessellator {
             })
             .collect()
     }
+}
+
+#[test]
+fn axis_aligned_rect_matches_line_loop() {
+    let rect = Rect::from_min_max(pos2(2.25, 4.5), pos2(17.5, 31.0));
+    let mut tessellator = Tessellator::new(1.0, Default::default(), [1024, 256], vec![]);
+
+    for stroke in [Stroke::NONE, Stroke::new(1.0, Color32::BLUE)] {
+        let shape = RectShape::new(rect, 0, Color32::WHITE, stroke, StrokeKind::Inside)
+            .with_round_to_pixels(false);
+        let mut actual = Mesh::default();
+        tessellator.tessellate_rect(&shape, &mut actual);
+
+        let mut path = Path::default();
+        path.add_line_loop(&[
+            rect.left_top(),
+            rect.right_top(),
+            rect.right_bottom(),
+            rect.left_bottom(),
+        ]);
+        let mut expected = Mesh::default();
+        let stroke = PathStroke::from(stroke).with_kind(StrokeKind::Inside);
+        path.fill_and_stroke(tessellator.feathering, shape.fill, &stroke, &mut expected);
+        assert_eq!(actual, expected);
+    }
+
+    assert_eq!(tessellator.scratchpad_points.capacity(), 0);
 }
 
 #[test]
