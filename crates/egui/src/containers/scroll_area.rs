@@ -50,6 +50,10 @@ pub struct State {
     /// Did the user interact (hover or drag) the scroll bars last frame?
     scroll_bar_interaction: Vec2b,
 
+    /// Was the handle the last part of each bar hovered? Retained through the bar's fade-out.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    last_hovered_handle: Vec2b,
+
     /// Velocity of the offset, used for kinetic scrolling and rubber-banding.
     ///
     /// Positive means the offset is increasing, i.e. the content is scrolling down/right.
@@ -87,6 +91,7 @@ impl Default for State {
             show_scroll: Vec2b::FALSE,
             content_is_too_large: Vec2b::FALSE,
             scroll_bar_interaction: Vec2b::FALSE,
+            last_hovered_handle: Vec2b::FALSE,
             vel: Vec2::ZERO,
             scroll_start_offset_from_top_left: [None; 2],
             scroll_stuck_to_end: Vec2b::TRUE,
@@ -1430,6 +1435,7 @@ impl Prepared {
             let show_factor = show_bars_factor[d];
             if show_factor == 0.0 {
                 state.scroll_bar_interaction[d] = false;
+                state.last_hovered_handle[d] = false;
                 continue;
             }
 
@@ -1608,17 +1614,16 @@ impl Prepared {
 
                 let widgets = &ui.visuals().widgets;
                 let (visuals, handle_color) = if scroll_source.scroll_bar && ui.is_enabled() {
-                    // Pick visuals based on interaction with the handle.
-                    // Remember that the response is for the whole scroll bar!
-                    let is_hovering_handle = response.hovered()
-                        && ui.input(|i| {
-                            i.pointer
-                                .latest_pos()
-                                .is_some_and(|p| handle_rect.contains(p))
-                        });
+                    // Keep fading the last hovered part with the bar's opacity. The interaction
+                    // radius can keep the response hovered just outside the bar.
+                    if let Some(pos) = response.hover_pos().filter(|p| max_bar_rect.contains(*p)) {
+                        state.last_hovered_handle[d] = handle_rect.contains(pos);
+                    } else if hover_t == 0.0 {
+                        state.last_hovered_handle[d] = false;
+                    }
                     if response.is_pointer_button_down_on() {
                         (&widgets.active, handle_color_of(&widgets.active))
-                    } else if is_hovering_handle {
+                    } else if state.last_hovered_handle[d] {
                         let color = handle_color_of(&widgets.inactive)
                             .lerp_to_gamma(handle_color_of(&widgets.hovered), hover_t);
                         (&widgets.hovered, color)
