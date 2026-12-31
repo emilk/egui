@@ -1026,8 +1026,11 @@ impl<'t> TextEdit<'t> {
                     .translate(galley_pos.to_vec2() - vec2(galley.rect.left(), 0.0));
 
                 // Selecting all text should keep the current scroll position, not jump to the
-                // primary cursor at the end of the text (#9389):
-                if response.changed() || (selection_changed && !select_all) {
+                // primary cursor at the end of the text (#9389). This only applies to multiline
+                // editors with a selection cursor: an IME composition still needs its cursor
+                // rect scrolled into view, and single-line editors keep their previous behavior.
+                let keep_scroll = multiline && select_all && state.cursor_purpose.is_selection();
+                if response.changed() || (selection_changed && !keep_scroll) {
                     // Scroll to keep primary cursor in view:
                     ui.scroll_to_rect(primary_cursor_rect, None);
                 }
