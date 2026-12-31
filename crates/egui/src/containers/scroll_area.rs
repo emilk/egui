@@ -875,12 +875,12 @@ impl ScrollArea {
             }
         }
 
-        let content_max_rect = Rect::from_min_size(inner_rect.min - state.offset, content_max_size);
-
-        // Round to pixels to avoid widgets appearing to "float" when scrolling fractional amounts:
-        let content_max_rect = content_max_rect
+        // Snap the origin so widgets stay on pixels during fractional scrolling. Snapping both
+        // edges independently can change the layout size and make exact-fit content scroll.
+        let content_min = (inner_rect.min - state.offset)
             .round_to_pixels(ui.pixels_per_point())
             .round_ui();
+        let content_max_rect = Rect::from_min_size(content_min, content_max_size);
 
         // Is there an enclosing scroll area? If so, we let the scroll wheel chain to it
         // when we're at the edge.
@@ -1798,6 +1798,25 @@ fn paint_fade_areas_impl(ui: &Ui, inner_rect: Rect, content_size: Vec2, offset: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pixel_snapping_preserves_scroll_range_at_fractional_scale() {
+        let ctx = Context::default();
+        ctx.set_pixels_per_point(2.8); // 140% zoom on a 2× display
+        ctx.run_ui(Default::default(), |ui| {
+            // Rounding both edges independently would turn 772 points into 772.125.
+            let rect = Rect::from_min_max(pos2(14.0, 14.0), pos2(786.0, 786.0));
+            let mut ui = ui.new_child(UiBuilder::new().max_rect(rect));
+            let output = ScrollArea::both().show(&mut ui, |ui| {
+                // Fill the width exactly and overflow vertically by one point.
+                ui.allocate_space(ui.available_size() + Vec2::Y);
+            });
+            assert_eq!(output.state.max_offset.x, 0.0);
+            assert_eq!(output.state.max_offset.y, 1.0);
+            assert_eq!(output.state.content_is_too_large, Vec2b::new(false, true));
+        })
+        .drop_without_applying_deltas();
+    }
 
     #[test]
     fn clamped_offset() {
