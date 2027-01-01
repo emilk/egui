@@ -15,8 +15,7 @@ Changes since the last release can be found at <https://github.com/emilk/egui/co
 
 
 ## Unreleased
-### 🐛 Fixed
-* Text selection paints each visual stretch of a char range across a direction boundary, and Ctrl+ArrowLeft no longer underflows for a cursor past the text end [#8577](https://github.com/emilk/egui/pull/8577) [#8698](https://github.com/emilk/egui/pull/8698)
+* TextEdit: arrow keys move the cursor by visual grapheme cluster in mixed-direction text; password fields mask one bullet per grapheme cluster so the cursor never lands inside one
 
 
 ## 0.38.1 - 2026-12-14

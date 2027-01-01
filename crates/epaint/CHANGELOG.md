@@ -6,11 +6,10 @@ Changes since the last release can be found at <https://github.com/emilk/egui/co
 
 
 ## Unreleased
-### ⭐ Added
-* Right-to-left (bidi) text layout: UAX #9 embedding levels, RTL runs shaped as RTL, rows placed in visual order, direction-aware hit-testing and selection painting [#8577](https://github.com/emilk/egui/pull/8577)
-
-### 🐛 Fixed
-* Fix `ccursor_previous_word` underflow when the stored cursor is past the text end [#8698](https://github.com/emilk/egui/pull/8698)
+### Added
+* Added `caret.rs`: visual (on-screen) cursor movement, hit-testing and Home/End with bidi affinity — arrows step one grapheme cluster on screen, Ctrl/Alt+arrows one word, Home/End go to the row ends in reading order (right end first in RTL rows)
+* A paragraph without a strong character (`TextDirection::Auto`) now takes the direction of the paragraph before it, so a new line in RTL text starts on the right
+* `CCursor::prefer_next_row` now also picks which run's edge the cursor is drawn at where the text direction changes, so the cursor keeps its affinity
 
 
 ## 0.38.1 - 2026-12-14
