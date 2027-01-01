@@ -14,6 +14,10 @@ This file is updated upon each release.
 Changes since the last release can be found at <https://github.com/emilk/egui/compare/latest...HEAD> or by running the `scripts/generate_changelog.py` script.
 
 
+## Unreleased
+* TextEdit: arrow keys move the cursor by visual grapheme cluster in mixed-direction text; password fields mask one bullet per grapheme cluster so the cursor never lands inside one
+
+
 ## 0.38.1 - 2026-12-14
 * Clarify Response::interact_pointer_pos documentation [#9032](https://github.com/emilk/egui/pull/9032) by [@MSedgeMC](https://github.com/MSedgeMC)
 
