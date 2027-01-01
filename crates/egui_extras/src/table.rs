@@ -610,11 +610,13 @@ impl<'a> TableBuilder<'a> {
 
         auto_size_double_clicked_columns(ui, state_id, &mut columns);
 
-        let (is_sizing_pass, state) = TableState::load(
+        let (is_sizing_pass, state, dragged_column) = TableState::load(
             ui,
             state_id,
             &columns,
             available_width - column_spacing(ui, &columns),
+            ui.cursor().min.x,
+            outside,
         );
 
         let max_used_widths = vec![0.0; columns.len()];
@@ -631,6 +633,7 @@ impl<'a> TableBuilder<'a> {
             columns,
             available_width,
             state,
+            dragged_column,
             max_used_widths,
             is_sizing_pass,
             striped,
@@ -725,8 +728,15 @@ struct TableState {
 }
 
 impl TableState {
-    /// Return true if we should do a sizing pass.
-    fn load(ui: &Ui, state_id: egui::Id, columns: &[Column], available_width: f32) -> (bool, Self) {
+    /// Return `(is_sizing_pass, state, dragged_column)`.
+    fn load(
+        ui: &Ui,
+        state_id: egui::Id,
+        columns: &[Column],
+        available_width: f32,
+        table_left: f32,
+        outside: Margin,
+    ) -> (bool, Self, Option<usize>) {
         let rect = Rect::from_min_size(ui.available_rect_before_wrap().min, Vec2::ZERO);
         ui.ctx().check_for_id_clash(state_id, rect, "Table");
 
@@ -749,20 +759,60 @@ impl TableState {
             }
         });
 
+        // Apply any active column resize drag *before* laying out the header and body so that
+        // column cells, trailing remainder columns, the outline, and the resize line all move
+        // on the same frame without 1-frame lag.
+        let mut dragged_column = None;
+        if !is_sizing_pass && let Some(pointer) = ui.ctx().pointer_latest_pos() {
+            let margin_x = ui.visuals().table.cell_margin.sum().x;
+            let mut x = table_left;
+            for (i, column) in columns.iter().enumerate() {
+                let width = state.column_widths[i];
+                x += column.separator_left.width() + width + margin_x;
+                let column_is_resizable = column.resizable == Some(true);
+                let is_last_remainder =
+                    i + 1 == columns.len() && column.initial_width == InitialColumnSize::Remainder;
+                if column_is_resizable
+                    && !is_last_remainder
+                    && !column.auto_size_this_frame
+                    && ui.ctx().is_being_dragged(column_resize_id(state_id, i))
+                {
+                    let line_x = if let Some(next) = columns.get(i + 1) {
+                        x + 0.5 * next.separator_left.width()
+                    } else {
+                        x - f32::from(outside.right)
+                    };
+                    let mut new_width = width + pointer.x - line_x;
+                    if !column.clip
+                        && let Some(&max_used) = state.max_used_widths.get(i)
+                    {
+                        let max_shrinkage_per_frame = 8.0;
+                        new_width = new_width.at_least(max_used - max_shrinkage_per_frame);
+                    }
+                    state.column_widths[i] = column.width_range.clamp(new_width);
+                    dragged_column = Some(i);
+                    break;
+                }
+            }
+        }
+
         if state.max_used_widths.len() == columns.len() {
-            // Make sure any non-resizable `remainder` columns are updated
-            // to take up the remainder of the current available width.
+            // Make sure any non-resizable `remainder` columns (and a trailing `remainder`
+            // column) are updated to take up the remainder of the current available width.
             // Also handles changing cell margins and line widths,
             // and the narrower available width of a sizing pass.
             let mut sizing = crate::sizing::Sizing::default();
-            for (prev_width, max_used, column) in
-                itertools::izip!(&state.column_widths, &state.max_used_widths, columns)
+            for (i, (prev_width, max_used, column)) in
+                itertools::izip!(&state.column_widths, &state.max_used_widths, columns).enumerate()
             {
                 use crate::Size;
 
                 let column_resizable = column.resizable == Some(true);
-                let size = if column_resizable {
-                    // Resiable columns keep their width:
+                let is_last_remainder = i + 1 == columns.len()
+                    && column.initial_width == InitialColumnSize::Remainder
+                    && !is_sizing_pass;
+                let size = if column_resizable && !is_last_remainder {
+                    // Resizable columns keep their width:
                     Size::exact(*prev_width)
                 } else {
                     match column.initial_width {
@@ -779,10 +829,19 @@ impl TableState {
                 };
                 sizing.add(size);
             }
-            state.column_widths = sizing.to_lengths(available_width, 0.0);
+            let eps = if columns
+                .last()
+                .is_some_and(|c| c.initial_width == InitialColumnSize::Remainder)
+                && !is_sizing_pass
+            {
+                0.1
+            } else {
+                0.0
+            };
+            state.column_widths = sizing.to_lengths(available_width - eps, 0.0);
         }
 
-        (is_sizing_pass, state)
+        (is_sizing_pass, state, dragged_column)
     }
 
     fn store(self, ui: &egui::Ui, state_id: egui::Id) {
@@ -828,6 +887,9 @@ pub struct Table<'a> {
     available_width: f32,
     state: TableState,
 
+    /// Column whose active resize drag was already applied before laying out the header and body.
+    dragged_column: Option<usize>,
+
     /// Accumulated maximum used widths for each column.
     max_used_widths: Vec<f32>,
 
@@ -863,6 +925,7 @@ impl Table<'_> {
             columns,
             mut available_width,
             mut state,
+            dragged_column,
             mut max_used_widths,
             is_sizing_pass,
             striped,
@@ -1027,8 +1090,13 @@ impl Table<'_> {
 
                 if column.auto_size_this_frame {
                     // Auto-size: resize to what is needed.
-                    *column_width = width_range.clamp(max_used_widths[i]);
-                } else if resize_response.dragged()
+                    let new_width = width_range.clamp(max_used_widths[i]);
+                    if (new_width - *column_width).abs() > 0.01 {
+                        ui.ctx().request_repaint();
+                    }
+                    *column_width = new_width;
+                } else if dragged_column != Some(i)
+                    && resize_response.dragged()
                     && let Some(pointer) = ui.ctx().pointer_latest_pos()
                 {
                     let mut new_width = *column_width + pointer.x - line_x;
@@ -1048,6 +1116,9 @@ impl Table<'_> {
                     let line_x = line_x - *column_width + new_width;
                     (p0.x, p1.x) = (line_x, line_x);
 
+                    if (new_width - *column_width).abs() > 0.01 {
+                        ui.ctx().request_repaint();
+                    }
                     *column_width = new_width;
                 }
 
