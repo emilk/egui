@@ -634,6 +634,7 @@ impl State {
                     phase: to_egui_touch_phase(*phase),
                     source: egui::MouseWheelSource::Trackpad,
                     modifiers: self.modifiers,
+                    direction_inverted_from_device: None,
                 });
                 EventResponse {
                     repaint: true,
@@ -1084,6 +1085,7 @@ impl State {
                 phase,
                 source,
                 modifiers,
+                direction_inverted_from_device: None,
             });
         }
     }
