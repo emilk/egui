@@ -157,10 +157,10 @@ impl<'a> ValueFormat<'a> {
         } else {
             self.custom_formatter(move |n, _| {
                 let sign = if n < 0.0 { MINUS_CHAR_STR } else { "" };
-                format!("{sign}{:0>min_width$b}", n.abs() as i64)
+                format!("{sign}{:0>min_width$b}", n.abs() as u64)
             })
         }
-        .custom_parser(|s| i64::from_str_radix(s, 2).map(|n| n as f64).ok())
+        .custom_parser(move |s| parse_radix(s, 2, twos_complement))
     }
 
     /// Set `custom_formatter` and `custom_parser` to display and parse numbers as octal integers. Floating point
@@ -185,10 +185,10 @@ impl<'a> ValueFormat<'a> {
         } else {
             self.custom_formatter(move |n, _| {
                 let sign = if n < 0.0 { MINUS_CHAR_STR } else { "" };
-                format!("{sign}{:0>min_width$o}", n.abs() as i64)
+                format!("{sign}{:0>min_width$o}", n.abs() as u64)
             })
         }
-        .custom_parser(|s| i64::from_str_radix(s, 8).map(|n| n as f64).ok())
+        .custom_parser(move |s| parse_radix(s, 8, twos_complement))
     }
 
     /// Set `custom_formatter` and `custom_parser` to display and parse numbers as hexadecimal integers. Floating point
@@ -217,14 +217,14 @@ impl<'a> ValueFormat<'a> {
             }
             (false, true) => self.custom_formatter(move |n, _| {
                 let sign = if n < 0.0 { MINUS_CHAR_STR } else { "" };
-                format!("{sign}{:0>min_width$X}", n.abs() as i64)
+                format!("{sign}{:0>min_width$X}", n.abs() as u64)
             }),
             (false, false) => self.custom_formatter(move |n, _| {
                 let sign = if n < 0.0 { MINUS_CHAR_STR } else { "" };
-                format!("{sign}{:0>min_width$x}", n.abs() as i64)
+                format!("{sign}{:0>min_width$x}", n.abs() as u64)
             }),
         }
-        .custom_parser(|s| i64::from_str_radix(s, 16).map(|n| n as f64).ok())
+        .custom_parser(move |s| parse_radix(s, 16, twos_complement))
     }
 
     /// Update the value on each key press when text-editing the value.
@@ -247,3 +247,44 @@ impl<'a> ValueFormat<'a> {
 }
 
 // ----------------------------------------------------------------------------
+
+fn parse_radix(text: &str, radix: u32, twos_complement: bool) -> Option<f64> {
+    let digits = text
+        .strip_prefix('-')
+        .or_else(|| text.strip_prefix(MINUS_CHAR_STR));
+    let negative = digits.is_some();
+    let bits = u64::from_str_radix(digits.unwrap_or(text), radix).ok()?;
+    // A leading minus is a sign. Without one, two's complement text is the raw bits.
+    Some(if negative {
+        -(bits as f64)
+    } else if twos_complement {
+        (bits as i64) as f64
+    } else {
+        bits as f64
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ValueFormat;
+    use crate::MINUS_CHAR_STR;
+
+    #[test]
+    fn hex_unicode_minus_and_large_u64() {
+        let format = ValueFormat::default().hexadecimal(1, false, true);
+        let (Some(formatter), Some(parser)) = (
+            format.custom_formatter.as_ref(),
+            format.custom_parser.as_ref(),
+        ) else {
+            panic!("hexadecimal sets a formatter and a parser");
+        };
+
+        let text = formatter(-26.0, 0..=0);
+        assert_eq!(text, format!("{MINUS_CHAR_STR}1A"));
+        assert_eq!(parser(&format!("{text}B")), Some(-427.0));
+
+        let large = 0xDEADBEEF00000000_u64 as f64;
+        assert_eq!(formatter(large, 0..=0), "DEADBEEF00000000");
+        assert_eq!(parser("DEADBEEF00000000"), Some(large));
+    }
+}
