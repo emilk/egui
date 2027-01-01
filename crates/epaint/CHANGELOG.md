@@ -5,6 +5,14 @@ This file is updated upon each release.
 Changes since the last release can be found at <https://github.com/emilk/egui/compare/latest...HEAD> or by running the `scripts/generate_changelog.py` script.
 
 
+## Unreleased
+### ⭐ Added
+* Right-to-left (bidi) text layout: UAX #9 embedding levels, RTL runs shaped as RTL, rows placed in visual order, direction-aware hit-testing and selection painting [#8577](https://github.com/emilk/egui/pull/8577)
+
+### 🐛 Fixed
+* Fix `ccursor_previous_word` underflow when the stored cursor is past the text end [#8698](https://github.com/emilk/egui/pull/8698)
+
+
 ## 0.38.1 - 2026-12-14
 * Speed up text rendering when mixing font sizes [#8911](https://github.com/emilk/egui/pull/8911) by [@lucasmerlin](https://github.com/lucasmerlin)
 * Tint monochrome EBDT/CBDT mask bitmaps with the text color [#9033](https://github.com/emilk/egui/pull/9033) by [@O1sumitkumar](https://github.com/O1sumitkumar)
